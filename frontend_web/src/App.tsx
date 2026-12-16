@@ -77,6 +77,14 @@ function App() {
   const [documents, setDocuments] = useState<LibraryDocument[]>([]);
   const [activeDoc, setActiveDoc] = useState<LibraryDocument | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
+  const [chatModel, setChatModel] = useState<string>(
+    () => window.localStorage.getItem("lectio_chat_model") || "qwen2.5:3b"
+  );
+
+  const updateChatModel = (model: string) => {
+    setChatModel(model);
+    window.localStorage.setItem("lectio_chat_model", model);
+  };
 
   const refreshDocuments = () => {
     if (!isTauri()) return;
@@ -153,12 +161,19 @@ function App() {
       ) : (
         <WorkspaceScreen
           activeDoc={activeDoc}
+          chatModel={chatModel}
           onImportPdf={() => void handleImportPdf()}
           goHome={() => setView("library")}
           openSettings={() => setSettingsOpen(true)}
         />
       )}
-      {settingsOpen && <SettingsDialog close={() => setSettingsOpen(false)} />}
+      {settingsOpen && (
+        <SettingsDialog
+          chatModel={chatModel}
+          setChatModel={updateChatModel}
+          close={() => setSettingsOpen(false)}
+        />
+      )}
     </div>
   );
 }
@@ -248,11 +263,13 @@ function LibraryScreen({
 
 function WorkspaceScreen({
   activeDoc,
+  chatModel,
   onImportPdf,
   goHome,
   openSettings,
 }: {
   activeDoc: LibraryDocument | null;
+  chatModel: string;
   onImportPdf: () => void;
   goHome: () => void;
   openSettings: () => void;
@@ -262,6 +279,25 @@ function WorkspaceScreen({
   const [messages, setMessages] = useState<Message[]>([]);
   const [loading, setLoading] = useState(false);
   const [previewPage, setPreviewPage] = useState<{ pageNo: number; src: string } | null>(null);
+  const [studioOutput, setStudioOutput] = useState<{ title: string; content: string } | null>(null);
+  const [studioLoading, setStudioLoading] = useState(false);
+
+  const runStudio = async (kind: "quiz" | "report" | "mindmap", label: string) => {
+    if (!isTauri() || !activeDoc || studioLoading) return;
+    setStudioLoading(true);
+    try {
+      const content = await invoke<string>("generate_studio_artifact", {
+        documentId: activeDoc.id,
+        kind,
+        chatModel,
+      });
+      setStudioOutput({ title: label, content });
+    } catch (err) {
+      setStudioOutput({ title: label, content: `Erreur : ${String(err)}` });
+    } finally {
+      setStudioLoading(false);
+    }
+  };
 
   const openPagePreview = async (pageNo: number) => {
     if (!isTauri() || !activeDoc) return;
@@ -317,6 +353,7 @@ function WorkspaceScreen({
         sessionId,
         documentId: activeDoc.id,
         question: trimmed,
+        chatModel,
       });
       const history = await invoke<Message[]>("get_session_messages", { sessionId });
       setMessages(history.length > 0 ? history : [assistantMsg]);
@@ -446,11 +483,33 @@ function WorkspaceScreen({
 
         <aside className="studio-panel">
           <div className="studio-header"><h2>Studio</h2></div>
-          <div className="studio-empty">
-            <Icon name="note" size={26} />
-            <h3>Créez à partir de vos sources</h3>
-            <p>Quiz, rapports, cartes mentales et synthèses apparaîtront ici (100 % local).</p>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr", gap: "8px", padding: "12px" }}>
+            <button disabled={!activeDoc || studioLoading} onClick={() => void runStudio("quiz", "Quiz de révision")} type="button" style={{ padding: "8px 12px", borderRadius: "8px", border: "1px solid #cbd5e1", background: "#fff", cursor: "pointer", textAlign: "left" }}>
+              Quiz (QCM)
+            </button>
+            <button disabled={!activeDoc || studioLoading} onClick={() => void runStudio("report", "Fiche de révision")} type="button" style={{ padding: "8px 12px", borderRadius: "8px", border: "1px solid #cbd5e1", background: "#fff", cursor: "pointer", textAlign: "left" }}>
+              Fiche de révision / Rapport
+            </button>
+            <button disabled={!activeDoc || studioLoading} onClick={() => void runStudio("mindmap", "Carte mentale")} type="button" style={{ padding: "8px 12px", borderRadius: "8px", border: "1px solid #cbd5e1", background: "#fff", cursor: "pointer", textAlign: "left" }}>
+              Carte mentale
+            </button>
           </div>
+          {studioLoading ? (
+            <div className="studio-empty"><p>Génération locale en cours avec {chatModel}…</p></div>
+          ) : studioOutput ? (
+            <div style={{ padding: "0 12px 16px", overflowY: "auto", flex: 1 }}>
+              <h3 style={{ margin: "4px 0 8px", fontSize: "0.95rem" }}>{studioOutput.title}</h3>
+              <div style={{ whiteSpace: "pre-wrap", fontSize: "0.85rem", lineHeight: 1.5, background: "#f8fafc", padding: "10px", borderRadius: "8px", border: "1px solid #e2e8f0" }}>
+                {studioOutput.content}
+              </div>
+            </div>
+          ) : (
+            <div className="studio-empty">
+              <Icon name="note" size={26} />
+              <h3>Créez à partir de vos sources</h3>
+              <p>Quiz, fiches de révision et cartes mentales générés 100 % en local.</p>
+            </div>
+          )}
         </aside>
       </div>
       {previewPage && (
@@ -471,7 +530,21 @@ function WorkspaceScreen({
   );
 }
 
-function SettingsDialog({ close }: { close: () => void }) {
+function SettingsDialog({
+  chatModel,
+  setChatModel,
+  close,
+}: {
+  chatModel: string;
+  setChatModel: (model: string) => void;
+  close: () => void;
+}) {
+  const presets = [
+    { id: "qwen2.5:3b", label: "Qwen 2.5 3B (Recommandé · léger)" },
+    { id: "qwen2.5:7b", label: "Qwen 2.5 7B (Précis)" },
+    { id: "gemma2:9b", label: "Gemma 2 9B (Avancé)" },
+  ];
+
   return (
     <div className="dialog-layer" role="presentation">
       <button className="dialog-scrim" aria-label="Fermer les paramètres" onClick={close} type="button" />
@@ -490,7 +563,32 @@ function SettingsDialog({ close }: { close: () => void }) {
           <p>Réglez les préférences locales de Lectio. Aucun réglage ne quitte votre appareil.</p>
           <div className="setting-row"><div><h2>Langue de l’interface</h2><p>Français (FR)</p></div><button type="button">Français</button></div>
           <div className="setting-row"><div><h2>Aperçu automatique de la page citée</h2><p>Ouvrir la page source lorsque vous sélectionnez un extrait.</p></div><button className="dark-button" type="button">Activé</button></div>
-          <div className="setting-row"><div><h2>Connexion réseau</h2><p>Lectio ne contacte aucun serveur.</p></div><span className="local-status">Hors ligne</span></div>
+          <div className="setting-row" style={{ flexDirection: "column", alignItems: "stretch", gap: "8px" }}>
+            <div>
+              <h2>Modèle IA local (Ollama)</h2>
+              <p>Modèle utilisé pour la synthèse et le Studio (personnalisable).</p>
+            </div>
+            <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+              {presets.map((preset) => (
+                <button
+                  key={preset.id}
+                  className={chatModel === preset.id ? "dark-button" : ""}
+                  onClick={() => setChatModel(preset.id)}
+                  type="button"
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+            <input
+              aria-label="Nom du modèle Ollama"
+              value={chatModel}
+              onChange={(event) => setChatModel(event.target.value)}
+              placeholder="ex: qwen2.5:3b"
+              style={{ padding: "8px 10px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
+            />
+          </div>
+          <div className="setting-row"><div><h2>Connexion réseau</h2><p>Lectio ne contacte aucun serveur externe.</p></div><span className="local-status">Hors ligne</span></div>
         </div>
       </section>
     </div>
