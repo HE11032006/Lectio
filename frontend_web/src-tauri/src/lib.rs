@@ -4,9 +4,10 @@ use std::{fs, path::PathBuf};
 
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use core_rag::{
-    assess_retrieval_confidence, ingest_pdf, CitationRecord, DocumentId, LocalLlmClient,
-    LocalLlmConfig, MessageRecord, MessageRole, NoteKind, NoteRecord, PageNumber, PdfBackend,
-    PdfiumBackend, RetrievalConfidence, SearchHit, SessionId, SessionRecord, Store, StudioKind,
+    assess_retrieval_confidence, ingest_pdf, rerank_hits, CitationRecord, DocumentId,
+    LocalLlmClient, LocalLlmConfig, MessageRecord, MessageRole, NoteKind, NoteRecord, PageNumber,
+    PdfBackend, PdfiumBackend, RetrievalConfidence, SearchHit, SessionId, SessionRecord, Store,
+    StudioKind, TesseractOcr,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -339,14 +340,15 @@ fn ask_document(
     }
     let llm = LocalLlmClient::new(config);
 
-    let hits = match llm.embed_texts(&[question.as_str()]) {
+    let candidates = match llm.embed_texts(&[question.as_str()]) {
         Ok(embeds) if !embeds.is_empty() => store
-            .search_hybrid(&doc_ids, &question, &embeds[0], 5)
+            .search_hybrid(&doc_ids, &question, &embeds[0], 24)
             .map_err(|error| error.to_string())?,
         _ => store
-            .search_bm25(&doc_ids, &question, 5)
+            .search_bm25(&doc_ids, &question, 24)
             .map_err(|error| error.to_string())?,
     };
+    let hits = rerank_hits(&question, candidates, 5);
 
     let confidence = assess_retrieval_confidence(&question, &hits);
     let (answer, citations) = match confidence {
@@ -537,6 +539,33 @@ fn delete_note(app: AppHandle, note_id: i64) -> Result<(), String> {
     store.delete_note(note_id).map_err(|error| error.to_string())
 }
 
+/// Local optional capabilities detected on the user's machine.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LocalCapabilities {
+    ocr_available: bool,
+    audio_studio_available: bool,
+}
+
+/// Checks whether optional local tools (Tesseract OCR, Whisper/FFmpeg for Audio Studio) are available.
+#[tauri::command]
+fn check_capabilities() -> LocalCapabilities {
+    let ocr_available = TesseractOcr::is_available();
+    let whisper_ok = std::process::Command::new("whisper")
+        .arg("--help")
+        .output()
+        .is_ok_and(|o| o.status.success());
+    let ffmpeg_ok = std::process::Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+        .is_ok_and(|o| o.status.success());
+
+    LocalCapabilities {
+        ocr_available,
+        audio_studio_available: whisper_ok && ffmpeg_ok,
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -558,7 +587,8 @@ pub fn run() {
             generate_studio_artifact,
             create_note,
             list_notes,
-            delete_note
+            delete_note,
+            check_capabilities
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
