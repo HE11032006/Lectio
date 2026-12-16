@@ -5,6 +5,22 @@ import "./App.css";
 type View = "library" | "workspace";
 type Layout = "grid" | "list";
 type LibraryDocument = { id: number; title: string; pageCount: number };
+type Citation = { chunkId: number; pageNo: number; rank: number; score: number };
+type Message = {
+  id: number;
+  sessionId: number;
+  role: "user" | "assistant";
+  content: string;
+  createdAt: number;
+  citations: Citation[];
+};
+type Session = {
+  id: number;
+  documentId: number | null;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+};
 
 type IconName =
   | "add" | "arrowBack" | "book" | "close" | "dots" | "grid" | "list"
@@ -22,7 +38,17 @@ const demoNotebooks = [
 ] as const;
 
 function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
-  const common = { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, "aria-hidden": true };
+  const common = {
+    width: size,
+    height: size,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.8,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+    "aria-hidden": true,
+  };
   const paths: Record<IconName, ReactNode> = {
     add: <><path d="M12 5v14M5 12h14" /></>,
     arrowBack: <><path d="M19 12H5M11 18l-6-6 6-6" /></>,
@@ -48,57 +74,390 @@ function App() {
   const [filter, setFilter] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [documents, setDocuments] = useState<LibraryDocument[]>([]);
+  const [activeDoc, setActiveDoc] = useState<LibraryDocument | null>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
+
+  const refreshDocuments = () => {
+    if (!isTauri()) return;
+    void invoke<LibraryDocument[]>("list_library_documents")
+      .then(setDocuments)
+      .catch((err) => setStatusError(String(err)));
+  };
 
   useEffect(() => {
-    if (!isTauri()) return;
-    void invoke<LibraryDocument[]>("list_library_documents").then(setDocuments).catch(() => undefined);
+    refreshDocuments();
   }, []);
+
+  const handleImportPdf = async () => {
+    if (!isTauri()) {
+      setView("workspace");
+      return;
+    }
+    const path = window.prompt("Chemin complet du fichier PDF à importer :");
+    if (!path || !path.trim()) return;
+    try {
+      setStatusError(null);
+      const doc = await invoke<LibraryDocument>("import_pdf", { path: path.trim() });
+      refreshDocuments();
+      setActiveDoc(doc);
+      setView("workspace");
+    } catch (err) {
+      setStatusError(String(err));
+    }
+  };
 
   const items = useMemo(() => {
     const source = documents.length > 0
-      ? documents.map((document) => [document.title, `${document.pageCount} pages · document local`, "pdf"] as const)
-      : demoNotebooks;
-    return source.filter(([title]) => title.toLocaleLowerCase().includes(filter.toLocaleLowerCase()));
+      ? documents.map((document) => ({
+          id: document.id,
+          title: document.title,
+          caption: `${document.pageCount} pages · document local`,
+          icon: "pdf" as const,
+          doc: document,
+        }))
+      : demoNotebooks.map(([title, caption, icon], idx) => ({
+          id: -(idx + 1),
+          title,
+          caption,
+          icon,
+          doc: null as LibraryDocument | null,
+        }));
+    return source.filter((item) => item.title.toLocaleLowerCase().includes(filter.toLocaleLowerCase()));
   }, [documents, filter]);
 
-  return <div className="lectio-app">
-    {view === "library" ? <LibraryScreen filter={filter} items={items} layout={layout} setFilter={setFilter} setLayout={setLayout} openSettings={() => setSettingsOpen(true)} openWorkspace={() => setView("workspace")} /> : <WorkspaceScreen goHome={() => setView("library")} openSettings={() => setSettingsOpen(true)} />}
-    {settingsOpen && <SettingsDialog close={() => setSettingsOpen(false)} />}
-  </div>;
+  return (
+    <div className="lectio-app">
+      {statusError && (
+        <div role="alert" style={{ padding: "8px 16px", background: "#fee2e2", color: "#991b1b", fontSize: "0.9rem" }}>
+          {statusError}
+        </div>
+      )}
+      {view === "library" ? (
+        <LibraryScreen
+          filter={filter}
+          items={items}
+          layout={layout}
+          setFilter={setFilter}
+          setLayout={setLayout}
+          openSettings={() => setSettingsOpen(true)}
+          onNewNotebook={() => void handleImportPdf()}
+          openDocument={(doc) => {
+            setActiveDoc(doc);
+            setView("workspace");
+          }}
+        />
+      ) : (
+        <WorkspaceScreen
+          activeDoc={activeDoc}
+          onImportPdf={() => void handleImportPdf()}
+          goHome={() => setView("library")}
+          openSettings={() => setSettingsOpen(true)}
+        />
+      )}
+      {settingsOpen && <SettingsDialog close={() => setSettingsOpen(false)} />}
+    </div>
+  );
 }
 
-function LibraryScreen({ filter, items, layout, setFilter, setLayout, openSettings, openWorkspace }: { filter: string; items: readonly (readonly [string, string, string])[]; layout: Layout; setFilter: (value: string) => void; setLayout: (value: Layout) => void; openSettings: () => void; openWorkspace: () => void }) {
-  return <><header className="home-topbar">
-    <div className="home-brand"><Icon name="book" size={27} /><span>Lectio</span></div>
-    <div className="home-actions">
-      <label className="notebook-search"><Icon name="search" size={17} /><input aria-label="Rechercher des notebooks" value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Rechercher des notebooks" type="search" /></label>
-      <div className="view-toggle" aria-label="Mode d’affichage"><button aria-label="Affichage en mosaïque" className={layout === "grid" ? "active" : ""} onClick={() => setLayout("grid")} type="button"><Icon name="grid" size={17} /></button><button aria-label="Affichage en liste" className={layout === "list" ? "active" : ""} onClick={() => setLayout("list")} type="button"><Icon name="list" size={17} /></button></div>
-      <button className="icon-button" aria-label="Paramètres" onClick={openSettings} type="button"><Icon name="settings" size={20} /></button>
-    </div>
-  </header>
-  <main className="notebooks-main">
-    <div className="section-bar"><div className="section-title"><h1>Mes notebooks</h1><button className="icon-button" aria-label="Trier les notebooks" type="button"><Icon name="sort" size={18} /></button></div><button className="new-notebook" onClick={openWorkspace} type="button"><Icon name="add" size={19} /> Nouveau notebook</button></div>
-    <div className={`notebook-collection ${layout}`}>
-      {items.map(([title, caption, icon]) => <article className="notebook-card" key={title} onClick={openWorkspace} tabIndex={0} role="button" onKeyDown={(event) => { if (event.key === "Enter") openWorkspace(); }}>
-        <div className="card-top"><div className="notebook-symbol"><Icon name={icon === "pdf" ? "pdf" : "book"} size={20} /></div><button className="icon-button card-menu" aria-label={`Options de ${title}`} onClick={(event) => event.stopPropagation()} type="button"><Icon name="dots" size={19} /></button></div>
-        <div><h2>{title}</h2><p>{caption}</p></div>
-      </article>)}
-    </div>
-    {items.length === 0 && <p className="empty-filter">Aucun notebook ne correspond à cette recherche.</p>}
-  </main></>;
+type LibraryItem = {
+  id: number;
+  title: string;
+  caption: string;
+  icon: "book" | "pdf";
+  doc: LibraryDocument | null;
+};
+
+function LibraryScreen({
+  filter,
+  items,
+  layout,
+  setFilter,
+  setLayout,
+  openSettings,
+  onNewNotebook,
+  openDocument,
+}: {
+  filter: string;
+  items: LibraryItem[];
+  layout: Layout;
+  setFilter: (value: string) => void;
+  setLayout: (value: Layout) => void;
+  openSettings: () => void;
+  onNewNotebook: () => void;
+  openDocument: (doc: LibraryDocument | null) => void;
+}) {
+  return (
+    <>
+      <header className="home-topbar">
+        <div className="home-brand"><Icon name="book" size={27} /><span>Lectio</span></div>
+        <div className="home-actions">
+          <label className="notebook-search">
+            <Icon name="search" size={17} />
+            <input
+              aria-label="Rechercher des notebooks"
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+              placeholder="Rechercher des notebooks"
+              type="search"
+            />
+          </label>
+          <div className="view-toggle" aria-label="Mode d’affichage">
+            <button aria-label="Affichage en mosaïque" className={layout === "grid" ? "active" : ""} onClick={() => setLayout("grid")} type="button"><Icon name="grid" size={17} /></button>
+            <button aria-label="Affichage en liste" className={layout === "list" ? "active" : ""} onClick={() => setLayout("list")} type="button"><Icon name="list" size={17} /></button>
+          </div>
+          <button className="icon-button" aria-label="Paramètres" onClick={openSettings} type="button"><Icon name="settings" size={20} /></button>
+        </div>
+      </header>
+      <main className="notebooks-main">
+        <div className="section-bar">
+          <div className="section-title">
+            <h1>Mes notebooks</h1>
+            <button className="icon-button" aria-label="Trier les notebooks" type="button"><Icon name="sort" size={18} /></button>
+          </div>
+          <button className="new-notebook" onClick={onNewNotebook} type="button"><Icon name="add" size={19} /> Nouveau notebook</button>
+        </div>
+        <div className={`notebook-collection ${layout}`}>
+          {items.map((item) => (
+            <article
+              className="notebook-card"
+              key={item.id}
+              onClick={() => openDocument(item.doc)}
+              tabIndex={0}
+              role="button"
+              onKeyDown={(event) => {
+                if (event.key === "Enter") openDocument(item.doc);
+              }}
+            >
+              <div className="card-top">
+                <div className="notebook-symbol"><Icon name={item.icon} size={20} /></div>
+                <button className="icon-button card-menu" aria-label={`Options de ${item.title}`} onClick={(event) => event.stopPropagation()} type="button"><Icon name="dots" size={19} /></button>
+              </div>
+              <div><h2>{item.title}</h2><p>{item.caption}</p></div>
+            </article>
+          ))}
+        </div>
+        {items.length === 0 && <p className="empty-filter">Aucun notebook ne correspond à cette recherche.</p>}
+      </main>
+    </>
+  );
 }
 
-function WorkspaceScreen({ goHome, openSettings }: { goHome: () => void; openSettings: () => void }) {
+function WorkspaceScreen({
+  activeDoc,
+  onImportPdf,
+  goHome,
+  openSettings,
+}: {
+  activeDoc: LibraryDocument | null;
+  onImportPdf: () => void;
+  goHome: () => void;
+  openSettings: () => void;
+}) {
   const [question, setQuestion] = useState("");
-  return <div className="workspace-screen"><header className="workspace-topbar"><div className="workspace-top-left"><button className="icon-button" aria-label="Retour aux notebooks" onClick={goHome} type="button"><Icon name="arrowBack" size={19} /></button><button className="notebooks-link" onClick={goHome} type="button">Mes notebooks</button></div><div className="workspace-top-right"><button className="icon-button" aria-label="Paramètres" onClick={openSettings} type="button"><Icon name="settings" size={19} /></button></div></header>
-    <div className="workspace-layout"><aside className="sources-panel"><div className="sources-header"><h2>Sources</h2></div><div className="source-actions"><button type="button"><Icon name="add" size={17} />Ajouter des sources</button><button type="button"><Icon name="note" size={17} />Créer une note</button></div><div className="sources-search"><input aria-label="Rechercher de nouvelles sources" placeholder="Rechercher de nouvelles sources" /><button className="icon-button" aria-label="Rechercher" type="button"><Icon name="search" size={18} /></button></div><div className="select-sources"><button className="icon-button" aria-label="Trier les sources" type="button"><Icon name="sort" size={17} /></button><label>Tout sélectionner <input defaultChecked type="checkbox" /></label></div><ul className="source-list"><li><input defaultChecked type="checkbox" /><Icon name="pdf" size={19} /><span>Ajoutez un PDF pour commencer</span></li></ul><div className="sources-footer"><button type="button"><Icon name="upload" size={18} />Ajouter des sources</button></div></aside>
-      <main className="conversation"><div className="conversation-intro"><div className="conversation-logo"><Icon name="book" size={30} /></div><h1>Que souhaitez-vous apprendre ?</h1><p>Posez une question sur vos sources. Chaque résultat reste lié à sa page d’origine.</p></div><div className="question-composer"><textarea aria-label="Votre question" value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Posez une question sur vos sources…" rows={3} /><div className="composer-bottom"><button className="composer-add" type="button"><Icon name="add" size={18} /> Ajouter une source</button><button className="send-button" aria-label="Envoyer la question" disabled={!question.trim()} type="button"><Icon name="send" size={18} /></button></div></div></main>
-      <aside className="studio-panel"><div className="studio-header"><h2>Studio</h2></div><div className="studio-empty"><Icon name="note" size={26} /><h3>Créez à partir de vos sources</h3><p>Notes, guides de révision et synthèses apparaîtront ici.</p></div></aside>
-    </div></div>;
+  const [sessionId, setSessionId] = useState<number | null>(null);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!isTauri() || !activeDoc) {
+      setSessionId(null);
+      setMessages([]);
+      return;
+    }
+
+    let cancelled = false;
+    async function initSession() {
+      if (!activeDoc) return;
+      const sessions = await invoke<Session[]>("list_sessions", { documentId: activeDoc.id });
+      let current = sessions[0];
+      if (!current) {
+        current = await invoke<Session>("create_session", {
+          documentId: activeDoc.id,
+          title: `Session · ${activeDoc.title}`,
+        });
+      }
+      if (cancelled) return;
+      setSessionId(current.id);
+      const history = await invoke<Message[]>("get_session_messages", { sessionId: current.id });
+      if (!cancelled) setMessages(history);
+    }
+
+    void initSession();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeDoc]);
+
+  const handleSend = async () => {
+    const trimmed = question.trim();
+    if (!trimmed || !isTauri() || !activeDoc || sessionId === null || loading) return;
+    setLoading(true);
+    setQuestion("");
+    try {
+      const assistantMsg = await invoke<Message>("ask_document", {
+        sessionId,
+        documentId: activeDoc.id,
+        question: trimmed,
+      });
+      const history = await invoke<Message[]>("get_session_messages", { sessionId });
+      setMessages(history.length > 0 ? history : [assistantMsg]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="workspace-screen">
+      <header className="workspace-topbar">
+        <div className="workspace-top-left">
+          <button className="icon-button" aria-label="Retour aux notebooks" onClick={goHome} type="button"><Icon name="arrowBack" size={19} /></button>
+          <button className="notebooks-link" onClick={goHome} type="button">Mes notebooks</button>
+          {activeDoc && <span style={{ marginLeft: 12, opacity: 0.7, fontSize: "0.9rem" }}>{activeDoc.title}</span>}
+        </div>
+        <div className="workspace-top-right">
+          <button className="icon-button" aria-label="Paramètres" onClick={openSettings} type="button"><Icon name="settings" size={19} /></button>
+        </div>
+      </header>
+      <div className="workspace-layout">
+        <aside className="sources-panel">
+          <div className="sources-header"><h2>Sources</h2></div>
+          <div className="source-actions">
+            <button onClick={onImportPdf} type="button"><Icon name="add" size={17} />Ajouter des sources</button>
+            <button type="button"><Icon name="note" size={17} />Créer une note</button>
+          </div>
+          <div className="sources-search">
+            <input aria-label="Rechercher de nouvelles sources" placeholder="Rechercher de nouvelles sources" />
+            <button className="icon-button" aria-label="Rechercher" type="button"><Icon name="search" size={18} /></button>
+          </div>
+          <div className="select-sources">
+            <button className="icon-button" aria-label="Trier les sources" type="button"><Icon name="sort" size={17} /></button>
+            <label>Tout sélectionner <input defaultChecked type="checkbox" /></label>
+          </div>
+          <ul className="source-list">
+            <li>
+              <input defaultChecked type="checkbox" />
+              <Icon name="pdf" size={19} />
+              <span>{activeDoc ? `${activeDoc.title} (${activeDoc.pageCount} p.)` : "Ajoutez un PDF pour commencer"}</span>
+            </li>
+          </ul>
+          <div className="sources-footer">
+            <button onClick={onImportPdf} type="button"><Icon name="upload" size={18} />Ajouter des sources</button>
+          </div>
+        </aside>
+
+        <main className="conversation">
+          {messages.length === 0 ? (
+            <div className="conversation-intro">
+              <div className="conversation-logo"><Icon name="book" size={30} /></div>
+              <h1>Que souhaitez-vous apprendre ?</h1>
+              <p>Posez une question sur vos sources. Chaque résultat reste lié à sa page d’origine.</p>
+            </div>
+          ) : (
+            <div style={{ flex: 1, overflowY: "auto", padding: "16px 24px", display: "flex", flexDirection: "column", gap: "12px" }}>
+              {messages.map((msg) => (
+                <div
+                  key={msg.id}
+                  style={{
+                    alignSelf: msg.role === "user" ? "flex-end" : "flex-start",
+                    maxWidth: "85%",
+                    padding: "10px 14px",
+                    borderRadius: "12px",
+                    background: msg.role === "user" ? "#1e293b" : "#f1f5f9",
+                    color: msg.role === "user" ? "#ffffff" : "#0f172a",
+                    whiteSpace: "pre-wrap",
+                    fontSize: "0.95rem",
+                  }}
+                >
+                  <div>{msg.content}</div>
+                  {msg.citations.length > 0 && (
+                    <div style={{ marginTop: 8, display: "flex", gap: 6, flexWrap: "wrap" }}>
+                      {msg.citations.map((cit) => (
+                        <span
+                          key={cit.chunkId}
+                          style={{
+                            fontSize: "0.75rem",
+                            padding: "2px 8px",
+                            borderRadius: "999px",
+                            background: "#e2e8f0",
+                            color: "#334155",
+                          }}
+                        >
+                          Page {cit.pageNo}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="question-composer">
+            <textarea
+              aria-label="Votre question"
+              value={question}
+              onChange={(event) => setQuestion(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey) {
+                  event.preventDefault();
+                  void handleSend();
+                }
+              }}
+              placeholder={activeDoc ? "Posez une question sur vos sources…" : "Importez d’abord un PDF pour poser une question…"}
+              rows={3}
+            />
+            <div className="composer-bottom">
+              <button className="composer-add" onClick={onImportPdf} type="button"><Icon name="add" size={18} /> Ajouter une source</button>
+              <button
+                className="send-button"
+                aria-label="Envoyer la question"
+                disabled={!question.trim() || !activeDoc || loading}
+                onClick={() => void handleSend()}
+                type="button"
+              >
+                <Icon name="send" size={18} />
+              </button>
+            </div>
+          </div>
+        </main>
+
+        <aside className="studio-panel">
+          <div className="studio-header"><h2>Studio</h2></div>
+          <div className="studio-empty">
+            <Icon name="note" size={26} />
+            <h3>Créez à partir de vos sources</h3>
+            <p>Quiz, rapports, cartes mentales et synthèses apparaîtront ici (100 % local).</p>
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
 }
 
 function SettingsDialog({ close }: { close: () => void }) {
-  return <div className="dialog-layer" role="presentation"><button className="dialog-scrim" aria-label="Fermer les paramètres" onClick={close} type="button" /><section aria-modal="true" aria-labelledby="settings-title" className="settings-dialog" role="dialog"><aside className="settings-nav"><p>Paramètres</p><button className="selected" type="button"><Icon name="settings" size={18} />Général</button><p>Système</p><button type="button"><Icon name="book" size={18} />Stockage</button><p>Application</p><button type="button"><Icon name="note" size={18} />À propos</button></aside><div className="settings-content"><button className="icon-button close-settings" aria-label="Fermer les paramètres" onClick={close} type="button"><Icon name="close" size={20} /></button><h1 id="settings-title">Général</h1><p>Réglez les préférences locales de Lectio. Aucun réglage ne quitte votre appareil.</p><div className="setting-row"><div><h2>Langue de l’interface</h2><p>Français (FR)</p></div><button type="button">Français</button></div><div className="setting-row"><div><h2>Aperçu automatique de la page citée</h2><p>Ouvrir la page source lorsque vous sélectionnez un extrait.</p></div><button className="dark-button" type="button">Activé</button></div><div className="setting-row"><div><h2>Connexion réseau</h2><p>Lectio ne contacte aucun serveur.</p></div><span className="local-status">Hors ligne</span></div></div></section></div>;
+  return (
+    <div className="dialog-layer" role="presentation">
+      <button className="dialog-scrim" aria-label="Fermer les paramètres" onClick={close} type="button" />
+      <section aria-modal="true" aria-labelledby="settings-title" className="settings-dialog" role="dialog">
+        <aside className="settings-nav">
+          <p>Paramètres</p>
+          <button className="selected" type="button"><Icon name="settings" size={18} />Général</button>
+          <p>Système</p>
+          <button type="button"><Icon name="book" size={18} />Stockage</button>
+          <p>Application</p>
+          <button type="button"><Icon name="note" size={18} />À propos</button>
+        </aside>
+        <div className="settings-content">
+          <button className="icon-button close-settings" aria-label="Fermer les paramètres" onClick={close} type="button"><Icon name="close" size={20} /></button>
+          <h1 id="settings-title">Général</h1>
+          <p>Réglez les préférences locales de Lectio. Aucun réglage ne quitte votre appareil.</p>
+          <div className="setting-row"><div><h2>Langue de l’interface</h2><p>Français (FR)</p></div><button type="button">Français</button></div>
+          <div className="setting-row"><div><h2>Aperçu automatique de la page citée</h2><p>Ouvrir la page source lorsque vous sélectionnez un extrait.</p></div><button className="dark-button" type="button">Activé</button></div>
+          <div className="setting-row"><div><h2>Connexion réseau</h2><p>Lectio ne contacte aucun serveur.</p></div><span className="local-status">Hors ligne</span></div>
+        </div>
+      </section>
+    </div>
+  );
 }
 
 export default App;
