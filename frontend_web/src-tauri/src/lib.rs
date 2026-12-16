@@ -6,7 +6,7 @@ use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use core_rag::{
     ingest_pdf, CitationRecord, DocumentId, LocalLlmClient, LocalLlmConfig, MessageRecord,
     MessageRole, PageNumber, PdfBackend, PdfiumBackend, SearchHit, SessionId, SessionRecord,
-    Store,
+    Store, StudioKind,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
@@ -146,7 +146,7 @@ fn list_library_documents(app: AppHandle) -> Result<Vec<LibraryDocument>, String
         })
 }
 
-/// Imports a PDF atomically into the local library and indexes its text.
+/// Imports a PDF atomically into the local library and indexes its text (and vectors if Ollama is running).
 #[tauri::command]
 fn import_pdf(app: AppHandle, path: String) -> Result<LibraryDocument, String> {
     let lib_dir = data_dir(&app)?;
@@ -154,6 +154,24 @@ fn import_pdf(app: AppHandle, path: String) -> Result<LibraryDocument, String> {
     let backend = PdfiumBackend::new();
     let report = ingest_pdf(&mut store, &backend, &PathBuf::from(path), &lib_dir)
         .map_err(|error| error.to_string())?;
+
+    let config = LocalLlmConfig::default();
+    let llm = LocalLlmClient::new(config.clone());
+    if let Ok(chunks) = store.document_chunks(report.document_id, 500) {
+        for batch in chunks.chunks(32) {
+            let texts: Vec<&str> = batch.iter().map(|(_, _, text)| text.as_str()).collect();
+            if let Ok(vectors) = llm.embed_texts(&texts) {
+                let pairs: Vec<_> = batch
+                    .iter()
+                    .zip(vectors)
+                    .map(|((chunk_id, _, _), vec)| (*chunk_id, vec))
+                    .collect();
+                let _ = store.upsert_chunk_embeddings(&config.embed_model, &pairs);
+            } else {
+                break;
+            }
+        }
+    }
 
     Ok(LibraryDocument {
         id: report.document_id.get(),
@@ -222,6 +240,7 @@ fn ask_document(
     session_id: i64,
     document_id: i64,
     question: String,
+    chat_model: Option<String>,
 ) -> Result<MessageDto, String> {
     let mut store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
     let sess_id = SessionId::new(session_id);
@@ -231,7 +250,11 @@ fn ask_document(
         .add_message(sess_id, MessageRole::User, &question, &[])
         .map_err(|error| error.to_string())?;
 
-    let llm = LocalLlmClient::new(LocalLlmConfig::default());
+    let mut config = LocalLlmConfig::default();
+    if let Some(model) = chat_model.filter(|m| !m.trim().is_empty()) {
+        config.chat_model = model;
+    }
+    let llm = LocalLlmClient::new(config);
     let hits = match llm.embed_texts(&[question.as_str()]) {
         Ok(embeds) if !embeds.is_empty() => store
             .search_hybrid(Some(doc_id), &question, &embeds[0], 4)
@@ -308,6 +331,46 @@ fn render_document_page(
     Ok(format!("data:image/png;base64,{}", BASE64_STANDARD.encode(png)))
 }
 
+/// Generates a local Studio artifact (quiz, report, or mindmap) for a document.
+#[tauri::command]
+fn generate_studio_artifact(
+    app: AppHandle,
+    document_id: i64,
+    kind: String,
+    chat_model: Option<String>,
+) -> Result<String, String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    let doc_id = DocumentId::new(document_id);
+    let doc = store
+        .document(doc_id)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "document introuvable".to_owned())?;
+
+    let chunks = store
+        .document_chunks(doc_id, 16)
+        .map_err(|error| error.to_string())?;
+    let page_chunks: Vec<(PageNumber, String)> = chunks
+        .into_iter()
+        .map(|(_, page_no, text)| (page_no, text))
+        .collect();
+
+    let studio_kind = match kind.as_str() {
+        "quiz" => StudioKind::Quiz,
+        "report" => StudioKind::Report,
+        "mindmap" => StudioKind::MindMap,
+        other => return Err(format!("type Studio inconnu : {other}")),
+    };
+
+    let mut config = LocalLlmConfig::default();
+    if let Some(model) = chat_model.filter(|m| !m.trim().is_empty()) {
+        config.chat_model = model;
+    }
+
+    LocalLlmClient::new(config)
+        .generate_studio(studio_kind, &doc.title, &page_chunks)
+        .map_err(|error| error.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -321,7 +384,8 @@ pub fn run() {
             list_sessions,
             get_session_messages,
             ask_document,
-            render_document_page
+            render_document_page,
+            generate_studio_artifact
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
