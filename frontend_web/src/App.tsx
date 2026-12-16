@@ -1,4 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import "./App.css";
@@ -21,6 +22,14 @@ type Session = {
   title: string;
   createdAt: number;
   updatedAt: number;
+};
+type NoteItem = {
+  id: number;
+  documentId: number | null;
+  kind: "note" | "quiz" | "report" | "mindmap";
+  title: string;
+  content: string;
+  createdAt: number;
 };
 
 type IconName =
@@ -161,9 +170,13 @@ function App() {
       ) : (
         <WorkspaceScreen
           activeDoc={activeDoc}
+          documents={documents}
           chatModel={chatModel}
           onImportPdf={() => void handleImportPdf()}
-          goHome={() => setView("library")}
+          goHome={() => {
+            refreshDocuments();
+            setView("library");
+          }}
           openSettings={() => setSettingsOpen(true)}
         />
       )}
@@ -263,12 +276,14 @@ function LibraryScreen({
 
 function WorkspaceScreen({
   activeDoc,
+  documents,
   chatModel,
   onImportPdf,
   goHome,
   openSettings,
 }: {
   activeDoc: LibraryDocument | null;
+  documents: LibraryDocument[];
   chatModel: string;
   onImportPdf: () => void;
   goHome: () => void;
@@ -277,33 +292,83 @@ function WorkspaceScreen({
   const [question, setQuestion] = useState("");
   const [sessionId, setSessionId] = useState<number | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [streamingText, setStreamingText] = useState("");
   const [loading, setLoading] = useState(false);
   const [previewPage, setPreviewPage] = useState<{ pageNo: number; src: string } | null>(null);
-  const [studioOutput, setStudioOutput] = useState<{ title: string; content: string } | null>(null);
+  const [notes, setNotes] = useState<NoteItem[]>([]);
   const [studioLoading, setStudioLoading] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<number[]>(() =>
+    activeDoc ? [activeDoc.id] : documents.map((d) => d.id)
+  );
 
-  const runStudio = async (kind: "quiz" | "report" | "mindmap", label: string) => {
-    if (!isTauri() || !activeDoc || studioLoading) return;
+  useEffect(() => {
+    if (activeDoc && !selectedIds.includes(activeDoc.id)) {
+      setSelectedIds((prev) => [...prev, activeDoc.id]);
+    }
+  }, [activeDoc, selectedIds]);
+
+  const toggleSource = (id: number) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const toggleAllSources = () => {
+    if (selectedIds.length === documents.length) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(documents.map((d) => d.id));
+    }
+  };
+
+  const refreshNotes = () => {
+    if (!isTauri()) return;
+    void invoke<NoteItem[]>("list_notes", {
+      documentId: activeDoc ? activeDoc.id : null,
+    })
+      .then(setNotes)
+      .catch(() => undefined);
+  };
+
+  const runStudio = async (kind: "quiz" | "report" | "mindmap") => {
+    if (!isTauri() || selectedIds.length === 0 || studioLoading) return;
     setStudioLoading(true);
     try {
-      const content = await invoke<string>("generate_studio_artifact", {
-        documentId: activeDoc.id,
+      await invoke<NoteItem>("generate_studio_artifact", {
+        documentIds: selectedIds,
         kind,
         chatModel,
       });
-      setStudioOutput({ title: label, content });
-    } catch (err) {
-      setStudioOutput({ title: label, content: `Erreur : ${String(err)}` });
+      refreshNotes();
     } finally {
       setStudioLoading(false);
     }
   };
 
+  const handleCreateNote = async () => {
+    if (!isTauri()) return;
+    const content = window.prompt("Contenu de votre note :");
+    if (!content || !content.trim()) return;
+    await invoke<NoteItem>("create_note", {
+      documentId: activeDoc ? activeDoc.id : null,
+      title: "Note personnelle",
+      content: content.trim(),
+    });
+    refreshNotes();
+  };
+
+  const handleDeleteNote = async (noteId: number) => {
+    if (!isTauri()) return;
+    await invoke("delete_note", { noteId });
+    refreshNotes();
+  };
+
   const openPagePreview = async (pageNo: number) => {
-    if (!isTauri() || !activeDoc) return;
+    const targetDocId = activeDoc?.id ?? selectedIds[0];
+    if (!isTauri() || !targetDocId) return;
     try {
       const src = await invoke<string>("render_document_page", {
-        documentId: activeDoc.id,
+        documentId: targetDocId,
         pageNo,
         width: 900,
       });
@@ -317,6 +382,7 @@ function WorkspaceScreen({
     if (!isTauri() || !activeDoc) {
       setSessionId(null);
       setMessages([]);
+      setNotes([]);
       return;
     }
 
@@ -335,6 +401,8 @@ function WorkspaceScreen({
       setSessionId(current.id);
       const history = await invoke<Message[]>("get_session_messages", { sessionId: current.id });
       if (!cancelled) setMessages(history);
+      const savedNotes = await invoke<NoteItem[]>("list_notes", { documentId: activeDoc.id });
+      if (!cancelled) setNotes(savedNotes);
     }
 
     void initSession();
@@ -343,15 +411,38 @@ function WorkspaceScreen({
     };
   }, [activeDoc]);
 
+  useEffect(() => {
+    if (!isTauri() || sessionId === null) return;
+    const unlistenPromise = listen<{ sessionId: number; token: string; done: boolean }>(
+      "chat-stream",
+      (event) => {
+        if (event.payload.sessionId !== sessionId) return;
+        if (event.payload.done) {
+          setStreamingText("");
+        } else if (event.payload.token) {
+          setStreamingText((prev) => prev + event.payload.token);
+        }
+      }
+    );
+    return () => {
+      void unlistenPromise.then((unlisten) => unlisten());
+    };
+  }, [sessionId]);
+
   const handleSend = async () => {
     const trimmed = question.trim();
-    if (!trimmed || !isTauri() || !activeDoc || sessionId === null || loading) return;
+    if (!trimmed || !isTauri() || selectedIds.length === 0 || sessionId === null || loading) return;
     setLoading(true);
+    setStreamingText("");
     setQuestion("");
+    setMessages((prev) => [
+      ...prev,
+      { id: -Date.now(), sessionId, role: "user", content: trimmed, createdAt: Date.now(), citations: [] },
+    ]);
     try {
       const assistantMsg = await invoke<Message>("ask_document", {
         sessionId,
-        documentId: activeDoc.id,
+        documentIds: selectedIds,
         question: trimmed,
         chatModel,
       });
@@ -379,7 +470,7 @@ function WorkspaceScreen({
           <div className="sources-header"><h2>Sources</h2></div>
           <div className="source-actions">
             <button onClick={onImportPdf} type="button"><Icon name="add" size={17} />Ajouter des sources</button>
-            <button type="button"><Icon name="note" size={17} />Créer une note</button>
+            <button onClick={() => void handleCreateNote()} type="button"><Icon name="note" size={17} />Créer une note</button>
           </div>
           <div className="sources-search">
             <input aria-label="Rechercher de nouvelles sources" placeholder="Rechercher de nouvelles sources" />
@@ -387,14 +478,35 @@ function WorkspaceScreen({
           </div>
           <div className="select-sources">
             <button className="icon-button" aria-label="Trier les sources" type="button"><Icon name="sort" size={17} /></button>
-            <label>Tout sélectionner <input defaultChecked type="checkbox" /></label>
+            <label>
+              Tout sélectionner{" "}
+              <input
+                checked={documents.length > 0 && selectedIds.length === documents.length}
+                onChange={toggleAllSources}
+                type="checkbox"
+              />
+            </label>
           </div>
           <ul className="source-list">
-            <li>
-              <input defaultChecked type="checkbox" />
-              <Icon name="pdf" size={19} />
-              <span>{activeDoc ? `${activeDoc.title} (${activeDoc.pageCount} p.)` : "Ajoutez un PDF pour commencer"}</span>
-            </li>
+            {documents.length > 0 ? (
+              documents.map((doc) => (
+                <li key={doc.id}>
+                  <input
+                    checked={selectedIds.includes(doc.id)}
+                    onChange={() => toggleSource(doc.id)}
+                    type="checkbox"
+                  />
+                  <Icon name="pdf" size={19} />
+                  <span>{doc.title} ({doc.pageCount} p.)</span>
+                </li>
+              ))
+            ) : (
+              <li>
+                <input defaultChecked type="checkbox" />
+                <Icon name="pdf" size={19} />
+                <span>Ajoutez un PDF pour commencer</span>
+              </li>
+            )}
           </ul>
           <div className="sources-footer">
             <button onClick={onImportPdf} type="button"><Icon name="upload" size={18} />Ajouter des sources</button>
@@ -449,6 +561,22 @@ function WorkspaceScreen({
                   )}
                 </div>
               ))}
+              {loading && (
+                <div
+                  style={{
+                    alignSelf: "flex-start",
+                    maxWidth: "85%",
+                    padding: "10px 14px",
+                    borderRadius: "12px",
+                    background: "#f1f5f9",
+                    color: "#0f172a",
+                    whiteSpace: "pre-wrap",
+                    fontSize: "0.95rem",
+                  }}
+                >
+                  {streamingText || "Recherche dans vos sources…"}
+                </div>
+              )}
             </div>
           )}
 
@@ -471,7 +599,7 @@ function WorkspaceScreen({
               <button
                 className="send-button"
                 aria-label="Envoyer la question"
-                disabled={!question.trim() || !activeDoc || loading}
+                disabled={!question.trim() || selectedIds.length === 0 || loading}
                 onClick={() => void handleSend()}
                 type="button"
               >
@@ -484,30 +612,60 @@ function WorkspaceScreen({
         <aside className="studio-panel">
           <div className="studio-header"><h2>Studio</h2></div>
           <div style={{ display: "grid", gridTemplateColumns: "1fr", gap: "8px", padding: "12px" }}>
-            <button disabled={!activeDoc || studioLoading} onClick={() => void runStudio("quiz", "Quiz de révision")} type="button" style={{ padding: "8px 12px", borderRadius: "8px", border: "1px solid #cbd5e1", background: "#fff", cursor: "pointer", textAlign: "left" }}>
+            <button disabled={selectedIds.length === 0 || studioLoading} onClick={() => void runStudio("quiz")} type="button" style={{ padding: "8px 12px", borderRadius: "8px", border: "1px solid #cbd5e1", background: "#fff", cursor: "pointer", textAlign: "left" }}>
               Quiz (QCM)
             </button>
-            <button disabled={!activeDoc || studioLoading} onClick={() => void runStudio("report", "Fiche de révision")} type="button" style={{ padding: "8px 12px", borderRadius: "8px", border: "1px solid #cbd5e1", background: "#fff", cursor: "pointer", textAlign: "left" }}>
+            <button disabled={selectedIds.length === 0 || studioLoading} onClick={() => void runStudio("report")} type="button" style={{ padding: "8px 12px", borderRadius: "8px", border: "1px solid #cbd5e1", background: "#fff", cursor: "pointer", textAlign: "left" }}>
               Fiche de révision / Rapport
             </button>
-            <button disabled={!activeDoc || studioLoading} onClick={() => void runStudio("mindmap", "Carte mentale")} type="button" style={{ padding: "8px 12px", borderRadius: "8px", border: "1px solid #cbd5e1", background: "#fff", cursor: "pointer", textAlign: "left" }}>
+            <button disabled={selectedIds.length === 0 || studioLoading} onClick={() => void runStudio("mindmap")} type="button" style={{ padding: "8px 12px", borderRadius: "8px", border: "1px solid #cbd5e1", background: "#fff", cursor: "pointer", textAlign: "left" }}>
               Carte mentale
             </button>
           </div>
           {studioLoading ? (
             <div className="studio-empty"><p>Génération locale en cours avec {chatModel}…</p></div>
-          ) : studioOutput ? (
-            <div style={{ padding: "0 12px 16px", overflowY: "auto", flex: 1 }}>
-              <h3 style={{ margin: "4px 0 8px", fontSize: "0.95rem" }}>{studioOutput.title}</h3>
-              <div style={{ whiteSpace: "pre-wrap", fontSize: "0.85rem", lineHeight: 1.5, background: "#f8fafc", padding: "10px", borderRadius: "8px", border: "1px solid #e2e8f0" }}>
-                {studioOutput.content}
-              </div>
+          ) : notes.length > 0 ? (
+            <div style={{ padding: "0 12px 16px", overflowY: "auto", flex: 1, display: "flex", flexDirection: "column", gap: "10px" }}>
+              {notes.map((note) => (
+                <div key={note.id} style={{ background: "#f8fafc", padding: "10px", borderRadius: "8px", border: "1px solid #e2e8f0" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
+                    <strong style={{ fontSize: "0.9rem" }}>{note.title}</strong>
+                    <button
+                      aria-label="Supprimer la note"
+                      className="icon-button"
+                      onClick={() => void handleDeleteNote(note.id)}
+                      type="button"
+                    >
+                      <Icon name="close" size={14} />
+                    </button>
+                  </div>
+                  <div style={{ whiteSpace: "pre-wrap", fontSize: "0.84rem", lineHeight: 1.5 }}>
+                    {note.content}
+                  </div>
+                </div>
+              ))}
+              {loading && (
+                <div
+                  style={{
+                    alignSelf: "flex-start",
+                    maxWidth: "85%",
+                    padding: "10px 14px",
+                    borderRadius: "12px",
+                    background: "#f1f5f9",
+                    color: "#0f172a",
+                    whiteSpace: "pre-wrap",
+                    fontSize: "0.95rem",
+                  }}
+                >
+                  {streamingText || "Recherche dans vos sources…"}
+                </div>
+              )}
             </div>
           ) : (
             <div className="studio-empty">
               <Icon name="note" size={26} />
               <h3>Créez à partir de vos sources</h3>
-              <p>Quiz, fiches de révision et cartes mentales générés 100 % en local.</p>
+              <p>Quiz, fiches de révision et cartes mentales générés et sauvegardés 100 % en local.</p>
             </div>
           )}
         </aside>
@@ -579,6 +737,22 @@ function SettingsDialog({
                   {preset.label}
                 </button>
               ))}
+              {loading && (
+                <div
+                  style={{
+                    alignSelf: "flex-start",
+                    maxWidth: "85%",
+                    padding: "10px 14px",
+                    borderRadius: "12px",
+                    background: "#f1f5f9",
+                    color: "#0f172a",
+                    whiteSpace: "pre-wrap",
+                    fontSize: "0.95rem",
+                  }}
+                >
+                  {streamingText || "Recherche dans vos sources…"}
+                </div>
+              )}
             </div>
             <input
               aria-label="Nom du modèle Ollama"
