@@ -1,0 +1,178 @@
+//! Atomic PDF import, hashing, chunking, and persistence pipeline.
+
+use std::{
+    fs,
+    io::Read,
+    path::{Path, PathBuf},
+};
+
+use crate::{
+    chunk_page, ChunkConfig, CoreError, DocumentId, DocumentStatus, NewDocument, OcrBackend,
+    PdfBackend, Store, TesseractOcr,
+};
+
+const DEFAULT_POOR_TEXT_THRESHOLD_CHARS: usize = 40;
+
+/// Result of an atomic PDF import into the local library.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IngestReport {
+    /// Assigned identifier in the SQLite store.
+    pub document_id: DocumentId,
+    /// Display title derived from the source filename.
+    pub title: String,
+    /// Total number of pages extracted.
+    pub page_count: u32,
+    /// Total number of chunks indexed.
+    pub chunk_count: usize,
+    /// Final indexing status.
+    pub status: DocumentStatus,
+}
+
+/// Imports a PDF atomically into `library_dir`, extracts text (with Tesseract OCR fallback
+/// on scanned/poor-text pages when available), chunks pages, and indexes in `store`.
+///
+/// # Errors
+///
+/// Returns [`CoreError`] if reading, copying, extracting, or storing fails. Temporary files are
+/// cleaned up on failure.
+pub fn ingest_pdf(
+    store: &mut Store,
+    backend: &dyn PdfBackend,
+    source_path: &Path,
+    library_dir: &Path,
+) -> Result<IngestReport, CoreError> {
+    let tesseract = TesseractOcr::new();
+    let ocr: Option<&dyn OcrBackend> = if TesseractOcr::is_available() {
+        Some(&tesseract)
+    } else {
+        None
+    };
+    ingest_pdf_with_ocr(store, backend, ocr, source_path, library_dir)
+}
+
+/// Imports a PDF atomically using an explicit optional [`OcrBackend`] for poor-text pages.
+///
+/// # Errors
+///
+/// Returns [`CoreError`] if reading, copying, extracting, or storing fails.
+pub fn ingest_pdf_with_ocr(
+    store: &mut Store,
+    backend: &dyn PdfBackend,
+    ocr: Option<&dyn OcrBackend>,
+    source_path: &Path,
+    library_dir: &Path,
+) -> Result<IngestReport, CoreError> {
+    if !source_path.is_file() {
+        return Err(CoreError::PdfBackend(format!(
+            "fichier introuvable : {}",
+            source_path.display()
+        )));
+    }
+
+    let source_hash = hash_file_blake3(source_path)?;
+    let pdfs_dir = library_dir.join("pdfs");
+    fs::create_dir_all(&pdfs_dir)
+        .map_err(|err| CoreError::PdfBackend(format!("impossible de créer {pdfs_dir:?} : {err}")))?;
+
+    let managed_path = pdfs_dir.join(format!("{source_hash}.pdf"));
+    let temp_path = pdfs_dir.join(format!("{source_hash}.pdf.tmp"));
+
+    if !managed_path.exists() {
+        if let Err(err) = fs::copy(source_path, &temp_path) {
+            let _ = fs::remove_file(&temp_path);
+            return Err(CoreError::PdfBackend(format!(
+                "échec de copie du PDF : {err}"
+            )));
+        }
+        if let Err(err) = fs::rename(&temp_path, &managed_path) {
+            let _ = fs::remove_file(&temp_path);
+            return Err(CoreError::PdfBackend(format!(
+                "échec de finalisation de la copie gérée : {err}"
+            )));
+        }
+    }
+
+    let mut pages = backend.extract_pages(&managed_path)?;
+    if let Some(ocr_engine) = ocr {
+        for page in &mut pages {
+            if page.text.trim().chars().count() < DEFAULT_POOR_TEXT_THRESHOLD_CHARS {
+                if let Ok(png) = backend.render_page(&managed_path, page.page_no, 1600) {
+                    if let Ok(ocr_text) = ocr_engine.recognize_png(&png) {
+                        if ocr_text.trim().chars().count() > page.text.trim().chars().count() {
+                            page.text = ocr_text;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let page_count = u32::try_from(pages.len())
+        .map_err(|_| CoreError::PdfBackend("nombre de pages hors limites".to_owned()))?;
+
+    let config = ChunkConfig::new(180, 30)?;
+    let mut chunks = Vec::new();
+    for page in &pages {
+        chunks.extend(chunk_page(page.page_no, &page.text, config));
+    }
+
+    let status = if chunks.is_empty() {
+        DocumentStatus::Unsearchable
+    } else {
+        DocumentStatus::Indexed
+    };
+
+    let title = derive_title(source_path);
+    let new_doc = NewDocument {
+        title: title.clone(),
+        source_path: path_to_string(source_path),
+        managed_path: path_to_string(&managed_path),
+        source_hash,
+        page_count,
+        status,
+    };
+
+    let (document_id, chunk_ids) = store.insert_document(
+        &new_doc,
+        &pages,
+        &chunks,
+        DEFAULT_POOR_TEXT_THRESHOLD_CHARS,
+    )?;
+
+    Ok(IngestReport {
+        document_id,
+        title,
+        page_count,
+        chunk_count: chunk_ids.len(),
+        status,
+    })
+}
+
+fn hash_file_blake3(path: &Path) -> Result<String, CoreError> {
+    let mut file = fs::File::open(path)
+        .map_err(|err| CoreError::PdfBackend(format!("impossible d'ouvrir le PDF : {err}")))?;
+    let mut hasher = blake3::Hasher::new();
+    let mut buffer = [0_u8; 65_536];
+    loop {
+        let read = file
+            .read(&mut buffer)
+            .map_err(|err| CoreError::PdfBackend(format!("erreur de lecture PDF : {err}")))?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(hasher.finalize().to_hex().to_string())
+}
+
+fn derive_title(path: &Path) -> String {
+    path.file_stem()
+        .and_then(|s| s.to_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Document sans titre")
+        .to_owned()
+}
+
+fn path_to_string(path: &Path) -> String {
+    PathBuf::from(path).to_string_lossy().into_owned()
+}
