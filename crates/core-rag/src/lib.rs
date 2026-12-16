@@ -15,6 +15,7 @@ pub use llm::{LocalLlmClient, LocalLlmConfig, StudioKind};
 pub use pdf::{ExtractedPage, PageNumber, PdfBackend};
 pub use pdfium_backend::PdfiumBackend;
 pub use store::{
-    ChunkId, CitationRecord, DocumentId, DocumentRecord, DocumentStatus, MessageRecord,
-    MessageRole, NewDocument, SearchHit, SessionId, SessionRecord, Store,
+    assess_retrieval_confidence, ChunkId, CitationRecord, DocumentId, DocumentRecord,
+    DocumentStatus, MessageRecord, MessageRole, NewDocument, NoteKind, NoteRecord,
+    RetrievalConfidence, SearchHit, SessionId, SessionRecord, Store,
 };

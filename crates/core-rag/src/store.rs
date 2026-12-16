@@ -90,6 +90,15 @@ CREATE TABLE IF NOT EXISTS message_citations (
     score REAL NOT NULL,
     PRIMARY KEY (message_id, chunk_id)
 );
+
+CREATE TABLE IF NOT EXISTS notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    document_id INTEGER REFERENCES documents(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL DEFAULT 'note',
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    created_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
 "#;
 
 /// Strong identifier for an indexed document.
@@ -302,6 +311,103 @@ pub struct MessageRecord {
     pub created_at: i64,
     /// Verifiable source citations linked to this message.
     pub citations: Vec<CitationRecord>,
+}
+
+/// Kind of persisted user note or Studio artifact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoteKind {
+    /// Free-form user note.
+    Note,
+    /// Generated revision quiz.
+    Quiz,
+    /// Generated revision sheet / report.
+    Report,
+    /// Generated mind map outline.
+    MindMap,
+}
+
+impl NoteKind {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Note => "note",
+            Self::Quiz => "quiz",
+            Self::Report => "report",
+            Self::MindMap => "mindmap",
+        }
+    }
+
+    fn from_str(value: &str) -> Result<Self, CoreError> {
+        match value {
+            "note" => Ok(Self::Note),
+            "quiz" => Ok(Self::Quiz),
+            "report" => Ok(Self::Report),
+            "mindmap" => Ok(Self::MindMap),
+            other => Err(CoreError::InvalidData(format!("unknown note kind: {other}"))),
+        }
+    }
+}
+
+/// A persisted note or Studio artifact linked optionally to a document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoteRecord {
+    /// Unique identifier of the note.
+    pub id: i64,
+    /// Optional document identifier.
+    pub document_id: Option<DocumentId>,
+    /// Note or Studio artifact kind.
+    pub kind: NoteKind,
+    /// Short title.
+    pub title: String,
+    /// Markdown or plain text body.
+    pub content: String,
+    /// Unix timestamp (seconds) of creation.
+    pub created_at: i64,
+}
+
+/// Confidence level of retrieved passages before invoking a local LLM.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetrievalConfidence {
+    /// Strong lexical or hybrid match; safe to synthesize an answer.
+    Confident,
+    /// Weak match; warn the user that results are uncertain.
+    Uncertain,
+    /// No meaningful overlap; abstain early without calling the LLM.
+    Insufficient,
+}
+
+/// Evaluates retrieval quality using query-to-passage lexical overlap to prevent hallucinations.
+#[must_use]
+pub fn assess_retrieval_confidence(query: &str, hits: &[SearchHit]) -> RetrievalConfidence {
+    if hits.is_empty() {
+        return RetrievalConfidence::Insufficient;
+    }
+
+    let query_terms: Vec<String> = query
+        .split(|c: char| !c.is_alphanumeric())
+        .map(str::to_lowercase)
+        .filter(|t| t.chars().count() >= 3)
+        .collect();
+
+    if query_terms.is_empty() {
+        return RetrievalConfidence::Confident;
+    }
+
+    let mut max_overlap = 0_usize;
+    for hit in hits {
+        let lower = hit.text.to_lowercase();
+        let overlap = query_terms.iter().filter(|t| lower.contains(t.as_str())).count();
+        if overlap > max_overlap {
+            max_overlap = overlap;
+        }
+    }
+
+    if max_overlap == 0 && hits[0].score < 0.30 {
+        RetrievalConfidence::Insufficient
+    } else if max_overlap == 0 || (query_terms.len() >= 3 && max_overlap == 1 && hits[0].score < 0.025) {
+        RetrievalConfidence::Uncertain
+    } else {
+        RetrievalConfidence::Confident
+    }
 }
 
 /// SQLite-backed local store for documents, chunks, FTS5, embeddings, and sessions.
@@ -529,14 +635,16 @@ impl Store {
         Ok(())
     }
 
-    /// Performs lexical BM25 search via SQLite FTS5, optionally scoped to one document.
+    /// Performs lexical BM25 search via SQLite FTS5, optionally scoped to `document_ids`.
+    ///
+    /// An empty `document_ids` slice searches across all documents in the library.
     ///
     /// # Errors
     ///
     /// Returns [`CoreError::Database`] or [`CoreError::InvalidPageNumber`] if reading fails.
     pub fn search_bm25(
         &self,
-        document_id: Option<DocumentId>,
+        document_ids: &[DocumentId],
         query: &str,
         limit: usize,
     ) -> Result<Vec<SearchHit>, CoreError> {
@@ -550,48 +658,54 @@ impl Store {
         let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
         let mut hits = Vec::new();
 
-        match document_id {
-            Some(doc_id) => {
-                let mut stmt = self.conn.prepare(
-                    "SELECT c.id, c.document_id, c.page_no, c.text, -bm25(chunks_fts) AS score
-                     FROM chunks_fts
-                     JOIN chunks c ON c.id = chunks_fts.rowid
-                     WHERE chunks_fts MATCH ?1 AND c.document_id = ?2
-                     ORDER BY score DESC
-                     LIMIT ?3",
-                )?;
-                let rows = stmt.query_map(params![fts_query, doc_id.get(), limit_i64], map_hit_row)?;
-                for row in rows {
-                    hits.push(row?);
-                }
+        if document_ids.is_empty() {
+            let mut stmt = self.conn.prepare(
+                "SELECT c.id, c.document_id, c.page_no, c.text, -bm25(chunks_fts) AS score
+                 FROM chunks_fts
+                 JOIN chunks c ON c.id = chunks_fts.rowid
+                 WHERE chunks_fts MATCH ?1
+                 ORDER BY score DESC
+                 LIMIT ?2",
+            )?;
+            let rows = stmt.query_map(params![fts_query, limit_i64], map_hit_row)?;
+            for row in rows {
+                hits.push(row?);
             }
-            None => {
-                let mut stmt = self.conn.prepare(
-                    "SELECT c.id, c.document_id, c.page_no, c.text, -bm25(chunks_fts) AS score
-                     FROM chunks_fts
-                     JOIN chunks c ON c.id = chunks_fts.rowid
-                     WHERE chunks_fts MATCH ?1
-                     ORDER BY score DESC
-                     LIMIT ?2",
-                )?;
-                let rows = stmt.query_map(params![fts_query, limit_i64], map_hit_row)?;
-                for row in rows {
-                    hits.push(row?);
-                }
+        } else {
+            let placeholders = sql_placeholders(2, document_ids.len());
+            let limit_idx = 2 + document_ids.len();
+            let sql = format!(
+                "SELECT c.id, c.document_id, c.page_no, c.text, -bm25(chunks_fts) AS score
+                 FROM chunks_fts
+                 JOIN chunks c ON c.id = chunks_fts.rowid
+                 WHERE chunks_fts MATCH ?1 AND c.document_id IN ({placeholders})
+                 ORDER BY score DESC
+                 LIMIT ?{limit_idx}"
+            );
+            let mut stmt = self.conn.prepare(&sql)?;
+            let mut bound: Vec<rusqlite::types::Value> = Vec::with_capacity(limit_idx);
+            bound.push(fts_query.into());
+            for id in document_ids {
+                bound.push(id.get().into());
+            }
+            bound.push(limit_i64.into());
+            let rows = stmt.query_map(rusqlite::params_from_iter(bound), map_hit_row)?;
+            for row in rows {
+                hits.push(row?);
             }
         }
 
         Ok(hits)
     }
 
-    /// Performs exact cosine similarity search over stored chunk embeddings.
+    /// Performs exact cosine similarity search over stored chunk embeddings, pre-filtered by `document_ids`.
     ///
     /// # Errors
     ///
     /// Returns [`CoreError::InvalidData`] if `query_embedding` is empty, or [`CoreError::Database`].
     pub fn search_vector(
         &self,
-        document_id: Option<DocumentId>,
+        document_ids: &[DocumentId],
         query_embedding: &[f32],
         limit: usize,
     ) -> Result<Vec<SearchHit>, CoreError> {
@@ -605,25 +719,29 @@ impl Store {
         let query_norm = normalize_l2(query_embedding);
         let mut scored = Vec::new();
 
-        let sql = match document_id {
-            Some(_) => {
-                "SELECT c.id, c.document_id, c.page_no, c.text, e.dims, e.vector
-                 FROM chunk_embeddings e
-                 JOIN chunks c ON c.id = e.chunk_id
-                 WHERE c.document_id = ?1"
-            }
-            None => {
+        let (sql, bound): (String, Vec<rusqlite::types::Value>) = if document_ids.is_empty() {
+            (
                 "SELECT c.id, c.document_id, c.page_no, c.text, e.dims, e.vector
                  FROM chunk_embeddings e
                  JOIN chunks c ON c.id = e.chunk_id"
-            }
+                    .to_owned(),
+                Vec::new(),
+            )
+        } else {
+            let placeholders = sql_placeholders(1, document_ids.len());
+            (
+                format!(
+                    "SELECT c.id, c.document_id, c.page_no, c.text, e.dims, e.vector
+                     FROM chunk_embeddings e
+                     JOIN chunks c ON c.id = e.chunk_id
+                     WHERE c.document_id IN ({placeholders})"
+                ),
+                document_ids.iter().map(|id| id.get().into()).collect(),
+            )
         };
 
-        let mut stmt = self.conn.prepare(sql)?;
-        let mut rows = match document_id {
-            Some(doc_id) => stmt.query([doc_id.get()])?,
-            None => stmt.query([])?,
-        };
+        let mut stmt = self.conn.prepare(&sql)?;
+        let mut rows = stmt.query(rusqlite::params_from_iter(bound))?;
 
         while let Some(row) = rows.next()? {
             let dims: usize = row.get::<_, i64>(4).and_then(|v| {
@@ -655,7 +773,7 @@ impl Store {
     /// Returns [`CoreError`] if either underlying search fails.
     pub fn search_hybrid(
         &self,
-        document_id: Option<DocumentId>,
+        document_ids: &[DocumentId],
         query: &str,
         query_embedding: &[f32],
         limit: usize,
@@ -666,8 +784,8 @@ impl Store {
 
         const RRF_K: f64 = 60.0;
         let candidate_limit = limit.saturating_mul(4).max(20);
-        let bm25_hits = self.search_bm25(document_id, query, candidate_limit)?;
-        let vector_hits = self.search_vector(document_id, query_embedding, candidate_limit)?;
+        let bm25_hits = self.search_bm25(document_ids, query, candidate_limit)?;
+        let vector_hits = self.search_vector(document_ids, query_embedding, candidate_limit)?;
 
         let mut fused: HashMap<ChunkId, SearchHit> = HashMap::new();
         for (rank, hit) in bm25_hits.into_iter().enumerate() {
@@ -880,6 +998,121 @@ impl Store {
             .execute("DELETE FROM sessions WHERE id = ?1", [session_id.get()])?;
         Ok(())
     }
+
+    /// Renames a discussion session.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if the update fails.
+    pub fn rename_session(&self, session_id: SessionId, title: &str) -> Result<(), CoreError> {
+        self.conn.execute(
+            "UPDATE sessions SET title = ?1, updated_at = unixepoch() WHERE id = ?2",
+            params![title, session_id.get()],
+        )?;
+        Ok(())
+    }
+
+    /// Renames an indexed document.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if the update fails.
+    pub fn rename_document(&self, document_id: DocumentId, title: &str) -> Result<(), CoreError> {
+        self.conn.execute(
+            "UPDATE documents SET title = ?1 WHERE id = ?2",
+            params![title, document_id.get()],
+        )?;
+        Ok(())
+    }
+
+    /// Deletes a document and all its cascaded pages, chunks, embeddings, sessions, and notes.
+    ///
+    /// Returns the managed PDF path if the document existed so the caller can remove the file.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if deletion fails.
+    pub fn delete_document(&self, document_id: DocumentId) -> Result<Option<String>, CoreError> {
+        let managed = self.document(document_id)?.map(|doc| doc.managed_path);
+        if managed.is_some() {
+            self.conn
+                .execute("DELETE FROM documents WHERE id = ?1", [document_id.get()])?;
+        }
+        Ok(managed)
+    }
+
+    /// Persists a user note or generated Studio artifact.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] or [`CoreError::InvalidData`] if insertion fails.
+    pub fn create_note(
+        &self,
+        document_id: Option<DocumentId>,
+        kind: NoteKind,
+        title: &str,
+        content: &str,
+    ) -> Result<NoteRecord, CoreError> {
+        self.conn.execute(
+            "INSERT INTO notes (document_id, kind, title, content) VALUES (?1, ?2, ?3, ?4)",
+            params![
+                document_id.map(DocumentId::get),
+                kind.as_str(),
+                title,
+                content
+            ],
+        )?;
+        let id = self.conn.last_insert_rowid();
+        let mut stmt = self.conn.prepare(
+            "SELECT id, document_id, kind, title, content, created_at FROM notes WHERE id = ?1",
+        )?;
+        stmt.query_row([id], map_note_row).map_err(CoreError::from)
+    }
+
+    /// Lists saved notes and Studio artifacts, optionally scoped to one document.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] or [`CoreError::InvalidData`] if reading fails.
+    pub fn notes(&self, document_id: Option<DocumentId>) -> Result<Vec<NoteRecord>, CoreError> {
+        let mut out = Vec::new();
+        match document_id {
+            Some(doc_id) => {
+                let mut stmt = self.conn.prepare(
+                    "SELECT id, document_id, kind, title, content, created_at
+                     FROM notes
+                     WHERE document_id = ?1
+                     ORDER BY id DESC",
+                )?;
+                let rows = stmt.query_map([doc_id.get()], map_note_row)?;
+                for row in rows {
+                    out.push(row?);
+                }
+            }
+            None => {
+                let mut stmt = self.conn.prepare(
+                    "SELECT id, document_id, kind, title, content, created_at
+                     FROM notes
+                     ORDER BY id DESC",
+                )?;
+                let rows = stmt.query_map([], map_note_row)?;
+                for row in rows {
+                    out.push(row?);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Deletes a saved note or Studio artifact.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if deletion fails.
+    pub fn delete_note(&self, note_id: i64) -> Result<(), CoreError> {
+        self.conn.execute("DELETE FROM notes WHERE id = ?1", [note_id])?;
+        Ok(())
+    }
 }
 
 fn map_document_row(row: &Row<'_>) -> rusqlite::Result<DocumentRecord> {
@@ -907,6 +1140,28 @@ fn map_session_row(row: &Row<'_>) -> rusqlite::Result<SessionRecord> {
         created_at: row.get(3)?,
         updated_at: row.get(4)?,
     })
+}
+
+fn map_note_row(row: &Row<'_>) -> rusqlite::Result<NoteRecord> {
+    let kind_str: String = row.get(2)?;
+    let kind = NoteKind::from_str(&kind_str).map_err(|err| {
+        rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, Box::new(err))
+    })?;
+    Ok(NoteRecord {
+        id: row.get(0)?,
+        document_id: row.get::<_, Option<i64>>(1)?.map(DocumentId::new),
+        kind,
+        title: row.get(3)?,
+        content: row.get(4)?,
+        created_at: row.get(5)?,
+    })
+}
+
+fn sql_placeholders(start_idx: usize, count: usize) -> String {
+    (0..count)
+        .map(|offset| format!("?{}", start_idx + offset))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn map_hit_row(row: &Row<'_>) -> rusqlite::Result<SearchHit> {
@@ -1014,7 +1269,7 @@ mod tests {
         assert_eq!(chunk_ids.len(), 2);
 
         // Diacritics-insensitive BM25 search ("configurees" matches "configurées")
-        let bm25_hits = store.search_bm25(Some(doc_id), "routes configurees ?", 5)?;
+        let bm25_hits = store.search_bm25(&[doc_id], "routes configurees ?", 5)?;
         assert_eq!(bm25_hits.len(), 1);
         assert_eq!(bm25_hits[0].page_no, p1);
 
@@ -1027,11 +1282,24 @@ mod tests {
             ],
         )?;
 
-        let vec_hits = store.search_vector(Some(doc_id), &[0.0, 0.9, 0.1], 2)?;
+        let vec_hits = store.search_vector(&[doc_id], &[0.0, 0.9, 0.1], 2)?;
         assert_eq!(vec_hits[0].chunk_id, chunk_ids[1]);
 
-        let hybrid_hits = store.search_hybrid(Some(doc_id), "OSPF Dijkstra", &[0.0, 1.0, 0.0], 2)?;
+        let hybrid_hits = store.search_hybrid(&[doc_id], "OSPF Dijkstra", &[0.0, 1.0, 0.0], 2)?;
         assert_eq!(hybrid_hits[0].chunk_id, chunk_ids[1]);
+        assert_eq!(
+            assess_retrieval_confidence("OSPF Dijkstra", &hybrid_hits),
+            RetrievalConfidence::Confident
+        );
+        assert_eq!(
+            assess_retrieval_confidence("recette de cuisine", &[]),
+            RetrievalConfidence::Insufficient
+        );
+
+        let note = store.create_note(Some(doc_id), NoteKind::Quiz, "QCM OSPF", "1. ...")?;
+        assert_eq!(store.notes(Some(doc_id))?.len(), 1);
+        store.delete_note(note.id)?;
+        assert!(store.notes(Some(doc_id))?.is_empty());
 
         // Sessions & messages with citations
         let session = store.create_session(Some(doc_id), "Révision OSPF")?;
