@@ -4,7 +4,18 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{CoreError, SearchHit};
+use crate::{CoreError, PageNumber, SearchHit};
+
+/// Type of local Studio artifact to generate from document sources.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StudioKind {
+    /// Multiple-choice revision quiz with answers and page references.
+    Quiz,
+    /// Structured revision sheet / summary report.
+    Report,
+    /// Hierarchical mind map outline in Markdown.
+    MindMap,
+}
 
 /// Configuration for the local inference server (Ollama by default).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,8 +137,53 @@ Cite toujours les pages utilisées au format [Page X]. \
 Si les extraits ne permettent pas de répondre avec certitude, dis-le clairement sans rien inventer.";
 
         let user_prompt = format!("Extraits du document :\n\n{context}Question : {question}");
-        let url = format!("{}/api/chat", self.config.base_url.trim_end_matches('/'));
+        self.send_chat(system_prompt, &user_prompt)
+    }
 
+    /// Generates a Studio artifact (quiz, revision report, or mind map) from document chunks.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Llm`] if the local server is unreachable or returns an error.
+    pub fn generate_studio(
+        &self,
+        kind: StudioKind,
+        title: &str,
+        chunks: &[(PageNumber, String)],
+    ) -> Result<String, CoreError> {
+        if chunks.is_empty() {
+            return Err(CoreError::InvalidData(
+                "aucun passage exploitable pour générer dans le Studio".to_owned(),
+            ));
+        }
+
+        let mut context = String::new();
+        for (page_no, text) in chunks.iter().take(16) {
+            context.push_str(&format!("[Page {}]\n{}\n\n", page_no.get(), text));
+        }
+
+        let instruction = match kind {
+            StudioKind::Quiz => {
+                "Génère un QCM de révision de 5 questions en français basé uniquement sur ces extraits. \
+                 Pour chaque question, propose 4 choix (A, B, C, D), puis indique la bonne réponse et la page source [Page X]."
+            }
+            StudioKind::Report => {
+                "Rédige une fiche de révision structurée en français (Points clés, Définitions, À retenir) \
+                 basée uniquement sur ces extraits, en citant les pages [Page X]."
+            }
+            StudioKind::MindMap => {
+                "Génère une carte mentale hiérarchique en Markdown (titres et sous-puces indentées) \
+                 résumant les concepts du document, avec les pages [Page X] associées."
+            }
+        };
+
+        let system_prompt = "Tu es Lectio Studio, un générateur pédagogique 100 % local et fidèle aux sources.";
+        let user_prompt = format!("Document : {title}\n\nExtraits :\n{context}\nConsigne : {instruction}");
+        self.send_chat(system_prompt, &user_prompt)
+    }
+
+    fn send_chat(&self, system_prompt: &str, user_prompt: &str) -> Result<String, CoreError> {
+        let url = format!("{}/api/chat", self.config.base_url.trim_end_matches('/'));
         let resp: ChatResponse = self
             .agent
             .post(&url)
@@ -140,7 +196,7 @@ Si les extraits ne permettent pas de répondre avec certitude, dis-le clairement
                     },
                     ChatMessage {
                         role: "user",
-                        content: &user_prompt,
+                        content: user_prompt,
                     },
                 ],
                 stream: false,

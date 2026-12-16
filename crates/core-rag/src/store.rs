@@ -1,0 +1,1058 @@
+//! Persistent SQLite store for documents, FTS5 lexical search, vector embeddings, and chat sessions.
+
+use std::{collections::HashMap, path::Path};
+
+use rusqlite::{params, Connection, OptionalExtension, Row};
+
+use crate::{ChunkDraft, CoreError, ExtractedPage, PageNumber};
+
+const SCHEMA_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS documents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    source_path TEXT NOT NULL,
+    managed_path TEXT NOT NULL,
+    source_hash TEXT NOT NULL,
+    page_count INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'indexed',
+    created_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+
+CREATE TABLE IF NOT EXISTS pages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    page_no INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    is_poor_text INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(document_id, page_no)
+);
+
+CREATE TABLE IF NOT EXISTS chunks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    page_no INTEGER NOT NULL,
+    ordinal INTEGER NOT NULL,
+    text TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_chunks_document ON chunks(document_id, page_no, ordinal);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
+    text,
+    content='chunks',
+    content_rowid='id',
+    tokenize='unicode61 remove_diacritics 2'
+);
+
+CREATE TRIGGER IF NOT EXISTS chunks_ai AFTER INSERT ON chunks BEGIN
+    INSERT INTO chunks_fts(rowid, text) VALUES (new.id, new.text);
+END;
+
+CREATE TRIGGER IF NOT EXISTS chunks_ad AFTER DELETE ON chunks BEGIN
+    INSERT INTO chunks_fts(chunks_fts, rowid, text) VALUES ('delete', old.id, old.text);
+END;
+
+CREATE TRIGGER IF NOT EXISTS chunks_au AFTER UPDATE ON chunks BEGIN
+    INSERT INTO chunks_fts(chunks_fts, rowid, text) VALUES ('delete', old.id, old.text);
+    INSERT INTO chunks_fts(rowid, text) VALUES (new.id, new.text);
+END;
+
+CREATE TABLE IF NOT EXISTS chunk_embeddings (
+    chunk_id INTEGER PRIMARY KEY REFERENCES chunks(id) ON DELETE CASCADE,
+    model TEXT NOT NULL,
+    dims INTEGER NOT NULL,
+    vector BLOB NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    document_id INTEGER REFERENCES documents(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+    updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    created_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+
+CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, id);
+
+CREATE TABLE IF NOT EXISTS message_citations (
+    message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    chunk_id INTEGER NOT NULL REFERENCES chunks(id) ON DELETE CASCADE,
+    page_no INTEGER NOT NULL,
+    rank INTEGER NOT NULL,
+    score REAL NOT NULL,
+    PRIMARY KEY (message_id, chunk_id)
+);
+"#;
+
+/// Strong identifier for an indexed document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct DocumentId(i64);
+
+impl DocumentId {
+    /// Creates a [`DocumentId`] from a raw SQLite row ID.
+    #[must_use]
+    pub const fn new(id: i64) -> Self {
+        Self(id)
+    }
+
+    /// Returns the underlying SQLite row ID.
+    #[must_use]
+    pub const fn get(self) -> i64 {
+        self.0
+    }
+}
+
+/// Strong identifier for an indexed text chunk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ChunkId(i64);
+
+impl ChunkId {
+    /// Creates a [`ChunkId`] from a raw SQLite row ID.
+    #[must_use]
+    pub const fn new(id: i64) -> Self {
+        Self(id)
+    }
+
+    /// Returns the underlying SQLite row ID.
+    #[must_use]
+    pub const fn get(self) -> i64 {
+        self.0
+    }
+}
+
+/// Strong identifier for a discussion session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SessionId(i64);
+
+impl SessionId {
+    /// Creates a [`SessionId`] from a raw SQLite row ID.
+    #[must_use]
+    pub const fn new(id: i64) -> Self {
+        Self(id)
+    }
+
+    /// Returns the underlying SQLite row ID.
+    #[must_use]
+    pub const fn get(self) -> i64 {
+        self.0
+    }
+}
+
+/// Lifecycle state of an indexed document in the local library.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DocumentStatus {
+    /// All usable pages were extracted and indexed.
+    Indexed,
+    /// Some pages failed extraction or rendering.
+    Partial,
+    /// Document has insufficient extractable text for search.
+    Unsearchable,
+    /// Managed PDF copy or library root is temporarily inaccessible.
+    Unavailable,
+}
+
+impl DocumentStatus {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Indexed => "indexed",
+            Self::Partial => "partial",
+            Self::Unsearchable => "unsearchable",
+            Self::Unavailable => "unavailable",
+        }
+    }
+
+    fn from_str(value: &str) -> Result<Self, CoreError> {
+        match value {
+            "indexed" => Ok(Self::Indexed),
+            "partial" => Ok(Self::Partial),
+            "unsearchable" => Ok(Self::Unsearchable),
+            "unavailable" => Ok(Self::Unavailable),
+            other => Err(CoreError::InvalidData(format!("unknown document status: {other}"))),
+        }
+    }
+}
+
+/// Persistent metadata for an indexed document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentRecord {
+    /// Unique identifier in the local store.
+    pub id: DocumentId,
+    /// Display title of the document.
+    pub title: String,
+    /// Original source path selected by the user.
+    pub source_path: String,
+    /// Application-managed local PDF path.
+    pub managed_path: String,
+    /// Content hash of the managed PDF.
+    pub source_hash: String,
+    /// Total number of pages in the PDF.
+    pub page_count: u32,
+    /// Indexing status of the document.
+    pub status: DocumentStatus,
+    /// Unix timestamp (seconds) when the document was added.
+    pub created_at: i64,
+}
+
+/// Input payload for inserting a new document atomically.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewDocument {
+    /// Display title of the document.
+    pub title: String,
+    /// Original source path selected by the user.
+    pub source_path: String,
+    /// Application-managed local PDF path.
+    pub managed_path: String,
+    /// Content hash of the managed PDF.
+    pub source_hash: String,
+    /// Total number of pages in the PDF.
+    pub page_count: u32,
+    /// Indexing status of the document.
+    pub status: DocumentStatus,
+}
+
+/// A retrieved passage linked to its source page and relevance score.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SearchHit {
+    /// Identifier of the matched chunk.
+    pub chunk_id: ChunkId,
+    /// Identifier of the parent document.
+    pub document_id: DocumentId,
+    /// One-indexed page number where the chunk originates.
+    pub page_no: PageNumber,
+    /// Chunk text content.
+    pub text: String,
+    /// Higher is better (BM25 negated rank, cosine similarity, or RRF score).
+    pub score: f64,
+}
+
+/// Role of a participant in a local discussion session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessageRole {
+    /// Question or prompt written by the user.
+    User,
+    /// Response generated from retrieved sources.
+    Assistant,
+}
+
+impl MessageRole {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Assistant => "assistant",
+        }
+    }
+
+    fn from_str(value: &str) -> Result<Self, CoreError> {
+        match value {
+            "user" => Ok(Self::User),
+            "assistant" => Ok(Self::Assistant),
+            other => Err(CoreError::InvalidData(format!("unknown message role: {other}"))),
+        }
+    }
+}
+
+/// A persisted discussion session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionRecord {
+    /// Unique identifier of the session.
+    pub id: SessionId,
+    /// Optional document bound to this session.
+    pub document_id: Option<DocumentId>,
+    /// Title of the session.
+    pub title: String,
+    /// Unix timestamp (seconds) of creation.
+    pub created_at: i64,
+    /// Unix timestamp (seconds) of last update.
+    pub updated_at: i64,
+}
+
+/// Citation attached to a persisted assistant message.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CitationRecord {
+    /// Identifier of the cited chunk.
+    pub chunk_id: ChunkId,
+    /// One-indexed page number of the cited chunk.
+    pub page_no: PageNumber,
+    /// One-indexed rank among citations for this message.
+    pub rank: u32,
+    /// Retrieval score associated with this citation.
+    pub score: f64,
+}
+
+/// A persisted message in a discussion session.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MessageRecord {
+    /// Unique identifier of the message.
+    pub id: i64,
+    /// Parent session identifier.
+    pub session_id: SessionId,
+    /// Author role.
+    pub role: MessageRole,
+    /// Message text content.
+    pub content: String,
+    /// Unix timestamp (seconds) of creation.
+    pub created_at: i64,
+    /// Verifiable source citations linked to this message.
+    pub citations: Vec<CitationRecord>,
+}
+
+/// SQLite-backed local store for documents, chunks, FTS5, embeddings, and sessions.
+pub struct Store {
+    conn: Connection,
+}
+
+impl Store {
+    /// Opens (or creates) a persistent SQLite store at `path` and ensures the schema is ready.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if SQLite cannot open the file or initialize the schema.
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, CoreError> {
+        let conn = Connection::open(path)?;
+        Self::init(conn)
+    }
+
+    /// Opens an in-memory SQLite store, useful for unit tests.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if SQLite cannot initialize the in-memory database.
+    pub fn open_in_memory() -> Result<Self, CoreError> {
+        let conn = Connection::open_in_memory()?;
+        Self::init(conn)
+    }
+
+    fn init(conn: Connection) -> Result<Self, CoreError> {
+        conn.execute_batch(
+            "
+            PRAGMA journal_mode = WAL;
+            PRAGMA synchronous = NORMAL;
+            PRAGMA foreign_keys = ON;
+            PRAGMA temp_store = MEMORY;
+            ",
+        )?;
+        conn.execute_batch(SCHEMA_SQL)?;
+        Ok(Self { conn })
+    }
+
+    /// Lists all documents in the local library, ordered from newest to oldest.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] or [`CoreError::InvalidData`] if reading fails.
+    pub fn documents(&self) -> Result<Vec<DocumentRecord>, CoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, title, source_path, managed_path, source_hash, page_count, status, created_at
+             FROM documents
+             ORDER BY id DESC",
+        )?;
+        let rows = stmt.query_map([], map_document_row)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    /// Fetches a single document by its identifier.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] or [`CoreError::InvalidData`] if reading fails.
+    pub fn document(&self, id: DocumentId) -> Result<Option<DocumentRecord>, CoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, title, source_path, managed_path, source_hash, page_count, status, created_at
+             FROM documents
+             WHERE id = ?1",
+        )?;
+        stmt.query_row([id.get()], map_document_row)
+            .optional()
+            .map_err(CoreError::from)
+    }
+
+    /// Returns stored chunks for a document in reading order, up to `limit`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] or [`CoreError::InvalidPageNumber`] if reading fails.
+    pub fn document_chunks(
+        &self,
+        document_id: DocumentId,
+        limit: usize,
+    ) -> Result<Vec<(ChunkId, PageNumber, String)>, CoreError> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
+        let mut stmt = self.conn.prepare(
+            "SELECT id, page_no, text
+             FROM chunks
+             WHERE document_id = ?1
+             ORDER BY page_no ASC, ordinal ASC
+             LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![document_id.get(), limit_i64], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, u32>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, page_no, text) = row?;
+            out.push((ChunkId::new(id), PageNumber::new(page_no)?, text));
+        }
+        Ok(out)
+    }
+
+    /// Atomically inserts a document, its extracted pages, and its text chunks.
+    ///
+    /// Returns the created [`DocumentId`] along with the assigned [`ChunkId`]s in insertion order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if the transaction fails.
+    pub fn insert_document(
+        &mut self,
+        doc: &NewDocument,
+        pages: &[ExtractedPage],
+        chunks: &[ChunkDraft],
+        poor_text_threshold_chars: usize,
+    ) -> Result<(DocumentId, Vec<ChunkId>), CoreError> {
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "INSERT INTO documents (title, source_path, managed_path, source_hash, page_count, status)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                doc.title,
+                doc.source_path,
+                doc.managed_path,
+                doc.source_hash,
+                doc.page_count,
+                doc.status.as_str(),
+            ],
+        )?;
+        let doc_id = DocumentId::new(tx.last_insert_rowid());
+
+        {
+            let mut page_stmt = tx.prepare(
+                "INSERT INTO pages (document_id, page_no, text, is_poor_text)
+                 VALUES (?1, ?2, ?3, ?4)",
+            )?;
+            for page in pages {
+                let is_poor = page.text.trim().chars().count() < poor_text_threshold_chars;
+                page_stmt.execute(params![
+                    doc_id.get(),
+                    page.page_no.get(),
+                    page.text,
+                    i32::from(is_poor),
+                ])?;
+            }
+        }
+
+        let mut chunk_ids = Vec::with_capacity(chunks.len());
+        {
+            let mut chunk_stmt = tx.prepare(
+                "INSERT INTO chunks (document_id, page_no, ordinal, text)
+                 VALUES (?1, ?2, ?3, ?4)",
+            )?;
+            for chunk in chunks {
+                chunk_stmt.execute(params![
+                    doc_id.get(),
+                    chunk.page_no.get(),
+                    chunk.ordinal,
+                    chunk.text,
+                ])?;
+                chunk_ids.push(ChunkId::new(tx.last_insert_rowid()));
+            }
+        }
+
+        tx.commit()?;
+        Ok((doc_id, chunk_ids))
+    }
+
+    /// Stores or updates dense vector embeddings for a batch of chunks.
+    ///
+    /// Vectors are normalized before storage so cosine similarity reduces to a dot product.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::InvalidData`] on empty or mismatched dimensions, or [`CoreError::Database`].
+    pub fn upsert_chunk_embeddings(
+        &mut self,
+        model: &str,
+        embeddings: &[(ChunkId, Vec<f32>)],
+    ) -> Result<(), CoreError> {
+        let Some((_, first)) = embeddings.first() else {
+            return Ok(());
+        };
+        let dims = first.len();
+        if dims == 0 {
+            return Err(CoreError::InvalidData("embedding vector cannot be empty".to_owned()));
+        }
+
+        let tx = self.conn.transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT INTO chunk_embeddings (chunk_id, model, dims, vector)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(chunk_id) DO UPDATE SET
+                    model = excluded.model,
+                    dims = excluded.dims,
+                    vector = excluded.vector",
+            )?;
+            let dims_i64 = i64::try_from(dims)
+                .map_err(|_| CoreError::InvalidData("embedding dims overflow".to_owned()))?;
+
+            for (chunk_id, vec) in embeddings {
+                if vec.len() != dims {
+                    return Err(CoreError::InvalidData(format!(
+                        "mismatched embedding dimensions: expected {dims}, got {}",
+                        vec.len()
+                    )));
+                }
+                let normalized = normalize_l2(vec);
+                let blob = encode_f32_slice(&normalized);
+                stmt.execute(params![chunk_id.get(), model, dims_i64, blob])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Performs lexical BM25 search via SQLite FTS5, optionally scoped to one document.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] or [`CoreError::InvalidPageNumber`] if reading fails.
+    pub fn search_bm25(
+        &self,
+        document_id: Option<DocumentId>,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<SearchHit>, CoreError> {
+        let Some(fts_query) = build_fts5_query(query) else {
+            return Ok(Vec::new());
+        };
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+
+        let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
+        let mut hits = Vec::new();
+
+        match document_id {
+            Some(doc_id) => {
+                let mut stmt = self.conn.prepare(
+                    "SELECT c.id, c.document_id, c.page_no, c.text, -bm25(chunks_fts) AS score
+                     FROM chunks_fts
+                     JOIN chunks c ON c.id = chunks_fts.rowid
+                     WHERE chunks_fts MATCH ?1 AND c.document_id = ?2
+                     ORDER BY score DESC
+                     LIMIT ?3",
+                )?;
+                let rows = stmt.query_map(params![fts_query, doc_id.get(), limit_i64], map_hit_row)?;
+                for row in rows {
+                    hits.push(row?);
+                }
+            }
+            None => {
+                let mut stmt = self.conn.prepare(
+                    "SELECT c.id, c.document_id, c.page_no, c.text, -bm25(chunks_fts) AS score
+                     FROM chunks_fts
+                     JOIN chunks c ON c.id = chunks_fts.rowid
+                     WHERE chunks_fts MATCH ?1
+                     ORDER BY score DESC
+                     LIMIT ?2",
+                )?;
+                let rows = stmt.query_map(params![fts_query, limit_i64], map_hit_row)?;
+                for row in rows {
+                    hits.push(row?);
+                }
+            }
+        }
+
+        Ok(hits)
+    }
+
+    /// Performs exact cosine similarity search over stored chunk embeddings.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::InvalidData`] if `query_embedding` is empty, or [`CoreError::Database`].
+    pub fn search_vector(
+        &self,
+        document_id: Option<DocumentId>,
+        query_embedding: &[f32],
+        limit: usize,
+    ) -> Result<Vec<SearchHit>, CoreError> {
+        if query_embedding.is_empty() {
+            return Err(CoreError::InvalidData("query embedding cannot be empty".to_owned()));
+        }
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+
+        let query_norm = normalize_l2(query_embedding);
+        let mut scored = Vec::new();
+
+        let sql = match document_id {
+            Some(_) => {
+                "SELECT c.id, c.document_id, c.page_no, c.text, e.dims, e.vector
+                 FROM chunk_embeddings e
+                 JOIN chunks c ON c.id = e.chunk_id
+                 WHERE c.document_id = ?1"
+            }
+            None => {
+                "SELECT c.id, c.document_id, c.page_no, c.text, e.dims, e.vector
+                 FROM chunk_embeddings e
+                 JOIN chunks c ON c.id = e.chunk_id"
+            }
+        };
+
+        let mut stmt = self.conn.prepare(sql)?;
+        let mut rows = match document_id {
+            Some(doc_id) => stmt.query([doc_id.get()])?,
+            None => stmt.query([])?,
+        };
+
+        while let Some(row) = rows.next()? {
+            let dims: usize = row.get::<_, i64>(4).and_then(|v| {
+                usize::try_from(v).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(4, v))
+            })?;
+            if dims != query_norm.len() {
+                continue;
+            }
+            let blob: Vec<u8> = row.get(5)?;
+            let score = dot_product_blob(&query_norm, &blob);
+            scored.push(SearchHit {
+                chunk_id: ChunkId::new(row.get(0)?),
+                document_id: DocumentId::new(row.get(1)?),
+                page_no: PageNumber::new(row.get(2)?)?,
+                text: row.get(3)?,
+                score,
+            });
+        }
+
+        scored.sort_by(|a, b| b.score.total_cmp(&a.score));
+        scored.truncate(limit);
+        Ok(scored)
+    }
+
+    /// Combines BM25 lexical search and dense vector search using Reciprocal Rank Fusion (RRF).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError`] if either underlying search fails.
+    pub fn search_hybrid(
+        &self,
+        document_id: Option<DocumentId>,
+        query: &str,
+        query_embedding: &[f32],
+        limit: usize,
+    ) -> Result<Vec<SearchHit>, CoreError> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+
+        const RRF_K: f64 = 60.0;
+        let candidate_limit = limit.saturating_mul(4).max(20);
+        let bm25_hits = self.search_bm25(document_id, query, candidate_limit)?;
+        let vector_hits = self.search_vector(document_id, query_embedding, candidate_limit)?;
+
+        let mut fused: HashMap<ChunkId, SearchHit> = HashMap::new();
+        for (rank, hit) in bm25_hits.into_iter().enumerate() {
+            let rrf = 1.0 / (RRF_K + (rank + 1) as f64);
+            fused
+                .entry(hit.chunk_id)
+                .and_modify(|existing| existing.score += rrf)
+                .or_insert(SearchHit { score: rrf, ..hit });
+        }
+        for (rank, hit) in vector_hits.into_iter().enumerate() {
+            let rrf = 1.0 / (RRF_K + (rank + 1) as f64);
+            fused
+                .entry(hit.chunk_id)
+                .and_modify(|existing| existing.score += rrf)
+                .or_insert(SearchHit { score: rrf, ..hit });
+        }
+
+        let mut results: Vec<SearchHit> = fused.into_values().collect();
+        results.sort_by(|a, b| b.score.total_cmp(&a.score));
+        results.truncate(limit);
+        Ok(results)
+    }
+
+    /// Creates a new discussion session, optionally bound to a document.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if insertion fails.
+    pub fn create_session(
+        &self,
+        document_id: Option<DocumentId>,
+        title: &str,
+    ) -> Result<SessionRecord, CoreError> {
+        self.conn.execute(
+            "INSERT INTO sessions (document_id, title) VALUES (?1, ?2)",
+            params![document_id.map(DocumentId::get), title],
+        )?;
+        let id = SessionId::new(self.conn.last_insert_rowid());
+        self.session(id)?
+            .ok_or_else(|| CoreError::InvalidData("created session could not be read back".to_owned()))
+    }
+
+    /// Fetches a single discussion session by ID.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if reading fails.
+    pub fn session(&self, id: SessionId) -> Result<Option<SessionRecord>, CoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, document_id, title, created_at, updated_at
+             FROM sessions
+             WHERE id = ?1",
+        )?;
+        stmt.query_row([id.get()], map_session_row)
+            .optional()
+            .map_err(CoreError::from)
+    }
+
+    /// Lists discussion sessions, optionally filtered by document, ordered by most recently updated.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if reading fails.
+    pub fn sessions(&self, document_id: Option<DocumentId>) -> Result<Vec<SessionRecord>, CoreError> {
+        let mut out = Vec::new();
+        match document_id {
+            Some(doc_id) => {
+                let mut stmt = self.conn.prepare(
+                    "SELECT id, document_id, title, created_at, updated_at
+                     FROM sessions
+                     WHERE document_id = ?1
+                     ORDER BY updated_at DESC, id DESC",
+                )?;
+                let rows = stmt.query_map([doc_id.get()], map_session_row)?;
+                for row in rows {
+                    out.push(row?);
+                }
+            }
+            None => {
+                let mut stmt = self.conn.prepare(
+                    "SELECT id, document_id, title, created_at, updated_at
+                     FROM sessions
+                     ORDER BY updated_at DESC, id DESC",
+                )?;
+                let rows = stmt.query_map([], map_session_row)?;
+                for row in rows {
+                    out.push(row?);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Appends a message (and its optional source citations) to a session atomically.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if the transaction fails.
+    pub fn add_message(
+        &mut self,
+        session_id: SessionId,
+        role: MessageRole,
+        content: &str,
+        citations: &[CitationRecord],
+    ) -> Result<i64, CoreError> {
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "INSERT INTO messages (session_id, role, content) VALUES (?1, ?2, ?3)",
+            params![session_id.get(), role.as_str(), content],
+        )?;
+        let message_id = tx.last_insert_rowid();
+
+        if !citations.is_empty() {
+            let mut cit_stmt = tx.prepare(
+                "INSERT INTO message_citations (message_id, chunk_id, page_no, rank, score)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
+            for citation in citations {
+                cit_stmt.execute(params![
+                    message_id,
+                    citation.chunk_id.get(),
+                    citation.page_no.get(),
+                    citation.rank,
+                    citation.score,
+                ])?;
+            }
+        }
+
+        tx.execute(
+            "UPDATE sessions SET updated_at = unixepoch() WHERE id = ?1",
+            [session_id.get()],
+        )?;
+        tx.commit()?;
+        Ok(message_id)
+    }
+
+    /// Returns all messages in a session in chronological order, including citations.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`], [`CoreError::InvalidData`], or [`CoreError::InvalidPageNumber`].
+    pub fn messages(&self, session_id: SessionId) -> Result<Vec<MessageRecord>, CoreError> {
+        let mut msg_stmt = self.conn.prepare(
+            "SELECT id, session_id, role, content, created_at
+             FROM messages
+             WHERE session_id = ?1
+             ORDER BY id ASC",
+        )?;
+        let mut cit_stmt = self.conn.prepare(
+            "SELECT chunk_id, page_no, rank, score
+             FROM message_citations
+             WHERE message_id = ?1
+             ORDER BY rank ASC",
+        )?;
+
+        let msg_rows = msg_stmt.query_map([session_id.get()], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, i64>(4)?,
+            ))
+        })?;
+
+        let mut messages = Vec::new();
+        for row in msg_rows {
+            let (id, sess_id, role_str, content, created_at) = row?;
+            let role = MessageRole::from_str(&role_str)?;
+
+            let cit_rows = cit_stmt.query_map([id], |c_row| {
+                Ok((
+                    c_row.get::<_, i64>(0)?,
+                    c_row.get::<_, u32>(1)?,
+                    c_row.get::<_, u32>(2)?,
+                    c_row.get::<_, f64>(3)?,
+                ))
+            })?;
+            let mut citations = Vec::new();
+            for c_row in cit_rows {
+                let (chunk_id, page_no, rank, score) = c_row?;
+                citations.push(CitationRecord {
+                    chunk_id: ChunkId::new(chunk_id),
+                    page_no: PageNumber::new(page_no)?,
+                    rank,
+                    score,
+                });
+            }
+
+            messages.push(MessageRecord {
+                id,
+                session_id: SessionId::new(sess_id),
+                role,
+                content,
+                created_at,
+                citations,
+            });
+        }
+
+        Ok(messages)
+    }
+
+    /// Deletes a discussion session and its message history.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if deletion fails.
+    pub fn delete_session(&self, session_id: SessionId) -> Result<(), CoreError> {
+        self.conn
+            .execute("DELETE FROM sessions WHERE id = ?1", [session_id.get()])?;
+        Ok(())
+    }
+}
+
+fn map_document_row(row: &Row<'_>) -> rusqlite::Result<DocumentRecord> {
+    let status_str: String = row.get(6)?;
+    let status = DocumentStatus::from_str(&status_str).map_err(|err| {
+        rusqlite::Error::FromSqlConversionFailure(6, rusqlite::types::Type::Text, Box::new(err))
+    })?;
+    Ok(DocumentRecord {
+        id: DocumentId::new(row.get(0)?),
+        title: row.get(1)?,
+        source_path: row.get(2)?,
+        managed_path: row.get(3)?,
+        source_hash: row.get(4)?,
+        page_count: row.get(5)?,
+        status,
+        created_at: row.get(7)?,
+    })
+}
+
+fn map_session_row(row: &Row<'_>) -> rusqlite::Result<SessionRecord> {
+    Ok(SessionRecord {
+        id: SessionId::new(row.get(0)?),
+        document_id: row.get::<_, Option<i64>>(1)?.map(DocumentId::new),
+        title: row.get(2)?,
+        created_at: row.get(3)?,
+        updated_at: row.get(4)?,
+    })
+}
+
+fn map_hit_row(row: &Row<'_>) -> rusqlite::Result<SearchHit> {
+    let page_raw: u32 = row.get(2)?;
+    let page_no = PageNumber::new(page_raw).map_err(|err| {
+        rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Integer, Box::new(err))
+    })?;
+    Ok(SearchHit {
+        chunk_id: ChunkId::new(row.get(0)?),
+        document_id: DocumentId::new(row.get(1)?),
+        page_no,
+        text: row.get(3)?,
+        score: row.get(4)?,
+    })
+}
+
+fn build_fts5_query(raw: &str) -> Option<String> {
+    let tokens: Vec<String> = raw
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|tok| !tok.is_empty())
+        .map(|tok| format!("\"{}\"", tok.replace('"', "\"\"")))
+        .collect();
+
+    if tokens.is_empty() {
+        None
+    } else {
+        Some(tokens.join(" OR "))
+    }
+}
+
+fn normalize_l2(vec: &[f32]) -> Vec<f32> {
+    let norm_sq: f64 = vec.iter().map(|&v| f64::from(v) * f64::from(v)).sum();
+    let norm = norm_sq.sqrt();
+    if norm == 0.0 {
+        return vec.to_vec();
+    }
+    vec.iter().map(|&v| (f64::from(v) / norm) as f32).collect()
+}
+
+fn encode_f32_slice(vec: &[f32]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(vec.len() * 4);
+    for &val in vec {
+        bytes.extend_from_slice(&val.to_le_bytes());
+    }
+    bytes
+}
+
+fn dot_product_blob(query_norm: &[f32], blob: &[u8]) -> f64 {
+    query_norm
+        .iter()
+        .zip(blob.chunks_exact(4))
+        .map(|(&q, b)| {
+            let val = f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+            f64::from(q) * f64::from(val)
+        })
+        .sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_doc() -> NewDocument {
+        NewDocument {
+            title: "Réseaux et Routage".to_owned(),
+            source_path: "/tmp/reseaux.pdf".to_owned(),
+            managed_path: "/data/reseaux.pdf".to_owned(),
+            source_hash: "abc123".to_owned(),
+            page_count: 2,
+            status: DocumentStatus::Indexed,
+        }
+    }
+
+    #[test]
+    fn inserts_document_searches_bm25_and_vectors_and_persists_sessions() -> Result<(), CoreError> {
+        let mut store = Store::open_in_memory()?;
+        let p1 = PageNumber::new(1)?;
+        let p2 = PageNumber::new(2)?;
+
+        let pages = vec![
+            ExtractedPage {
+                page_no: p1,
+                text: "Le routage statique utilise des routes configurées manuellement.".to_owned(),
+            },
+            ExtractedPage {
+                page_no: p2,
+                text: "Le protocole OSPF calcule les plus courts chemins avec Dijkstra.".to_owned(),
+            },
+        ];
+        let chunks = vec![
+            ChunkDraft {
+                page_no: p1,
+                ordinal: 0,
+                text: pages[0].text.clone(),
+            },
+            ChunkDraft {
+                page_no: p2,
+                ordinal: 0,
+                text: pages[1].text.clone(),
+            },
+        ];
+
+        let (doc_id, chunk_ids) = store.insert_document(&sample_doc(), &pages, &chunks, 10)?;
+        assert_eq!(store.documents()?.len(), 1);
+        assert_eq!(chunk_ids.len(), 2);
+
+        // Diacritics-insensitive BM25 search ("configurees" matches "configurées")
+        let bm25_hits = store.search_bm25(Some(doc_id), "routes configurees ?", 5)?;
+        assert_eq!(bm25_hits.len(), 1);
+        assert_eq!(bm25_hits[0].page_no, p1);
+
+        // Vector embeddings + hybrid search
+        store.upsert_chunk_embeddings(
+            "test-model",
+            &[
+                (chunk_ids[0], vec![1.0, 0.0, 0.0]),
+                (chunk_ids[1], vec![0.0, 1.0, 0.0]),
+            ],
+        )?;
+
+        let vec_hits = store.search_vector(Some(doc_id), &[0.0, 0.9, 0.1], 2)?;
+        assert_eq!(vec_hits[0].chunk_id, chunk_ids[1]);
+
+        let hybrid_hits = store.search_hybrid(Some(doc_id), "OSPF Dijkstra", &[0.0, 1.0, 0.0], 2)?;
+        assert_eq!(hybrid_hits[0].chunk_id, chunk_ids[1]);
+
+        // Sessions & messages with citations
+        let session = store.create_session(Some(doc_id), "Révision OSPF")?;
+        store.add_message(session.id, MessageRole::User, "Comment fonctionne OSPF ?", &[])?;
+        store.add_message(
+            session.id,
+            MessageRole::Assistant,
+            "OSPF utilise l'algorithme de Dijkstra.",
+            &[CitationRecord {
+                chunk_id: chunk_ids[1],
+                page_no: p2,
+                rank: 1,
+                score: hybrid_hits[0].score,
+            }],
+        )?;
+
+        let messages = store.messages(session.id)?;
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[1].citations.len(), 1);
+        assert_eq!(messages[1].citations[0].page_no, p2);
+
+        Ok(())
+    }
+}
