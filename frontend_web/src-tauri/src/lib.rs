@@ -4,9 +4,9 @@ use std::{fs, path::PathBuf};
 
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use core_rag::{
-    ingest_pdf, CitationRecord, DocumentId, LocalLlmClient, LocalLlmConfig, MessageRecord,
-    MessageRole, PageNumber, PdfBackend, PdfiumBackend, SearchHit, SessionId, SessionRecord,
-    Store, StudioKind,
+    assess_retrieval_confidence, ingest_pdf, CitationRecord, DocumentId, LocalLlmClient,
+    LocalLlmConfig, MessageRecord, MessageRole, NoteKind, NoteRecord, PageNumber, PdfBackend,
+    PdfiumBackend, RetrievalConfidence, SearchHit, SessionId, SessionRecord, Store, StudioKind,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
@@ -113,6 +113,36 @@ impl From<MessageRecord> for MessageDto {
     }
 }
 
+/// Saved note or Studio artifact exposed to the React interface.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NoteDto {
+    id: i64,
+    document_id: Option<i64>,
+    kind: String,
+    title: String,
+    content: String,
+    created_at: i64,
+}
+
+impl From<NoteRecord> for NoteDto {
+    fn from(note: NoteRecord) -> Self {
+        Self {
+            id: note.id,
+            document_id: note.document_id.map(DocumentId::get),
+            kind: match note.kind {
+                NoteKind::Note => "note".to_owned(),
+                NoteKind::Quiz => "quiz".to_owned(),
+                NoteKind::Report => "report".to_owned(),
+                NoteKind::MindMap => "mindmap".to_owned(),
+            },
+            title: note.title,
+            content: note.content,
+            created_at: note.created_at,
+        }
+    }
+}
+
 fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app
         .path()
@@ -125,6 +155,31 @@ fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
 
 fn database_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(data_dir(app)?.join("textocr.db"))
+}
+
+fn index_document_embeddings(store: &mut Store, doc_id: DocumentId) -> Result<usize, String> {
+    let config = LocalLlmConfig::default();
+    let llm = LocalLlmClient::new(config.clone());
+    let chunks = store
+        .document_chunks(doc_id, 500)
+        .map_err(|error| error.to_string())?;
+    let mut total = 0_usize;
+
+    for batch in chunks.chunks(32) {
+        let texts: Vec<&str> = batch.iter().map(|(_, _, text)| text.as_str()).collect();
+        let vectors = llm.embed_texts(&texts).map_err(|error| error.to_string())?;
+        let pairs: Vec<_> = batch
+            .iter()
+            .zip(vectors)
+            .map(|((chunk_id, _, _), vec)| (*chunk_id, vec))
+            .collect();
+        total += pairs.len();
+        store
+            .upsert_chunk_embeddings(&config.embed_model, &pairs)
+            .map_err(|error| error.to_string())?;
+    }
+
+    Ok(total)
 }
 
 /// Lists documents already indexed in the application-owned SQLite library.
@@ -155,23 +210,7 @@ fn import_pdf(app: AppHandle, path: String) -> Result<LibraryDocument, String> {
     let report = ingest_pdf(&mut store, &backend, &PathBuf::from(path), &lib_dir)
         .map_err(|error| error.to_string())?;
 
-    let config = LocalLlmConfig::default();
-    let llm = LocalLlmClient::new(config.clone());
-    if let Ok(chunks) = store.document_chunks(report.document_id, 500) {
-        for batch in chunks.chunks(32) {
-            let texts: Vec<&str> = batch.iter().map(|(_, _, text)| text.as_str()).collect();
-            if let Ok(vectors) = llm.embed_texts(&texts) {
-                let pairs: Vec<_> = batch
-                    .iter()
-                    .zip(vectors)
-                    .map(|((chunk_id, _, _), vec)| (*chunk_id, vec))
-                    .collect();
-                let _ = store.upsert_chunk_embeddings(&config.embed_model, &pairs);
-            } else {
-                break;
-            }
-        }
-    }
+    let _ = index_document_embeddings(&mut store, report.document_id);
 
     Ok(LibraryDocument {
         id: report.document_id.get(),
@@ -180,21 +219,47 @@ fn import_pdf(app: AppHandle, path: String) -> Result<LibraryDocument, String> {
     })
 }
 
-/// Searches passages in an indexed document using BM25.
+/// Re-indexes vector embeddings for an already-imported document.
+#[tauri::command]
+fn reindex_document_vectors(app: AppHandle, document_id: i64) -> Result<usize, String> {
+    let mut store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    index_document_embeddings(&mut store, DocumentId::new(document_id))
+}
+
+/// Renames a document in the local library.
+#[tauri::command]
+fn rename_document(app: AppHandle, document_id: i64, title: String) -> Result<(), String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    store
+        .rename_document(DocumentId::new(document_id), &title)
+        .map_err(|error| error.to_string())
+}
+
+/// Deletes a document, its indexed data, and its managed PDF copy.
+#[tauri::command]
+fn delete_document(app: AppHandle, document_id: i64) -> Result<(), String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    if let Some(managed_path) = store
+        .delete_document(DocumentId::new(document_id))
+        .map_err(|error| error.to_string())?
+    {
+        let _ = fs::remove_file(managed_path);
+    }
+    Ok(())
+}
+
+/// Searches passages across one or more documents using BM25.
 #[tauri::command]
 fn search_document(
     app: AppHandle,
-    document_id: i64,
+    document_ids: Vec<i64>,
     query: String,
     limit: Option<usize>,
 ) -> Result<Vec<SearchHitDto>, String> {
     let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    let ids: Vec<DocumentId> = document_ids.into_iter().map(DocumentId::new).collect();
     let hits = store
-        .search_bm25(
-            Some(DocumentId::new(document_id)),
-            &query,
-            limit.unwrap_or(5),
-        )
+        .search_bm25(&ids, &query, limit.unwrap_or(5))
         .map_err(|error| error.to_string())?;
     Ok(hits.into_iter().map(SearchHitDto::from).collect())
 }
@@ -223,6 +288,15 @@ fn list_sessions(app: AppHandle, document_id: Option<i64>) -> Result<Vec<Session
     Ok(sessions.into_iter().map(SessionDto::from).collect())
 }
 
+/// Deletes a discussion session and its messages.
+#[tauri::command]
+fn delete_session(app: AppHandle, session_id: i64) -> Result<(), String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    store
+        .delete_session(SessionId::new(session_id))
+        .map_err(|error| error.to_string())
+}
+
 /// Returns all messages in a discussion session.
 #[tauri::command]
 fn get_session_messages(app: AppHandle, session_id: i64) -> Result<Vec<MessageDto>, String> {
@@ -233,18 +307,18 @@ fn get_session_messages(app: AppHandle, session_id: i64) -> Result<Vec<MessageDt
     Ok(messages.into_iter().map(MessageDto::from).collect())
 }
 
-/// Asks a question on a document, persists the turn, and returns the source-grounded response.
+/// Asks a question across one or more selected documents, applies confidence gating, and persists the turn.
 #[tauri::command]
 fn ask_document(
     app: AppHandle,
     session_id: i64,
-    document_id: i64,
+    document_ids: Vec<i64>,
     question: String,
     chat_model: Option<String>,
 ) -> Result<MessageDto, String> {
     let mut store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
     let sess_id = SessionId::new(session_id);
-    let doc_id = DocumentId::new(document_id);
+    let doc_ids: Vec<DocumentId> = document_ids.into_iter().map(DocumentId::new).collect();
 
     store
         .add_message(sess_id, MessageRole::User, &question, &[])
@@ -255,46 +329,58 @@ fn ask_document(
         config.chat_model = model;
     }
     let llm = LocalLlmClient::new(config);
+
     let hits = match llm.embed_texts(&[question.as_str()]) {
         Ok(embeds) if !embeds.is_empty() => store
-            .search_hybrid(Some(doc_id), &question, &embeds[0], 4)
+            .search_hybrid(&doc_ids, &question, &embeds[0], 5)
             .map_err(|error| error.to_string())?,
         _ => store
-            .search_bm25(Some(doc_id), &question, 4)
+            .search_bm25(&doc_ids, &question, 5)
             .map_err(|error| error.to_string())?,
     };
 
-    let (answer, citations) = if hits.is_empty() {
-        (
-            "Aucun passage pertinent n'a été trouvé dans ce document pour cette question."
+    let confidence = assess_retrieval_confidence(&question, &hits);
+    let (answer, citations) = match confidence {
+        RetrievalConfidence::Insufficient => (
+            "Aucun passage suffisamment pertinent n'a été trouvé dans les sources sélectionnées pour répondre avec fiabilité."
                 .to_owned(),
             Vec::new(),
-        )
-    } else {
-        let mut cits = Vec::with_capacity(hits.len());
-        for (idx, hit) in hits.iter().enumerate() {
-            cits.push(CitationRecord {
-                chunk_id: hit.chunk_id,
-                page_no: hit.page_no,
-                rank: u32::try_from(idx + 1).unwrap_or(u32::MAX),
-                score: hit.score,
-            });
-        }
-
-        let content = match llm.synthesize_answer(&question, &hits) {
-            Ok(synthesized) => synthesized,
-            Err(_) => {
-                let mut lines = vec![
-                    "(Modèle local non détecté sur localhost:11434 — passages bruts retrouvés :)"
-                        .to_owned(),
-                ];
-                for hit in &hits {
-                    lines.push(format!("\n[Page {}] {}", hit.page_no.get(), hit.text));
-                }
-                lines.join("\n")
+        ),
+        RetrievalConfidence::Confident | RetrievalConfidence::Uncertain => {
+            let mut cits = Vec::with_capacity(hits.len());
+            for (idx, hit) in hits.iter().enumerate() {
+                cits.push(CitationRecord {
+                    chunk_id: hit.chunk_id,
+                    page_no: hit.page_no,
+                    rank: u32::try_from(idx + 1).unwrap_or(u32::MAX),
+                    score: hit.score,
+                });
             }
-        };
-        (content, cits)
+
+            let raw_answer = match llm.synthesize_answer(&question, &hits) {
+                Ok(synthesized) => synthesized,
+                Err(_) => {
+                    let mut lines = vec![
+                        "(Modèle local non détecté sur localhost:11434 — passages bruts retrouvés :)"
+                            .to_owned(),
+                    ];
+                    for hit in &hits {
+                        lines.push(format!("\n[Page {}] {}", hit.page_no.get(), hit.text));
+                    }
+                    lines.join("\n")
+                }
+            };
+
+            let final_answer = if confidence == RetrievalConfidence::Uncertain {
+                format!(
+                    "⚠️ Résultats incertains (correspondance lexicale faible) :\n\n{raw_answer}"
+                )
+            } else {
+                raw_answer
+            };
+
+            (final_answer, cits)
+        }
     };
 
     store
@@ -331,33 +417,38 @@ fn render_document_page(
     Ok(format!("data:image/png;base64,{}", BASE64_STANDARD.encode(png)))
 }
 
-/// Generates a local Studio artifact (quiz, report, or mindmap) for a document.
+/// Generates a local Studio artifact (quiz, report, or mindmap) across selected documents and persists it.
 #[tauri::command]
 fn generate_studio_artifact(
     app: AppHandle,
-    document_id: i64,
+    document_ids: Vec<i64>,
     kind: String,
     chat_model: Option<String>,
-) -> Result<String, String> {
+) -> Result<NoteDto, String> {
     let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
-    let doc_id = DocumentId::new(document_id);
-    let doc = store
-        .document(doc_id)
-        .map_err(|error| error.to_string())?
-        .ok_or_else(|| "document introuvable".to_owned())?;
+    if document_ids.is_empty() {
+        return Err("sélectionnez au moins une source".to_owned());
+    }
 
-    let chunks = store
-        .document_chunks(doc_id, 16)
-        .map_err(|error| error.to_string())?;
-    let page_chunks: Vec<(PageNumber, String)> = chunks
-        .into_iter()
-        .map(|(_, page_no, text)| (page_no, text))
-        .collect();
+    let mut page_chunks: Vec<(PageNumber, String)> = Vec::new();
+    let mut titles = Vec::new();
+    let per_doc = (16 / document_ids.len()).max(2);
 
-    let studio_kind = match kind.as_str() {
-        "quiz" => StudioKind::Quiz,
-        "report" => StudioKind::Report,
-        "mindmap" => StudioKind::MindMap,
+    for raw_id in &document_ids {
+        let doc_id = DocumentId::new(*raw_id);
+        if let Some(doc) = store.document(doc_id).map_err(|error| error.to_string())? {
+            titles.push(doc.title);
+        }
+        let chunks = store
+            .document_chunks(doc_id, per_doc)
+            .map_err(|error| error.to_string())?;
+        page_chunks.extend(chunks.into_iter().map(|(_, page_no, text)| (page_no, text)));
+    }
+
+    let (studio_kind, note_kind, label) = match kind.as_str() {
+        "quiz" => (StudioKind::Quiz, NoteKind::Quiz, "Quiz de révision"),
+        "report" => (StudioKind::Report, NoteKind::Report, "Fiche de révision"),
+        "mindmap" => (StudioKind::MindMap, NoteKind::MindMap, "Carte mentale"),
         other => return Err(format!("type Studio inconnu : {other}")),
     };
 
@@ -366,9 +457,58 @@ fn generate_studio_artifact(
         config.chat_model = model;
     }
 
-    LocalLlmClient::new(config)
-        .generate_studio(studio_kind, &doc.title, &page_chunks)
-        .map_err(|error| error.to_string())
+    let combined_title = if titles.is_empty() {
+        "Sources sélectionnées".to_owned()
+    } else {
+        titles.join(" + ")
+    };
+
+    let content = LocalLlmClient::new(config)
+        .generate_studio(studio_kind, &combined_title, &page_chunks)
+        .map_err(|error| error.to_string())?;
+
+    let primary_doc = document_ids.first().copied().map(DocumentId::new);
+    let note = store
+        .create_note(primary_doc, note_kind, label, &content)
+        .map_err(|error| error.to_string())?;
+    Ok(NoteDto::from(note))
+}
+
+/// Creates a persisted user note.
+#[tauri::command]
+fn create_note(
+    app: AppHandle,
+    document_id: Option<i64>,
+    title: String,
+    content: String,
+) -> Result<NoteDto, String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    let note = store
+        .create_note(
+            document_id.map(DocumentId::new),
+            NoteKind::Note,
+            &title,
+            &content,
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(NoteDto::from(note))
+}
+
+/// Lists saved notes and Studio artifacts.
+#[tauri::command]
+fn list_notes(app: AppHandle, document_id: Option<i64>) -> Result<Vec<NoteDto>, String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    let notes = store
+        .notes(document_id.map(DocumentId::new))
+        .map_err(|error| error.to_string())?;
+    Ok(notes.into_iter().map(NoteDto::from).collect())
+}
+
+/// Deletes a saved note or Studio artifact.
+#[tauri::command]
+fn delete_note(app: AppHandle, note_id: i64) -> Result<(), String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    store.delete_note(note_id).map_err(|error| error.to_string())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -379,13 +519,20 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_library_documents,
             import_pdf,
+            reindex_document_vectors,
+            rename_document,
+            delete_document,
             search_document,
             create_session,
             list_sessions,
+            delete_session,
             get_session_messages,
             ask_document,
             render_document_page,
-            generate_studio_artifact
+            generate_studio_artifact,
+            create_note,
+            list_notes,
+            delete_note
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
