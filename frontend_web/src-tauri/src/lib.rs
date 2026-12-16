@@ -9,7 +9,7 @@ use core_rag::{
     PdfiumBackend, RetrievalConfidence, SearchHit, SessionId, SessionRecord, Store, StudioKind,
 };
 use serde::Serialize;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 /// Document metadata safe to expose to the React interface.
 #[derive(Debug, Serialize)]
@@ -307,6 +307,15 @@ fn get_session_messages(app: AppHandle, session_id: i64) -> Result<Vec<MessageDt
     Ok(messages.into_iter().map(MessageDto::from).collect())
 }
 
+/// Streaming token payload emitted during `ask_document`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ChatStreamPayload {
+    session_id: i64,
+    token: String,
+    done: bool,
+}
+
 /// Asks a question across one or more selected documents, applies confidence gating, and persists the turn.
 #[tauri::command]
 fn ask_document(
@@ -357,7 +366,16 @@ fn ask_document(
                 });
             }
 
-            let raw_answer = match llm.synthesize_answer(&question, &hits) {
+            let raw_answer = match llm.synthesize_answer_stream(&question, &hits, |token| {
+                let _ = app.emit(
+                    "chat-stream",
+                    ChatStreamPayload {
+                        session_id,
+                        token: token.to_owned(),
+                        done: false,
+                    },
+                );
+            }) {
                 Ok(synthesized) => synthesized,
                 Err(_) => {
                     let mut lines = vec![
@@ -370,6 +388,14 @@ fn ask_document(
                     lines.join("\n")
                 }
             };
+            let _ = app.emit(
+                "chat-stream",
+                ChatStreamPayload {
+                    session_id,
+                    token: String::new(),
+                    done: true,
+                },
+            );
 
             let final_answer = if confidence == RetrievalConfidence::Uncertain {
                 format!(
