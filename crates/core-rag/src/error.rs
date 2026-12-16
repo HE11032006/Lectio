@@ -14,4 +14,13 @@ pub enum CoreError {
     /// A PDF backend could not complete an operation.
     #[error("pdf backend error: {0}")]
     PdfBackend(String),
+    /// A SQLite storage operation failed.
+    #[error("database error: {0}")]
+    Database(#[from] rusqlite::Error),
+    /// Stored or supplied data violated a domain invariant.
+    #[error("invalid data: {0}")]
+    InvalidData(String),
+    /// A local LLM or embedding service call failed.
+    #[error("local model error: {0}")]
+    Llm(String),
 }
