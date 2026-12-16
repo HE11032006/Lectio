@@ -1,4 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import "./App.css";
 
@@ -93,11 +94,14 @@ function App() {
       setView("workspace");
       return;
     }
-    const path = window.prompt("Chemin complet du fichier PDF à importer :");
-    if (!path || !path.trim()) return;
     try {
+      const selected = await open({
+        multiple: false,
+        filters: [{ name: "Documents PDF", extensions: ["pdf"] }],
+      });
+      if (!selected || Array.isArray(selected)) return;
       setStatusError(null);
-      const doc = await invoke<LibraryDocument>("import_pdf", { path: path.trim() });
+      const doc = await invoke<LibraryDocument>("import_pdf", { path: selected });
       refreshDocuments();
       setActiveDoc(doc);
       setView("workspace");
@@ -257,6 +261,21 @@ function WorkspaceScreen({
   const [sessionId, setSessionId] = useState<number | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [loading, setLoading] = useState(false);
+  const [previewPage, setPreviewPage] = useState<{ pageNo: number; src: string } | null>(null);
+
+  const openPagePreview = async (pageNo: number) => {
+    if (!isTauri() || !activeDoc) return;
+    try {
+      const src = await invoke<string>("render_document_page", {
+        documentId: activeDoc.id,
+        pageNo,
+        width: 900,
+      });
+      setPreviewPage({ pageNo, src });
+    } catch {
+      // Preview remains closed if Pdfium rendering is unavailable
+    }
+  };
 
   useEffect(() => {
     if (!isTauri() || !activeDoc) {
@@ -372,18 +391,22 @@ function WorkspaceScreen({
                   {msg.citations.length > 0 && (
                     <div style={{ marginTop: 8, display: "flex", gap: 6, flexWrap: "wrap" }}>
                       {msg.citations.map((cit) => (
-                        <span
+                        <button
                           key={cit.chunkId}
+                          onClick={() => void openPagePreview(cit.pageNo)}
+                          type="button"
                           style={{
                             fontSize: "0.75rem",
                             padding: "2px 8px",
                             borderRadius: "999px",
                             background: "#e2e8f0",
                             color: "#334155",
+                            border: "none",
+                            cursor: "pointer",
                           }}
                         >
                           Page {cit.pageNo}
-                        </span>
+                        </button>
                       ))}
                     </div>
                   )}
@@ -430,6 +453,20 @@ function WorkspaceScreen({
           </div>
         </aside>
       </div>
+      {previewPage && (
+        <div className="dialog-layer" role="presentation">
+          <button className="dialog-scrim" aria-label="Fermer l'aperçu" onClick={() => setPreviewPage(null)} type="button" />
+          <section aria-modal="true" className="settings-dialog" role="dialog" style={{ maxWidth: "820px", padding: "16px", flexDirection: "column", gap: "12px" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <h2 style={{ margin: 0 }}>Aperçu · Page {previewPage.pageNo}</h2>
+              <button className="icon-button" aria-label="Fermer l'aperçu" onClick={() => setPreviewPage(null)} type="button"><Icon name="close" size={20} /></button>
+            </div>
+            <div style={{ overflowY: "auto", maxHeight: "75vh", textAlign: "center" }}>
+              <img alt={`Page ${previewPage.pageNo}`} src={previewPage.src} style={{ maxWidth: "100%", borderRadius: "8px" }} />
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }
