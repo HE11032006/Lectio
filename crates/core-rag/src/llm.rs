@@ -1,6 +1,9 @@
 //! Local LLM and embedding client (Ollama-compatible HTTP on localhost).
 
-use std::time::Duration;
+use std::{
+    io::{BufRead, BufReader},
+    time::Duration,
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -78,6 +81,12 @@ struct ChatMessageResponse {
     content: String,
 }
 
+#[derive(Deserialize)]
+struct ChatStreamChunk {
+    message: Option<ChatMessageResponse>,
+    done: bool,
+}
+
 impl LocalLlmClient {
     /// Creates a new client with the given local server configuration.
     #[must_use]
@@ -138,6 +147,81 @@ Si les extraits ne permettent pas de répondre avec certitude, dis-le clairement
 
         let user_prompt = format!("Extraits du document :\n\n{context}Question : {question}");
         self.send_chat(system_prompt, &user_prompt)
+    }
+
+    /// Streams a source-grounded answer token by token via `/api/chat` (`stream: true`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Llm`] if the local server is unreachable or returns an error.
+    pub fn synthesize_answer_stream<F>(
+        &self,
+        question: &str,
+        hits: &[SearchHit],
+        mut on_token: F,
+    ) -> Result<String, CoreError>
+    where
+        F: FnMut(&str),
+    {
+        if hits.is_empty() {
+            let msg = "Aucun passage pertinent n'a été trouvé dans ce document pour répondre à cette question.";
+            on_token(msg);
+            return Ok(msg.to_owned());
+        }
+
+        let mut context = String::new();
+        for hit in hits {
+            context.push_str(&format!("[Page {}]\n{}\n\n", hit.page_no.get(), hit.text));
+        }
+
+        let system_prompt = "Tu es Lectio, un assistant local de révision strictement fondé sur les sources fournies. \
+Réponds en français de manière claire et précise, uniquement à partir des extraits ci-dessous. \
+Cite toujours les pages utilisées au format [Page X]. \
+Si les extraits ne permettent pas de répondre avec certitude, dis-le clairement sans rien inventer.";
+
+        let user_prompt = format!("Extraits du document :\n\n{context}Question : {question}");
+        let url = format!("{}/api/chat", self.config.base_url.trim_end_matches('/'));
+
+        let resp = self
+            .agent
+            .post(&url)
+            .send_json(ChatRequest {
+                model: &self.config.chat_model,
+                messages: vec![
+                    ChatMessage {
+                        role: "system",
+                        content: system_prompt,
+                    },
+                    ChatMessage {
+                        role: "user",
+                        content: &user_prompt,
+                    },
+                ],
+                stream: true,
+            })
+            .map_err(|err| CoreError::Llm(format!("modèle local indisponible : {err}")))?;
+
+        let reader = BufReader::new(resp.into_reader());
+        let mut full = String::new();
+        for line in reader.lines() {
+            let line = line.map_err(|err| CoreError::Llm(format!("flux interrompu : {err}")))?;
+            if line.trim().is_empty() {
+                continue;
+            }
+            let chunk: ChatStreamChunk = serde_json::from_str(&line)
+                .map_err(|err| CoreError::Llm(format!("chunk JSON invalide : {err}")))?;
+            if let Some(msg) = chunk.message {
+                if !msg.content.is_empty() {
+                    on_token(&msg.content);
+                    full.push_str(&msg.content);
+                }
+            }
+            if chunk.done {
+                break;
+            }
+        }
+
+        Ok(full.trim().to_owned())
     }
 
     /// Generates a Studio artifact (quiz, revision report, or mind map) from document chunks.
