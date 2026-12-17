@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS documents (
     source_hash TEXT NOT NULL,
     page_count INTEGER NOT NULL,
     status TEXT NOT NULL DEFAULT 'indexed',
+    icon TEXT,
     created_at INTEGER NOT NULL DEFAULT (unixepoch())
 );
 
@@ -98,6 +99,11 @@ CREATE TABLE IF NOT EXISTS notes (
     title TEXT NOT NULL,
     content TEXT NOT NULL,
     created_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
 );
 "#;
 
@@ -206,6 +212,8 @@ pub struct DocumentRecord {
     pub page_count: u32,
     /// Indexing status of the document.
     pub status: DocumentStatus,
+    /// Optional custom icon or emoji chosen by the user.
+    pub icon: Option<String>,
     /// Unix timestamp (seconds) when the document was added.
     pub created_at: i64,
 }
@@ -288,6 +296,8 @@ pub struct SessionRecord {
 pub struct CitationRecord {
     /// Identifier of the cited chunk.
     pub chunk_id: ChunkId,
+    /// Parent document identifier (resolved when reading citations).
+    pub document_id: Option<DocumentId>,
     /// One-indexed page number of the cited chunk.
     pub page_no: PageNumber,
     /// One-indexed rank among citations for this message.
@@ -446,6 +456,8 @@ impl Store {
             ",
         )?;
         conn.execute_batch(SCHEMA_SQL)?;
+        // Safe migration for databases created before `documents.icon` existed
+        let _ = conn.execute("ALTER TABLE documents ADD COLUMN icon TEXT", []);
         Ok(Self { conn })
     }
 
@@ -456,7 +468,7 @@ impl Store {
     /// Returns [`CoreError::Database`] or [`CoreError::InvalidData`] if reading fails.
     pub fn documents(&self) -> Result<Vec<DocumentRecord>, CoreError> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, source_path, managed_path, source_hash, page_count, status, created_at
+            "SELECT id, title, source_path, managed_path, source_hash, page_count, status, icon, created_at
              FROM documents
              ORDER BY id DESC",
         )?;
@@ -475,7 +487,7 @@ impl Store {
     /// Returns [`CoreError::Database`] or [`CoreError::InvalidData`] if reading fails.
     pub fn document(&self, id: DocumentId) -> Result<Option<DocumentRecord>, CoreError> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, source_path, managed_path, source_hash, page_count, status, created_at
+            "SELECT id, title, source_path, managed_path, source_hash, page_count, status, icon, created_at
              FROM documents
              WHERE id = ?1",
         )?;
@@ -935,10 +947,11 @@ impl Store {
              ORDER BY id ASC",
         )?;
         let mut cit_stmt = self.conn.prepare(
-            "SELECT chunk_id, page_no, rank, score
-             FROM message_citations
-             WHERE message_id = ?1
-             ORDER BY rank ASC",
+            "SELECT mc.chunk_id, c.document_id, mc.page_no, mc.rank, mc.score
+             FROM message_citations mc
+             JOIN chunks c ON c.id = mc.chunk_id
+             WHERE mc.message_id = ?1
+             ORDER BY mc.rank ASC",
         )?;
 
         let msg_rows = msg_stmt.query_map([session_id.get()], |row| {
@@ -959,16 +972,18 @@ impl Store {
             let cit_rows = cit_stmt.query_map([id], |c_row| {
                 Ok((
                     c_row.get::<_, i64>(0)?,
-                    c_row.get::<_, u32>(1)?,
+                    c_row.get::<_, i64>(1)?,
                     c_row.get::<_, u32>(2)?,
-                    c_row.get::<_, f64>(3)?,
+                    c_row.get::<_, u32>(3)?,
+                    c_row.get::<_, f64>(4)?,
                 ))
             })?;
             let mut citations = Vec::new();
             for c_row in cit_rows {
-                let (chunk_id, page_no, rank, score) = c_row?;
+                let (chunk_id, doc_id, page_no, rank, score) = c_row?;
                 citations.push(CitationRecord {
                     chunk_id: ChunkId::new(chunk_id),
+                    document_id: Some(DocumentId::new(doc_id)),
                     page_no: PageNumber::new(page_no)?,
                     rank,
                     score,
@@ -1021,6 +1036,51 @@ impl Store {
         self.conn.execute(
             "UPDATE documents SET title = ?1 WHERE id = ?2",
             params![title, document_id.get()],
+        )?;
+        Ok(())
+    }
+
+    /// Updates the custom icon or emoji for an indexed document.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if the update fails.
+    pub fn set_document_icon(&self, document_id: DocumentId, icon: &str) -> Result<(), CoreError> {
+        self.conn.execute(
+            "UPDATE documents SET icon = ?1 WHERE id = ?2",
+            params![icon, document_id.get()],
+        )?;
+        Ok(())
+    }
+
+    /// Reads all persisted application settings as a key-value map.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if reading fails.
+    pub fn get_settings(&self) -> Result<HashMap<String, String>, CoreError> {
+        let mut stmt = self.conn.prepare("SELECT key, value FROM settings")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut map = HashMap::new();
+        for row in rows {
+            let (k, v) = row?;
+            map.insert(k, v);
+        }
+        Ok(map)
+    }
+
+    /// Persists a single application setting in SQLite.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if writing fails.
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<(), CoreError> {
+        self.conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
         )?;
         Ok(())
     }
@@ -1128,7 +1188,8 @@ fn map_document_row(row: &Row<'_>) -> rusqlite::Result<DocumentRecord> {
         source_hash: row.get(4)?,
         page_count: row.get(5)?,
         status,
-        created_at: row.get(7)?,
+        icon: row.get(7)?,
+        created_at: row.get(8)?,
     })
 }
 
@@ -1301,6 +1362,11 @@ mod tests {
         store.delete_note(note.id)?;
         assert!(store.notes(Some(doc_id))?.is_empty());
 
+        store.set_document_icon(doc_id, "🧠")?;
+        assert_eq!(store.document(doc_id)?.and_then(|d| d.icon).as_deref(), Some("🧠"));
+        store.set_setting("theme", "light")?;
+        assert_eq!(store.get_settings()?.get("theme").map(String::as_str), Some("light"));
+
         // Sessions & messages with citations
         let session = store.create_session(Some(doc_id), "Révision OSPF")?;
         store.add_message(session.id, MessageRole::User, "Comment fonctionne OSPF ?", &[])?;
@@ -1310,6 +1376,7 @@ mod tests {
             "OSPF utilise l'algorithme de Dijkstra.",
             &[CitationRecord {
                 chunk_id: chunk_ids[1],
+                document_id: Some(doc_id),
                 page_no: p2,
                 rank: 1,
                 score: hybrid_hits[0].score,

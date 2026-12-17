@@ -41,6 +41,34 @@ impl Default for LocalLlmConfig {
     }
 }
 
+/// Metadata for a local model installed on the inference server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalModelInfo {
+    /// Model tag name (e.g. `qwen2.5:3b`).
+    pub name: String,
+    /// Size on disk in bytes.
+    pub size: u64,
+}
+
+#[derive(Deserialize)]
+struct TagsResponse {
+    models: Vec<TagModel>,
+}
+
+#[derive(Deserialize)]
+struct TagModel {
+    name: String,
+    #[serde(default)]
+    size: u64,
+}
+
+#[derive(Serialize)]
+struct PullRequest<'a> {
+    model: &'a str,
+    stream: bool,
+}
+
 /// Client for local embedding generation and grounded response synthesis.
 pub struct LocalLlmClient {
     config: LocalLlmConfig,
@@ -96,6 +124,52 @@ impl LocalLlmClient {
             .timeout_read(Duration::from_secs(60))
             .build();
         Self { config, agent }
+    }
+
+    /// Lists models already installed on the local Ollama server (`GET /api/tags`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Llm`] if the local server is unreachable or returns invalid JSON.
+    pub fn list_local_models(&self) -> Result<Vec<LocalModelInfo>, CoreError> {
+        let url = format!("{}/api/tags", self.config.base_url.trim_end_matches('/'));
+        let resp: TagsResponse = self
+            .agent
+            .get(&url)
+            .call()
+            .map_err(|err| CoreError::Llm(format!("serveur Ollama injoignable : {err}")))?
+            .into_json()
+            .map_err(|err| CoreError::Llm(format!("liste de modèles invalide : {err}")))?;
+
+        Ok(resp
+            .models
+            .into_iter()
+            .map(|m| LocalModelInfo {
+                name: m.name,
+                size: m.size,
+            })
+            .collect())
+    }
+
+    /// Downloads a model onto the local Ollama server (`POST /api/pull`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Llm`] if the download fails or the server is unreachable.
+    pub fn pull_local_model(&self, model: &str) -> Result<(), CoreError> {
+        let url = format!("{}/api/pull", self.config.base_url.trim_end_matches('/'));
+        let pull_agent = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(3))
+            .timeout_read(Duration::from_secs(600))
+            .build();
+        pull_agent
+            .post(&url)
+            .send_json(PullRequest {
+                model,
+                stream: false,
+            })
+            .map_err(|err| CoreError::Llm(format!("échec du téléchargement de {model} : {err}")))?;
+        Ok(())
     }
 
     /// Generates dense vector embeddings for a batch of texts via `/api/embed`.
@@ -248,22 +322,26 @@ Si les extraits ne permettent pas de répondre avec certitude, dis-le clairement
 
         let instruction = match kind {
             StudioKind::Quiz => {
-                "Génère un QCM de révision de 5 questions en français basé uniquement sur ces extraits. \
-                 Pour chaque question, propose 4 choix (A, B, C, D), puis indique la bonne réponse et la page source [Page X]."
+                "Génère un QCM de révision de 4 questions en français basé uniquement sur ces extraits. \
+                 Réponds UNIQUEMENT avec un objet JSON valide (sans texte avant/après, sans balises markdown) au format exact : \
+                 {\"questions\":[{\"question\":\"...\",\"options\":[\"A. ...\",\"B. ...\",\"C. ...\",\"D. ...\"],\"answerIndex\":0,\"page\":1,\"explanation\":\"...\"}]}"
             }
             StudioKind::Report => {
-                "Rédige une fiche de révision structurée en français (Points clés, Définitions, À retenir) \
-                 basée uniquement sur ces extraits, en citant les pages [Page X]."
+                "Rédige 4 fiches de révision structurées en français basées uniquement sur ces extraits. \
+                 Réponds UNIQUEMENT avec un objet JSON valide (sans texte avant/après, sans balises markdown) au format exact : \
+                 {\"cards\":[{\"title\":\"...\",\"front\":\"Question ou concept clé\",\"back\":\"Explication précise\",\"page\":1}]}"
             }
             StudioKind::MindMap => {
-                "Génère une carte mentale hiérarchique en Markdown (titres et sous-puces indentées) \
-                 résumant les concepts du document, avec les pages [Page X] associées."
+                "Génère une carte mentale hiérarchique en français résumant les concepts du document. \
+                 Réponds UNIQUEMENT avec un objet JSON valide (sans texte avant/après, sans balises markdown) au format exact : \
+                 {\"root\":\"Thème central\",\"branches\":[{\"title\":\"Branche\",\"page\":1,\"children\":[\"Sous-point 1\",\"Sous-point 2\"]}]}"
             }
         };
 
-        let system_prompt = "Tu es Lectio Studio, un générateur pédagogique 100 % local et fidèle aux sources.";
+        let system_prompt = "Tu es Lectio Studio, un générateur pédagogique 100 % local et fidèle aux sources. Tu produis strictement du JSON valide.";
         let user_prompt = format!("Document : {title}\n\nExtraits :\n{context}\nConsigne : {instruction}");
-        self.send_chat(system_prompt, &user_prompt)
+        let raw = self.send_chat(system_prompt, &user_prompt)?;
+        Ok(strip_json_fences(&raw))
     }
 
     fn send_chat(&self, system_prompt: &str, user_prompt: &str) -> Result<String, CoreError> {
@@ -291,4 +369,15 @@ Si les extraits ne permettent pas de répondre avec certitude, dis-le clairement
 
         Ok(resp.message.content.trim().to_owned())
     }
+}
+
+fn strip_json_fences(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix("```json") {
+        return rest.trim_end_matches("```").trim().to_owned();
+    }
+    if let Some(rest) = trimmed.strip_prefix("```") {
+        return rest.trim_end_matches("```").trim().to_owned();
+    }
+    trimmed.to_owned()
 }
