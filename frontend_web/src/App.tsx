@@ -5,13 +5,20 @@ import { AnimatePresence, motion } from "framer-motion";
 import { MessageSquareText } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { SageShaderBg } from "./components/SageShaderBg";
+import { StudioArtifactView } from "./components/StudioGraphics";
 import { PromptInputBox, type ReasoningEffort } from "./components/ui/ai-prompt-box";
 import "./App.css";
 
 type View = "welcome" | "setup" | "library" | "workspace";
 type Layout = "grid" | "list";
-type LibraryDocument = { id: number; title: string; pageCount: number };
-type Citation = { chunkId: number; pageNo: number; rank: number; score: number };
+type LibraryDocument = { id: number; title: string; pageCount: number; icon?: string | null };
+type Citation = {
+  chunkId: number;
+  documentId?: number | null;
+  pageNo: number;
+  rank: number;
+  score: number;
+};
 type Message = {
   id: number;
   sessionId: number;
@@ -36,17 +43,6 @@ type NoteItem = {
   createdAt: number;
 };
 
-const STITCH_DEMO_NOTEBOOKS = [
-  { title: "Algorithmique et Structures L2", meta: "18 juil. 2026 · 3 sources", icon: "account_tree" },
-  { title: "Réseaux et Routage Statique", meta: "21 juin 2026 · 2 sources", icon: "lan" },
-  { title: "Droit des Obligations — S1", meta: "19 juin 2026 · 5 sources", icon: "balance" },
-  { title: "Analyse Statistique des Données", meta: "10 juin 2026 · 8 sources", icon: "bar_chart" },
-  { title: "Bases de Données Relationnelles", meta: "28 mai 2026 · 4 sources", icon: "database" },
-  { title: "Biologie Cellulaire et Génétique", meta: "22 mai 2026 · 6 sources", icon: "biotech" },
-  { title: "Architecture des Ordinateurs", meta: "24 avr. 2026 · 5 sources", icon: "memory" },
-  { title: "Systèmes d’Exploitation Linux", meta: "07 mars 2026 · 3 sources", icon: "terminal" },
-];
-
 function LectioBrandMark({ size = 28 }: { size?: number }) {
   return (
     <svg
@@ -63,37 +59,6 @@ function LectioBrandMark({ size = 28 }: { size?: number }) {
       <path d="M7.5 11H12M7.5 15H12M7.5 19H10.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
       <path d="M20 11H24.5M20 15H24.5M20 19H23" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
     </svg>
-  );
-}
-
-function WindowControls({ withDivider = false }: { withDivider?: boolean }) {
-  return (
-    <div
-      className={`flex items-center gap-gutter-xs ${withDivider ? "pl-gutter-sm border-l border-light-outline-variant" : ""}`}
-      aria-label="Contrôles de la fenêtre"
-    >
-      <button
-        type="button"
-        aria-label="Réduire la fenêtre"
-        className="inline-flex items-center justify-center w-9 h-9 rounded-DEFAULT text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary transition-colors duration-state-change ease-state-change"
-      >
-        <span className="material-symbols-outlined text-body-md" aria-hidden="true">remove</span>
-      </button>
-      <button
-        type="button"
-        aria-label="Agrandir la fenêtre"
-        className="inline-flex items-center justify-center w-9 h-9 rounded-DEFAULT text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary transition-colors duration-state-change ease-state-change"
-      >
-        <span className="material-symbols-outlined text-body-md" aria-hidden="true">crop_square</span>
-      </button>
-      <button
-        type="button"
-        aria-label="Fermer la fenêtre"
-        className="inline-flex items-center justify-center w-9 h-9 rounded-DEFAULT text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary transition-colors duration-state-change ease-state-change"
-      >
-        <span className="material-symbols-outlined text-body-md" aria-hidden="true">close</span>
-      </button>
-    </div>
   );
 }
 
@@ -121,25 +86,43 @@ function App() {
     ocrAvailable: false,
     audioStudioAvailable: false,
   });
+  const [availableModels, setAvailableModels] = useState<string[]>([
+    "qwen2.5:3b",
+    "qwen2.5:7b",
+    "gemma2:9b",
+  ]);
+  const [storageStats, setStorageStats] = useState<{
+    dataDir: string;
+    totalBytes: number;
+    documentCount: number;
+  } | null>(null);
 
   const openSettingsAt = (tab: SettingsTabKey = "general") => {
     setSettingsTab(tab);
     setSettingsOpen(true);
   };
 
+  const persistSetting = (key: string, value: string) => {
+    if (!isTauri()) return;
+    void invoke("save_app_settings", { settings: { [key]: value } }).catch(() => undefined);
+  };
+
   const updateChatModel = (model: string) => {
     setChatModel(model);
     window.localStorage.setItem("lectio_chat_model", model);
+    persistSetting("chat_model", model);
   };
 
   const updateUsername = (name: string) => {
     setUsername(name);
     window.localStorage.setItem("lectio_username", name);
+    persistSetting("username", name);
   };
 
   const updateTheme = (next: "light" | "dark") => {
     setTheme(next);
     window.localStorage.setItem("lectio_theme", next);
+    persistSetting("theme", next);
   };
 
   const refreshDocuments = () => {
@@ -155,7 +138,44 @@ function App() {
     void invoke<{ ocrAvailable: boolean; audioStudioAvailable: boolean }>("check_capabilities")
       .then(setCapabilities)
       .catch(() => undefined);
+    void invoke<{ name: string; size: number }[]>("list_local_models")
+      .then((models) => {
+        if (models.length > 0) {
+          setAvailableModels(models.map((m) => m.name));
+        }
+      })
+      .catch(() => undefined);
+    void invoke<{ dataDir: string; totalBytes: number; documentCount: number }>("get_storage_stats")
+      .then(setStorageStats)
+      .catch(() => undefined);
+    void invoke<Record<string, string>>("get_app_settings")
+      .then((saved) => {
+        if (saved.chat_model) setChatModel(saved.chat_model);
+        if (saved.username) setUsername(saved.username);
+        if (saved.theme === "dark" || saved.theme === "light") setTheme(saved.theme);
+      })
+      .catch(() => undefined);
   }, []);
+
+  const handleSetDocumentIcon = async (id: number, icon: string) => {
+    if (!isTauri()) return;
+    try {
+      await invoke("set_document_icon", { documentId: id, icon });
+      refreshDocuments();
+    } catch (err) {
+      setStatusError(String(err));
+    }
+  };
+
+  const handleReindexDocument = async (id: number) => {
+    if (!isTauri()) return;
+    try {
+      setStatusError(null);
+      await invoke<number>("reindex_document_vectors", { documentId: id });
+    } catch (err) {
+      setStatusError(`Réindexation vectorielle impossible : ${String(err)}`);
+    }
+  };
 
   const handleRenameDocument = async (id: number, title: string) => {
     if (!isTauri()) return;
@@ -218,8 +238,15 @@ function App() {
 
       {view === "setup" && (
         <InitialSetupScreen
-          onFinish={() => {
+          onFinish={(cfg) => {
             window.localStorage.setItem("lectio_welcome_seen", "1");
+            updateUsername(cfg.username);
+            updateTheme(cfg.theme);
+            updateChatModel(cfg.chatModel);
+            persistSetting("embed_model", cfg.embedModel);
+            persistSetting("library_dir", cfg.libraryDir);
+            persistSetting("models_dir", cfg.modelsDir);
+            persistSetting("check_updates", String(cfg.checkUpdates));
             setView("library");
           }}
         />
@@ -236,6 +263,8 @@ function App() {
           onReplayWelcome={() => setView("welcome")}
           onNewNotebook={() => void handleImportPdf()}
           onRenameDoc={(id, title) => void handleRenameDocument(id, title)}
+          onSetDocIcon={(id, icon) => void handleSetDocumentIcon(id, icon)}
+          onReindexDoc={(id) => void handleReindexDocument(id)}
           onDeleteDoc={(id) => void handleDeleteDocument(id)}
           openDocument={(doc) => {
             setActiveDoc(doc);
@@ -249,6 +278,8 @@ function App() {
           activeDoc={activeDoc}
           documents={documents}
           chatModel={chatModel}
+          availableModels={availableModels}
+          onModelChange={updateChatModel}
           audioStudioAvailable={capabilities.audioStudioAvailable}
           onImportPdf={() => void handleImportPdf()}
           goHome={() => {
@@ -265,11 +296,14 @@ function App() {
             initialTab={settingsTab}
             chatModel={chatModel}
             setChatModel={updateChatModel}
+            availableModels={availableModels}
             username={username}
             setUsername={updateUsername}
             theme={theme}
             setTheme={updateTheme}
             capabilities={capabilities}
+            storageStats={storageStats}
+            onPersistSetting={persistSetting}
             close={() => setSettingsOpen(false)}
           />
         )}
@@ -331,7 +365,17 @@ function WelcomeScreen({ onNext }: { onNext: () => void }) {
 /* ============================================================================
    ÉCRAN 2 : Configuration initiale (Onboarding 3 étapes sans scroll)
 ============================================================================ */
-function InitialSetupScreen({ onFinish }: { onFinish: () => void }) {
+type SetupResult = {
+  username: string;
+  theme: "light" | "dark";
+  libraryDir: string;
+  modelsDir: string;
+  chatModel: string;
+  embedModel: string;
+  checkUpdates: boolean;
+};
+
+function InitialSetupScreen({ onFinish }: { onFinish: (cfg: SetupResult) => void }) {
   const [step, setStep] = useState<0 | 1 | 2>(0);
   const [username, setUsername] = useState(() => window.localStorage.getItem("lectio_username") || "");
   const [theme, setTheme] = useState<"light" | "dark">("light");
@@ -342,6 +386,7 @@ function InitialSetupScreen({ onFinish }: { onFinish: () => void }) {
   const [embedModel, setEmbedModel] = useState("nomic-embed-text");
   const [detectedModels, setDetectedModels] = useState<string[]>([]);
   const [scanning, setScanning] = useState(false);
+  const [pullStatus, setPullStatus] = useState<string | null>(null);
   const [installOcr, setInstallOcr] = useState(true);
   const [installAudioStudio, setInstallAudioStudio] = useState(false);
   const [checkUpdates, setCheckUpdates] = useState(true);
@@ -352,22 +397,61 @@ function InitialSetupScreen({ onFinish }: { onFinish: () => void }) {
     { id: 2 as const, label: "Modules & mises à jour", icon: "tune" },
   ];
 
-  const handleScanLocalModels = () => {
+  const pickDirectory = async (setter: (val: string) => void) => {
+    if (!isTauri()) return;
+    const picked = await open({ directory: true, multiple: false });
+    if (typeof picked === "string" && picked.trim()) {
+      setter(picked);
+    }
+  };
+
+  const handleScanLocalModels = async () => {
     setScanning(true);
-    setTimeout(() => {
-      setDetectedModels(["qwen2.5:3b", "qwen2.5:7b", "nomic-embed-text", "bge-m3"]);
-      setScanning(false);
-    }, 350);
+    setPullStatus(null);
+    if (isTauri()) {
+      try {
+        const models = await invoke<{ name: string; size: number }[]>("list_local_models");
+        const names = models.map((m) => m.name);
+        setDetectedModels(names);
+        if (names.length > 0 && !names.includes(chatModel)) {
+          setChatModel(names[0]);
+        }
+      } catch {
+        setDetectedModels([]);
+        setPullStatus("Ollama non détecté sur localhost:11434.");
+      } finally {
+        setScanning(false);
+      }
+    } else {
+      setTimeout(() => {
+        setDetectedModels(["qwen2.5:3b", "qwen2.5:7b", "nomic-embed-text", "bge-m3"]);
+        setScanning(false);
+      }, 250);
+    }
+  };
+
+  const handlePullSelectedModels = async () => {
+    if (!isTauri()) return;
+    setPullStatus(`Téléchargement de ${chatModel} et ${embedModel}…`);
+    try {
+      await invoke("pull_local_model", { model: chatModel });
+      await invoke("pull_local_model", { model: embedModel });
+      setPullStatus("Modèles téléchargés et prêts.");
+    } catch (err) {
+      setPullStatus(`Erreur : ${String(err)}`);
+    }
   };
 
   const handleComplete = () => {
-    if (username.trim()) {
-      window.localStorage.setItem("lectio_username", username.trim());
-    }
-    window.localStorage.setItem("lectio_theme", theme);
-    window.localStorage.setItem("lectio_chat_model", chatModel);
-    window.localStorage.setItem("lectio_embed_model", embedModel);
-    onFinish();
+    onFinish({
+      username: username.trim(),
+      theme,
+      libraryDir,
+      modelsDir,
+      chatModel,
+      embedModel,
+      checkUpdates,
+    });
   };
 
   const activeBtn =
@@ -535,7 +619,7 @@ function InitialSetupScreen({ onFinish }: { onFinish: () => void }) {
                       <span className="font-mono text-mono-xs text-light-on-surface truncate">{libraryDir}</span>
                       <button
                         type="button"
-                        onClick={() => setLibraryDir("~/Documents/Lectio/MesCours")}
+                        onClick={() => void pickDirectory(setLibraryDir)}
                         className="font-label text-label-sm text-light-primary hover:underline shrink-0"
                       >
                         Changer
@@ -549,7 +633,7 @@ function InitialSetupScreen({ onFinish }: { onFinish: () => void }) {
                       <span className="font-mono text-mono-xs text-light-on-surface truncate">{modelsDir}</span>
                       <button
                         type="button"
-                        onClick={() => setModelsDir("~/Documents/Lectio/Models")}
+                        onClick={() => void pickDirectory(setModelsDir)}
                         className="font-label text-label-sm text-light-primary hover:underline shrink-0"
                       >
                         Changer
@@ -577,7 +661,7 @@ function InitialSetupScreen({ onFinish }: { onFinish: () => void }) {
                       type="button"
                       onClick={() => {
                         setModelSource("local");
-                        if (detectedModels.length === 0) handleScanLocalModels();
+                        if (detectedModels.length === 0) void handleScanLocalModels();
                       }}
                       className={modelSource === "local" ? activeBtn : idleBtn}
                     >
@@ -586,21 +670,36 @@ function InitialSetupScreen({ onFinish }: { onFinish: () => void }) {
                   </div>
                 </div>
 
-                {modelSource === "local" && (
+                {modelSource === "local" ? (
                   <div className="py-2.5 flex items-center justify-between gap-2 bg-light-surface-container-low/60 -mx-gutter-xl px-gutter-xl">
-                    <span className="font-mono text-mono-xs text-light-on-surface-variant">
+                    <span className="font-mono text-mono-xs text-light-on-surface-variant truncate">
                       {scanning
                         ? "Recherche des modèles sur votre PC…"
-                        : detectedModels.length > 0
-                          ? `${detectedModels.length} modèles détectés : ${detectedModels.join(", ")}`
-                          : "Aucun modèle scanné pour l’instant."}
+                        : pullStatus
+                          ? pullStatus
+                          : detectedModels.length > 0
+                            ? `${detectedModels.length} détectés : ${detectedModels.join(", ")}`
+                            : "Aucun modèle scanné pour l’instant."}
                     </span>
                     <button
                       type="button"
-                      onClick={handleScanLocalModels}
+                      onClick={() => void handleScanLocalModels()}
                       className="px-3 py-1 rounded-DEFAULT border border-light-outline-variant bg-light-surface-container-lowest font-label text-label-sm text-light-on-surface hover:bg-light-surface-container shrink-0"
                     >
                       Rechercher
+                    </button>
+                  </div>
+                ) : (
+                  <div className="py-2.5 flex items-center justify-between gap-2 bg-light-surface-container-low/60 -mx-gutter-xl px-gutter-xl">
+                    <span className="font-mono text-mono-xs text-light-on-surface-variant truncate">
+                      {pullStatus ?? `Prêt à installer ${chatModel} + ${embedModel} via Ollama.`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handlePullSelectedModels()}
+                      className="px-3 py-1 rounded-DEFAULT border border-light-outline-variant bg-light-surface-container-lowest font-label text-label-sm text-light-on-surface hover:bg-light-surface-container shrink-0"
+                    >
+                      Télécharger maintenant
                     </button>
                   </div>
                 )}
@@ -766,6 +865,8 @@ function NotebooksScreen({
   onReplayWelcome,
   onNewNotebook,
   onRenameDoc,
+  onSetDocIcon,
+  onReindexDoc,
   onDeleteDoc,
   openDocument,
 }: {
@@ -778,6 +879,8 @@ function NotebooksScreen({
   onReplayWelcome: () => void;
   onNewNotebook: () => void;
   onRenameDoc: (id: number, title: string) => void;
+  onSetDocIcon: (id: number, icon: string) => void;
+  onReindexDoc: (id: number) => void;
   onDeleteDoc: (id: number) => void;
   openDocument: (doc: LibraryDocument | null) => void;
 }) {
@@ -794,10 +897,13 @@ function NotebooksScreen({
   });
   const [renameTarget, setRenameTarget] = useState<{ key: string; docId: number | null; title: string } | null>(null);
   const [renameValue, setRenameValue] = useState("");
-  const [iconTarget, setIconTarget] = useState<{ key: string; title: string } | null>(null);
+  const [iconTarget, setIconTarget] = useState<{ key: string; docId: number | null; title: string } | null>(null);
   const [customEmoji, setCustomEmoji] = useState("");
 
-  const saveIcon = (key: string, iconValue: string) => {
+  const saveIcon = (key: string, docId: number | null, iconValue: string) => {
+    if (docId !== null) {
+      onSetDocIcon(docId, iconValue);
+    }
     const next = { ...iconOverrides, [key]: iconValue };
     setIconOverrides(next);
     window.localStorage.setItem("lectio_notebook_icons", JSON.stringify(next));
@@ -806,31 +912,15 @@ function NotebooksScreen({
   };
 
   const cards = useMemo(() => {
-    const base =
-      documents.length > 0
-        ? documents.map((doc) => ({
-            key: String(doc.id),
-            docId: doc.id as number | null,
-            title: doc.title,
-            meta: `${doc.pageCount} pages · document local`,
-            pageCount: doc.pageCount,
-            icon: iconOverrides[String(doc.id)] || "picture_as_pdf",
-            doc,
-          }))
-        : STITCH_DEMO_NOTEBOOKS.map((n, i) => {
-            const k = `demo-${i}`;
-            const ov = demoOverrides[k];
-            return {
-              key: k,
-              docId: null as number | null,
-              title: ov?.title ?? n.title,
-              meta: n.meta,
-              pageCount: i + 1,
-              icon: iconOverrides[k] || n.icon,
-              doc: null as LibraryDocument | null,
-              deleted: ov?.deleted,
-            };
-          }).filter((item) => !item.deleted);
+    const base = documents.map((doc) => ({
+      key: String(doc.id),
+      docId: doc.id as number | null,
+      title: doc.title,
+      meta: `${doc.pageCount} pages · document local`,
+      pageCount: doc.pageCount,
+      icon: doc.icon || iconOverrides[String(doc.id)] || "picture_as_pdf",
+      doc,
+    }));
 
     const filtered = base.filter((c) => c.title.toLocaleLowerCase().includes(filter.toLocaleLowerCase()));
     if (sortBy === "alpha-asc") {
@@ -927,8 +1017,6 @@ function NotebooksScreen({
           >
             <span className="material-symbols-outlined text-body-lg" aria-hidden="true">settings</span>
           </button>
-
-          <WindowControls withDivider />
         </div>
       </header>
 
@@ -994,6 +1082,33 @@ function NotebooksScreen({
           </button>
         </div>
 
+        {cards.length === 0 ? (
+          <div className="py-16 px-gutter-lg rounded-xl border border-dashed border-light-outline-variant bg-light-surface-container-lowest/80 text-center flex flex-col items-center gap-gutter-md">
+            <div className="w-12 h-12 rounded-lg bg-light-surface-container flex items-center justify-center text-light-primary">
+              <span className="material-symbols-outlined text-2xl" aria-hidden="true">menu_book</span>
+            </div>
+            <div className="space-y-1 max-w-md">
+              <h2 className="font-headline text-title-md text-light-on-surface">
+                {filter ? "Aucun notebook trouvé" : "Aucun notebook pour l’instant"}
+              </h2>
+              <p className="font-body text-body-md text-light-on-surface-variant">
+                {filter
+                  ? "Essayez un autre mot-clé pour retrouver votre cours."
+                  : "Importez votre premier PDF pour créer un notebook local et commencer à poser vos questions."}
+              </p>
+            </div>
+            {!filter && (
+              <button
+                type="button"
+                onClick={onNewNotebook}
+                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-light-primary text-light-on-primary hover:bg-light-primary-container transition-colors duration-state-change"
+              >
+                <span className="material-symbols-outlined text-body-lg" aria-hidden="true">add</span>
+                <span className="font-label text-label-lg">Importer un PDF</span>
+              </button>
+            )}
+          </div>
+        ) : (
         <div className={layout === "grid" ? "grid grid-cols-4 gap-gutter-md items-stretch" : "flex flex-col gap-gutter-sm"}>
           {cards.map((card) => {
             const isEmoji = !/^[a-z0-9_]+$/i.test(card.icon);
@@ -1068,20 +1183,35 @@ function NotebooksScreen({
                         type="button"
                         onClick={() => {
                           setCardMenuKey(null);
-                          setIconTarget({ key: card.key, title: card.title });
+                          setIconTarget({ key: card.key, docId: card.docId, title: card.title });
                         }}
                         className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-DEFAULT text-left font-label text-label-sm text-light-on-surface hover:bg-light-surface-container"
                       >
                         <span className="material-symbols-outlined text-[16px]">add_reaction</span>
                         <span>Icône ou emoji</span>
                       </button>
+                      {card.docId !== null && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCardMenuKey(null);
+                            onReindexDoc(card.docId!);
+                          }}
+                          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-DEFAULT text-left font-label text-label-sm text-light-on-surface hover:bg-light-surface-container"
+                        >
+                          <span className="material-symbols-outlined text-[16px]">refresh</span>
+                          <span>Réindexer les vecteurs</span>
+                        </button>
+                      )}
                       <div className="my-0.5 border-t border-light-outline-variant/60" />
                       <button
                         type="button"
                         onClick={() => {
                           setCardMenuKey(null);
                           if (card.docId !== null) {
-                            onDeleteDoc(card.docId);
+                            if (window.confirm(`Supprimer définitivement « ${card.title} » ?`)) {
+                              onDeleteDoc(card.docId);
+                            }
                           } else {
                             setDemoOverrides((prev) => ({
                               ...prev,
@@ -1101,6 +1231,7 @@ function NotebooksScreen({
             );
           })}
         </div>
+        )}
       </main>
 
       {/* Modale Renommer */}
@@ -1204,7 +1335,7 @@ function NotebooksScreen({
                   <button
                     key={emoji}
                     type="button"
-                    onClick={() => saveIcon(iconTarget.key, emoji)}
+                    onClick={() => saveIcon(iconTarget.key, iconTarget.docId, emoji)}
                     className="h-11 rounded-DEFAULT border border-light-outline-variant bg-light-surface-container-low hover:bg-light-surface-container text-xl flex items-center justify-center transition-colors"
                   >
                     {emoji}
@@ -1222,7 +1353,7 @@ function NotebooksScreen({
                 <button
                   type="button"
                   disabled={!customEmoji.trim()}
-                  onClick={() => saveIcon(iconTarget.key, customEmoji.trim())}
+                  onClick={() => saveIcon(iconTarget.key, iconTarget.docId, customEmoji.trim())}
                   className="px-4 py-2 rounded-full bg-light-primary text-light-on-primary text-label-sm disabled:opacity-50"
                 >
                   Appliquer
@@ -1243,6 +1374,8 @@ function WorkspaceScreen({
   activeDoc,
   documents,
   chatModel,
+  availableModels,
+  onModelChange,
   audioStudioAvailable,
   onImportPdf,
   goHome,
@@ -1251,6 +1384,8 @@ function WorkspaceScreen({
   activeDoc: LibraryDocument | null;
   documents: LibraryDocument[];
   chatModel: string;
+  availableModels: string[];
+  onModelChange: (model: string) => void;
   audioStudioAvailable: boolean;
   onImportPdf: () => void;
   goHome: () => void;
@@ -1272,6 +1407,9 @@ function WorkspaceScreen({
   const [notes, setNotes] = useState<NoteItem[]>([]);
   const [studioLoading, setStudioLoading] = useState(false);
   const [studioAlert, setStudioAlert] = useState<{ label: string; tab: SettingsTabKey } | null>(null);
+  const [noteModalOpen, setNoteModalOpen] = useState(false);
+  const [noteTitle, setNoteTitle] = useState("");
+  const [noteBody, setNoteBody] = useState("");
   const [previewPage, setPreviewPage] = useState<{ pageNo: number; src: string | null } | null>(null);
   const [selectedIds, setSelectedIds] = useState<number[]>(() =>
     activeDoc ? [activeDoc.id] : documents.map((d) => d.id)
@@ -1344,7 +1482,7 @@ function WorkspaceScreen({
 
   const handleSend = async (
     textArg?: string,
-    _opts?: { webSearch: boolean; effort: ReasoningEffort }
+    opts?: { webSearch: boolean; effort: ReasoningEffort }
   ) => {
     const trimmed = (textArg ?? question).trim();
     if (!trimmed || !isTauri() || selectedIds.length === 0 || sessionId === null || loading) return;
@@ -1361,12 +1499,78 @@ function WorkspaceScreen({
         documentIds: selectedIds,
         question: trimmed,
         chatModel,
+        effort: opts?.effort ?? effort,
       });
       const history = await invoke<Message[]>("get_session_messages", { sessionId });
       setMessages(history.length > 0 ? history : [assistantMsg]);
     } finally {
       setLoading(false);
     }
+  };
+
+  const selectSession = async (s: Session) => {
+    setSessionId(s.id);
+    setChatTitle(s.title);
+    if (!isTauri()) return;
+    const history = await invoke<Message[]>("get_session_messages", { sessionId: s.id });
+    setMessages(history);
+  };
+
+  const handleNewSession = async () => {
+    if (!isTauri() || !activeDoc) return;
+    const created = await invoke<Session>("create_session", {
+      documentId: activeDoc.id,
+      title: `Session ${sessions.length + 1}`,
+    });
+    setSessions((prev) => [created, ...prev]);
+    setSessionId(created.id);
+    setChatTitle(created.title);
+    setMessages([]);
+  };
+
+  const handleDeleteSession = async (id: number) => {
+    if (!isTauri()) return;
+    await invoke("delete_session", { sessionId: id });
+    const remaining = sessions.filter((s) => s.id !== id);
+    setSessions(remaining);
+    if (sessionId === id) {
+      if (remaining[0]) {
+        void selectSession(remaining[0]);
+      } else {
+        setSessionId(null);
+        setMessages([]);
+      }
+    }
+  };
+
+  const commitTitleRename = async () => {
+    setEditingTitle(false);
+    const trimmed = chatTitle.trim();
+    if (!trimmed || !isTauri() || sessionId === null) return;
+    await invoke("rename_session", { sessionId, title: trimmed });
+    setSessions((prev) => prev.map((s) => (s.id === sessionId ? { ...s, title: trimmed } : s)));
+  };
+
+  const handleCreateNote = async () => {
+    if (!isTauri() || !noteBody.trim()) return;
+    await invoke<NoteItem>("create_note", {
+      documentId: activeDoc ? activeDoc.id : null,
+      title: noteTitle.trim() || "Note de lecture",
+      content: noteBody.trim(),
+    });
+    setNoteTitle("");
+    setNoteBody("");
+    setNoteModalOpen(false);
+    const savedNotes = await invoke<NoteItem[]>("list_notes", {
+      documentId: activeDoc ? activeDoc.id : null,
+    });
+    setNotes(savedNotes);
+  };
+
+  const handleDeleteNote = async (noteId: number) => {
+    if (!isTauri()) return;
+    await invoke("delete_note", { noteId });
+    setNotes((prev) => prev.filter((n) => n.id !== noteId));
   };
 
   const runStudio = async (kind: "quiz" | "report" | "mindmap") => {
@@ -1387,8 +1591,8 @@ function WorkspaceScreen({
     }
   };
 
-  const openPagePreview = async (pageNo: number) => {
-    const targetDocId = activeDoc?.id ?? selectedIds[0];
+  const openPagePreview = async (pageNo: number, docId?: number | null) => {
+    const targetDocId = docId ?? activeDoc?.id ?? selectedIds[0];
     if (!isTauri() || !targetDocId) {
       setPreviewPage({ pageNo, src: null });
       return;
@@ -1471,7 +1675,6 @@ function WorkspaceScreen({
           >
             <span className="material-symbols-outlined text-body-md" aria-hidden="true">dock_to_left</span>
           </button>
-          <WindowControls />
         </div>
       </header>
 
@@ -1505,6 +1708,7 @@ function WorkspaceScreen({
                 </button>
                 <button
                   type="button"
+                  onClick={() => setNoteModalOpen(true)}
                   className="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface hover:bg-light-surface-container transition-colors duration-state-change ease-state-change"
                 >
                   <span className="material-symbols-outlined text-body-md shrink-0" aria-hidden="true">add</span>
@@ -1617,6 +1821,7 @@ function WorkspaceScreen({
                   <span className="font-label text-label-sm text-light-on-surface-variant">Chats</span>
                   <button
                     type="button"
+                    onClick={() => void handleNewSession()}
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface hover:bg-light-surface-container font-label text-label-sm transition-colors duration-state-change ease-state-change"
                   >
                     <span className="material-symbols-outlined text-body-md" aria-hidden="true">add</span>
@@ -1627,14 +1832,11 @@ function WorkspaceScreen({
                 <ul className="px-gutter-sm py-gutter-xs flex flex-col gap-0.5" aria-label="Historique des chats">
                   {sessions.length > 0 ? (
                     sessions.map((s) => (
-                      <li key={s.id}>
+                      <li key={s.id} className="group flex items-center gap-1">
                         <button
                           type="button"
-                          onClick={() => {
-                            setSessionId(s.id);
-                            setChatTitle(s.title);
-                          }}
-                          className={`w-full flex items-center gap-gutter-sm px-gutter-sm py-2 rounded-DEFAULT transition-colors duration-state-change ease-state-change ${
+                          onClick={() => void selectSession(s)}
+                          className={`flex-1 min-w-0 flex items-center gap-gutter-sm px-gutter-sm py-2 rounded-DEFAULT transition-colors duration-state-change ease-state-change ${
                             s.id === sessionId
                               ? "bg-light-surface-container text-light-on-surface"
                               : "text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface"
@@ -1643,6 +1845,16 @@ function WorkspaceScreen({
                           <MessageSquareText className="w-4 h-4 shrink-0" aria-hidden="true" />
                           <span className="font-body text-body-md truncate">{s.title}</span>
                         </button>
+                        {sessions.length > 1 && (
+                          <button
+                            type="button"
+                            aria-label="Supprimer le chat"
+                            onClick={() => void handleDeleteSession(s.id)}
+                            className="opacity-0 group-hover:opacity-100 p-1 rounded-DEFAULT text-light-on-surface-variant hover:text-light-error transition-opacity"
+                          >
+                            <span className="material-symbols-outlined text-[16px]">close</span>
+                          </button>
+                        )}
                       </li>
                     ))
                   ) : (
@@ -1694,10 +1906,10 @@ function WorkspaceScreen({
                 type="text"
                 value={chatTitle}
                 onChange={(e) => setChatTitle(e.target.value)}
-                onBlur={() => setEditingTitle(false)}
+                onBlur={() => void commitTitleRename()}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === "Escape") {
-                    setEditingTitle(false);
+                    void commitTitleRename();
                   }
                 }}
                 className="px-2.5 py-1 rounded-DEFAULT bg-light-surface-container-low border border-light-primary font-label text-label-lg text-light-on-surface focus:ring-0 focus:outline-none min-w-[260px]"
@@ -1737,7 +1949,7 @@ function WorkspaceScreen({
                             <button
                               key={cit.chunkId}
                               type="button"
-                              onClick={() => void openPagePreview(cit.pageNo)}
+                              onClick={() => void openPagePreview(cit.pageNo, cit.documentId)}
                               className={
                                 i === 0
                                   ? "inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-light-primary text-light-on-primary font-mono text-mono-xs transition-colors duration-state-change ease-state-change"
@@ -1825,9 +2037,10 @@ function WorkspaceScreen({
               onSend={(msg, opts) => void handleSend(msg, opts)}
               isLoading={loading}
               chatModel={chatModel}
+              availableModels={availableModels}
+              onModelChange={onModelChange}
               effort={effort}
               onEffortChange={setEffort}
-              onOpenModelSettings={() => openSettings("text-gen")}
               activeSourcesCount={sourceCount}
             />
           </div>
@@ -1946,8 +2159,22 @@ function WorkspaceScreen({
                     <div className="px-gutter-md pb-gutter-lg flex flex-col gap-gutter-sm">
                       {notes.map((n) => (
                         <div key={n.id} className="p-gutter-sm rounded-DEFAULT bg-light-surface-container-lowest border border-light-outline-variant">
-                          <div className="font-label text-label-sm text-light-on-surface mb-1">{n.title}</div>
-                          <div className="font-body text-body-md text-light-on-surface-variant whitespace-pre-wrap">{n.content}</div>
+                          <div className="flex items-center justify-between gap-2 mb-2">
+                            <span className="font-label text-label-sm text-light-on-surface font-semibold">{n.title}</span>
+                            <button
+                              type="button"
+                              aria-label="Supprimer l’artefact"
+                              onClick={() => void handleDeleteNote(n.id)}
+                              className="text-light-on-surface-variant hover:text-light-error transition-colors"
+                            >
+                              <span className="material-symbols-outlined text-[16px]">delete</span>
+                            </button>
+                          </div>
+                          <StudioArtifactView
+                            kind={n.kind}
+                            content={n.content}
+                            onJumpPage={(p) => void openPagePreview(p)}
+                          />
                         </div>
                       ))}
                     </div>
@@ -1972,6 +2199,64 @@ function WorkspaceScreen({
           )}
         </AnimatePresence>
       </div>
+
+      {/* Modale Nouvelle Note */}
+      <AnimatePresence>
+        {noteModalOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center p-gutter-lg bg-light-on-surface/20 backdrop-blur-sm"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              transition={{ duration: 0.16 }}
+              className="w-full max-w-md rounded-xl border border-light-outline-variant bg-light-surface-container-lowest p-gutter-lg shadow-xl flex flex-col gap-gutter-md"
+            >
+              <div className="flex items-center justify-between">
+                <h2 className="font-headline text-title-md text-light-on-surface">Créer une note</h2>
+                <button type="button" onClick={() => setNoteModalOpen(false)} className="text-light-on-surface-variant hover:text-light-on-surface">
+                  <span className="material-symbols-outlined text-body-lg">close</span>
+                </button>
+              </div>
+              <input
+                type="text"
+                value={noteTitle}
+                onChange={(e) => setNoteTitle(e.target.value)}
+                placeholder="Titre de la note"
+                className="w-full px-3 py-2 rounded-DEFAULT bg-light-surface-container-low border border-light-outline-variant font-body text-body-md text-light-on-surface focus:border-light-primary focus:ring-0 focus:outline-none"
+              />
+              <textarea
+                rows={4}
+                value={noteBody}
+                onChange={(e) => setNoteBody(e.target.value)}
+                placeholder="Notez une définition, un résumé ou un point clé…"
+                className="w-full px-3 py-2 rounded-DEFAULT bg-light-surface-container-low border border-light-outline-variant font-body text-body-md text-light-on-surface focus:border-light-primary focus:ring-0 focus:outline-none resize-none"
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setNoteModalOpen(false)}
+                  className="px-4 py-1.5 rounded-full border border-light-outline-variant text-label-sm text-light-on-surface hover:bg-light-surface-container"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="button"
+                  disabled={!noteBody.trim()}
+                  onClick={() => void handleCreateNote()}
+                  className="px-4 py-1.5 rounded-full bg-light-primary text-light-on-primary text-label-sm disabled:opacity-50"
+                >
+                  Enregistrer
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -1995,21 +2280,27 @@ function SettingsDialog({
   initialTab = "general",
   chatModel,
   setChatModel,
+  availableModels,
   username,
   setUsername,
   theme,
   setTheme,
   capabilities,
+  storageStats,
+  onPersistSetting,
   close,
 }: {
   initialTab?: SettingsTabKey;
   chatModel: string;
   setChatModel: (model: string) => void;
+  availableModels: string[];
   username: string;
   setUsername: (name: string) => void;
   theme: "light" | "dark";
   setTheme: (next: "light" | "dark") => void;
   capabilities: { ocrAvailable: boolean; audioStudioAvailable: boolean };
+  storageStats: { dataDir: string; totalBytes: number; documentCount: number } | null;
+  onPersistSetting: (key: string, value: string) => void;
   close: () => void;
 }) {
   const [tab, setTab] = useState<SettingsTabKey>(initialTab);
@@ -2063,7 +2354,7 @@ function SettingsDialog({
       title: "Génération de texte",
       desc: "Choisissez le modèle local utilisé par Lectio pour répondre à vos questions et citer les pages de vos cours.",
       rows: [
-        { title: "Modèle local actif", desc: "Exécution 100 % locale — citations rapides avec aperçu de page", options: ["qwen2.5:3b", "qwen2.5:7b", "gemma2:9b"], primary: true, isModel: true },
+        { title: "Modèle local actif", desc: "Exécution 100 % locale — citations rapides avec aperçu de page", options: availableModels, primary: true, isModel: true },
         { title: "Longueur des réponses", desc: "Privilégier des synthèses courtes appuyées sur les passages cités", options: ["Concis", "Détaillé"] },
       ],
     },
@@ -2103,8 +2394,15 @@ function SettingsDialog({
       title: "Stockage",
       desc: "Emplacement local de vos notebooks, PDF indexés et miniatures de pages citées.",
       rows: [
-        { title: "~/Documents/Lectio", desc: "1,4 Go utilisés sur le disque local (18 PDF indexés)", options: ["Ouvrir", "Dossier ouvert"], primary: true },
-        { title: "Cache des miniatures de pages", desc: "210 Mo — accélère l’affichage des pages citées", options: ["Vider", "Vidé (0 Mo)"] },
+        {
+          title: storageStats?.dataDir ?? "~/Documents/Lectio",
+          desc: storageStats
+            ? `${(storageStats.totalBytes / (1024 * 1024)).toFixed(1)} Mo utilisés (${storageStats.documentCount} PDF indexés)`
+            : "Base SQLite locale",
+          options: ["Ouvrir", "Dossier ouvert"],
+          primary: true,
+        },
+        { title: "Cache des miniatures de pages", desc: "Accélère l’affichage des pages citées", options: ["Vider", "Vidé (0 Mo)"] },
       ],
     },
     office: {
@@ -2278,6 +2576,7 @@ function SettingsDialog({
                       onClick={() => {
                         const next = (currentIdx + 1) % row.options.length;
                         setRowIndices((prev) => ({ ...prev, [key]: next }));
+                        onPersistSetting(`pref_${key}`, row.options[next]);
                         if (row.isModel) {
                           setChatModel(row.options[next]);
                         } else if (tab === "appearance" && idx === 0) {
