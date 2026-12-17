@@ -241,7 +241,7 @@ export function SageShaderBg({ animated = false }: { animated?: boolean }) {
     if (animated) {
       window.addEventListener("pointermove", onPointerMove, { passive: true });
       const animate = () => {
-        uniforms.u_time.value += 0.016;
+        uniforms.u_time.value += 0.005;
         renderer.render(scene, camera);
         rafId = requestAnimationFrame(animate);
       };
