@@ -1,13 +1,13 @@
 //! Desktop shell for the local, source-first PDF revision application.
 
-use std::{fs, path::PathBuf};
+use std::{collections::HashMap, fs, path::PathBuf};
 
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use core_rag::{
     assess_retrieval_confidence, ingest_pdf, rerank_hits, CitationRecord, DocumentId,
-    LocalLlmClient, LocalLlmConfig, MessageRecord, MessageRole, NoteKind, NoteRecord, PageNumber,
-    PdfBackend, PdfiumBackend, RetrievalConfidence, SearchHit, SessionId, SessionRecord, Store,
-    StudioKind, TesseractOcr,
+    LocalLlmClient, LocalLlmConfig, LocalModelInfo, MessageRecord, MessageRole, NoteKind,
+    NoteRecord, PageNumber, PdfBackend, PdfiumBackend, RetrievalConfidence, SearchHit, SessionId,
+    SessionRecord, Store, StudioKind, TesseractOcr,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -19,6 +19,7 @@ struct LibraryDocument {
     id: i64,
     title: String,
     page_count: u32,
+    icon: Option<String>,
 }
 
 /// Search hit exposed to the React interface.
@@ -72,6 +73,7 @@ impl From<SessionRecord> for SessionDto {
 #[serde(rename_all = "camelCase")]
 struct CitationDto {
     chunk_id: i64,
+    document_id: Option<i64>,
     page_no: u32,
     rank: u32,
     score: f64,
@@ -105,6 +107,7 @@ impl From<MessageRecord> for MessageDto {
                 .into_iter()
                 .map(|c| CitationDto {
                     chunk_id: c.chunk_id.get(),
+                    document_id: c.document_id.map(DocumentId::get),
                     page_no: c.page_no.get(),
                     rank: c.rank,
                     score: c.score,
@@ -197,6 +200,7 @@ fn list_library_documents(app: AppHandle) -> Result<Vec<LibraryDocument>, String
                     id: document.id.get(),
                     title: document.title,
                     page_count: document.page_count,
+                    icon: document.icon,
                 })
                 .collect()
         })
@@ -217,7 +221,17 @@ fn import_pdf(app: AppHandle, path: String) -> Result<LibraryDocument, String> {
         id: report.document_id.get(),
         title: report.title,
         page_count: report.page_count,
+        icon: None,
     })
+}
+
+/// Updates the custom icon or emoji of a notebook in SQLite.
+#[tauri::command]
+fn set_document_icon(app: AppHandle, document_id: i64, icon: String) -> Result<(), String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    store
+        .set_document_icon(DocumentId::new(document_id), &icon)
+        .map_err(|error| error.to_string())
 }
 
 /// Re-indexes vector embeddings for an already-imported document.
@@ -298,6 +312,15 @@ fn delete_session(app: AppHandle, session_id: i64) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+/// Renames a discussion session in SQLite.
+#[tauri::command]
+fn rename_session(app: AppHandle, session_id: i64, title: String) -> Result<(), String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    store
+        .rename_session(SessionId::new(session_id), &title)
+        .map_err(|error| error.to_string())
+}
+
 /// Returns all messages in a discussion session.
 #[tauri::command]
 fn get_session_messages(app: AppHandle, session_id: i64) -> Result<Vec<MessageDto>, String> {
@@ -325,6 +348,7 @@ fn ask_document(
     document_ids: Vec<i64>,
     question: String,
     chat_model: Option<String>,
+    effort: Option<String>,
 ) -> Result<MessageDto, String> {
     let mut store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
     let sess_id = SessionId::new(session_id);
@@ -340,6 +364,12 @@ fn ask_document(
     }
     let llm = LocalLlmClient::new(config);
 
+    let top_k = match effort.as_deref() {
+        Some("Rapide") => 3,
+        Some("Approfondi") => 8,
+        _ => 5,
+    };
+
     let candidates = match llm.embed_texts(&[question.as_str()]) {
         Ok(embeds) if !embeds.is_empty() => store
             .search_hybrid(&doc_ids, &question, &embeds[0], 24)
@@ -348,7 +378,7 @@ fn ask_document(
             .search_bm25(&doc_ids, &question, 24)
             .map_err(|error| error.to_string())?,
     };
-    let hits = rerank_hits(&question, candidates, 5);
+    let hits = rerank_hits(&question, candidates, top_k);
 
     let confidence = assess_retrieval_confidence(&question, &hits);
     let (answer, citations) = match confidence {
@@ -362,6 +392,7 @@ fn ask_document(
             for (idx, hit) in hits.iter().enumerate() {
                 cits.push(CitationRecord {
                     chunk_id: hit.chunk_id,
+                    document_id: Some(hit.document_id),
                     page_no: hit.page_no,
                     rank: u32::try_from(idx + 1).unwrap_or(u32::MAX),
                     score: hit.score,
@@ -566,6 +597,79 @@ fn check_capabilities() -> LocalCapabilities {
     }
 }
 
+/// Lists models installed on the local Ollama server.
+#[tauri::command]
+fn list_local_models() -> Result<Vec<LocalModelInfo>, String> {
+    LocalLlmClient::new(LocalLlmConfig::default())
+        .list_local_models()
+        .map_err(|error| error.to_string())
+}
+
+/// Downloads a model onto the local Ollama server.
+#[tauri::command]
+fn pull_local_model(model: String) -> Result<(), String> {
+    LocalLlmClient::new(LocalLlmConfig::default())
+        .pull_local_model(&model)
+        .map_err(|error| error.to_string())
+}
+
+/// Reads all persisted application settings from SQLite.
+#[tauri::command]
+fn get_app_settings(app: AppHandle) -> Result<HashMap<String, String>, String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    store.get_settings().map_err(|error| error.to_string())
+}
+
+/// Saves a batch of key-value settings into SQLite.
+#[tauri::command]
+fn save_app_settings(app: AppHandle, settings: HashMap<String, String>) -> Result<(), String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    for (k, v) in settings {
+        store.set_setting(&k, &v).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+/// Storage statistics for the local library directory.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StorageStats {
+    data_dir: String,
+    total_bytes: u64,
+    document_count: usize,
+}
+
+/// Returns the local data directory path, disk usage, and document count.
+#[tauri::command]
+fn get_storage_stats(app: AppHandle) -> Result<StorageStats, String> {
+    let dir = data_dir(&app)?;
+    let store = Store::open(dir.join("textocr.db")).map_err(|error| error.to_string())?;
+    let docs = store.documents().map_err(|error| error.to_string())?;
+    let total_bytes = dir_size_bytes(&dir);
+
+    Ok(StorageStats {
+        data_dir: dir.to_string_lossy().into_owned(),
+        total_bytes,
+        document_count: docs.len(),
+    })
+}
+
+fn dir_size_bytes(path: &PathBuf) -> u64 {
+    let Ok(entries) = fs::read_dir(path) else {
+        return 0;
+    };
+    let mut sum = 0_u64;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            sum += dir_size_bytes(&p);
+        } else if let Ok(meta) = entry.metadata() {
+            sum += meta.len();
+        }
+    }
+    sum
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -574,6 +678,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_library_documents,
             import_pdf,
+            set_document_icon,
             reindex_document_vectors,
             rename_document,
             delete_document,
@@ -581,6 +686,7 @@ pub fn run() {
             create_session,
             list_sessions,
             delete_session,
+            rename_session,
             get_session_messages,
             ask_document,
             render_document_page,
@@ -588,7 +694,12 @@ pub fn run() {
             create_note,
             list_notes,
             delete_note,
-            check_capabilities
+            check_capabilities,
+            list_local_models,
+            pull_local_model,
+            get_app_settings,
+            save_app_settings,
+            get_storage_stats
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
