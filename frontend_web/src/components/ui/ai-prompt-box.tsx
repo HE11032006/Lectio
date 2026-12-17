@@ -34,9 +34,10 @@ export interface PromptInputBoxProps {
   disabled?: boolean;
   placeholder?: string;
   chatModel: string;
+  availableModels: string[];
+  onModelChange: (model: string) => void;
   effort: ReasoningEffort;
   onEffortChange: (effort: ReasoningEffort) => void;
-  onOpenModelSettings: () => void;
   activeSourcesCount: number;
   className?: string;
 }
@@ -56,9 +57,10 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
       disabled = false,
       placeholder = "Posez une question sur vos cours PDF, ou tapez / pour une commande…",
       chatModel,
+      availableModels,
+      onModelChange,
       effort,
       onEffortChange,
-      onOpenModelSettings,
       activeSourcesCount,
       className,
     },
@@ -66,6 +68,7 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
   ) => {
     const [showWeb, setShowWeb] = React.useState(false);
     const [slashOpen, setSlashOpen] = React.useState(false);
+    const [modelOpen, setModelOpen] = React.useState(false);
     const [effortOpen, setEffortOpen] = React.useState(false);
     const [isRecording, setIsRecording] = React.useState(false);
     const [recordTime, setRecordTime] = React.useState(0);
@@ -196,6 +199,7 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
                 onKeyDown={(e) => {
                   if (e.key === "Escape") {
                     setSlashOpen(false);
+                    setModelOpen(false);
                     setEffortOpen(false);
                   }
                   if (e.key === "Enter" && !e.shiftKey) {
@@ -255,16 +259,55 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
 
                 <span className="h-4 w-px bg-light-outline-variant/70 mx-0.5" aria-hidden="true" />
 
-                {/* Model Selector Trigger */}
-                <button
-                  type="button"
-                  onClick={onOpenModelSettings}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-light-surface-container-low hover:bg-light-surface-container border border-light-outline-variant/60 font-mono text-mono-xs text-light-on-surface transition-colors duration-state-change"
-                >
-                  <Cpu className="w-3.5 h-3.5 text-light-primary" />
-                  <span>{chatModel}</span>
-                  <ChevronDown className="w-3.5 h-3.5 text-light-on-surface-variant" />
-                </button>
+                {/* Model Selector Popover */}
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModelOpen((v) => !v);
+                      setEffortOpen(false);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-light-surface-container-low hover:bg-light-surface-container border border-light-outline-variant/60 font-mono text-mono-xs text-light-on-surface transition-colors duration-state-change"
+                  >
+                    <Cpu className="w-3.5 h-3.5 text-light-primary" />
+                    <span>{chatModel}</span>
+                    <ChevronDown className="w-3.5 h-3.5 text-light-on-surface-variant" />
+                  </button>
+
+                  <AnimatePresence>
+                    {modelOpen && (
+                      <motion.div
+                        initial={{ opacity: 0, y: 6, scale: 0.96 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: 4, scale: 0.96 }}
+                        transition={{ duration: 0.14 }}
+                        className="absolute bottom-full left-0 mb-2 w-56 rounded-lg border border-light-outline-variant bg-light-surface-container-lowest shadow-lg p-1.5 z-30"
+                      >
+                        <div className="px-2 py-1 font-mono text-mono-xs text-light-on-surface-variant">
+                          Modèles disponibles
+                        </div>
+                        {availableModels.map((model) => (
+                          <button
+                            key={model}
+                            type="button"
+                            onClick={() => {
+                              onModelChange(model);
+                              setModelOpen(false);
+                            }}
+                            className={cn(
+                              "w-full text-left px-2.5 py-1.5 rounded-DEFAULT font-mono text-mono-xs transition-colors",
+                              chatModel === model
+                                ? "bg-light-primary text-light-on-primary"
+                                : "text-light-on-surface hover:bg-light-surface-container"
+                            )}
+                          >
+                            {model}
+                          </button>
+                        ))}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
 
                 {/* Reasoning Effort Selector */}
                 <div className="relative">
