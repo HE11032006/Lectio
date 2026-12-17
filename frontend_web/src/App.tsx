@@ -1,10 +1,11 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { SageShaderBg } from "./components/SageShaderBg";
 import "./App.css";
 
-type View = "library" | "workspace";
+type View = "welcome" | "setup" | "library" | "workspace";
 type Layout = "grid" | "list";
 type LibraryDocument = { id: number; title: string; pageCount: number };
 type Citation = { chunkId: number; pageNo: number; rank: number; score: number };
@@ -32,54 +33,71 @@ type NoteItem = {
   createdAt: number;
 };
 
-type IconName =
-  | "add" | "arrowBack" | "book" | "close" | "dots" | "grid" | "list"
-  | "search" | "settings" | "sort" | "upload" | "pdf" | "send" | "note";
+const STITCH_DEMO_NOTEBOOKS = [
+  { title: "Algorithmique et Structures L2", meta: "18 juil. 2026 · 3 sources", icon: "account_tree" },
+  { title: "Réseaux et Routage Statique", meta: "21 juin 2026 · 2 sources", icon: "lan" },
+  { title: "Droit des Obligations — S1", meta: "19 juin 2026 · 5 sources", icon: "balance" },
+  { title: "Analyse Statistique des Données", meta: "10 juin 2026 · 8 sources", icon: "bar_chart" },
+  { title: "Bases de Données Relationnelles", meta: "28 mai 2026 · 4 sources", icon: "database" },
+  { title: "Biologie Cellulaire et Génétique", meta: "22 mai 2026 · 6 sources", icon: "biotech" },
+  { title: "Architecture des Ordinateurs", meta: "24 avr. 2026 · 5 sources", icon: "memory" },
+  { title: "Systèmes d’Exploitation Linux", meta: "07 mars 2026 · 3 sources", icon: "terminal" },
+];
 
-const demoNotebooks = [
-  ["Algorithmique et Structures L2", "18 juil. 2026 · 3 sources", "book"],
-  ["Réseaux et Routage Statique", "02 juil. 2026 · 2 sources", "book"],
-  ["Bases de Données Relationnelles", "21 juin 2026 · 4 sources", "book"],
-  ["Développement Web Moderne", "14 mai 2026 · 6 sources", "book"],
-  ["Programmation Orientée Objet", "07 mai 2026 · 2 sources", "book"],
-  ["Mathématiques Discrètes", "29 avr. 2026 · 4 sources", "book"],
-  ["Architecture des Ordinateurs", "24 avr. 2026 · 5 sources", "book"],
-  ["Systèmes d’Exploitation Linux", "07 mars 2026 · 3 sources", "book"],
-] as const;
+function LectioBrandMark({ size = 28 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 32 32"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+      className="text-light-on-surface shrink-0"
+    >
+      <rect x="4.5" y="5.5" width="10.5" height="21" rx="2" stroke="currentColor" strokeWidth="1.9" />
+      <rect x="17" y="5.5" width="10.5" height="21" rx="2" stroke="currentColor" strokeWidth="1.9" />
+      <path d="M7.5 11H12M7.5 15H12M7.5 19H10.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+      <path d="M20 11H24.5M20 15H24.5M20 19H23" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+    </svg>
+  );
+}
 
-function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
-  const common = {
-    width: size,
-    height: size,
-    viewBox: "0 0 24 24",
-    fill: "none",
-    stroke: "currentColor",
-    strokeWidth: 1.8,
-    strokeLinecap: "round" as const,
-    strokeLinejoin: "round" as const,
-    "aria-hidden": true,
-  };
-  const paths: Record<IconName, ReactNode> = {
-    add: <><path d="M12 5v14M5 12h14" /></>,
-    arrowBack: <><path d="M19 12H5M11 18l-6-6 6-6" /></>,
-    book: <><path d="M4.5 5.5A2.5 2.5 0 0 1 7 3h4.5v17H7a2.5 2.5 0 0 0-2.5 2.5z" /><path d="M19.5 5.5A2.5 2.5 0 0 0 17 3h-5.5v17H17a2.5 2.5 0 0 1 2.5 2.5zM7.5 7h2M7.5 11h2M14.5 7h2M14.5 11h2" /></>,
-    close: <><path d="m6 6 12 12M18 6 6 18" /></>,
-    dots: <><path d="M12 5.2h.01M12 12h.01M12 18.8h.01" strokeWidth="3.2" /></>,
-    grid: <><rect x="4" y="4" width="6" height="6" rx="1" /><rect x="14" y="4" width="6" height="6" rx="1" /><rect x="4" y="14" width="6" height="6" rx="1" /><rect x="14" y="14" width="6" height="6" rx="1" /></>,
-    list: <><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01" strokeWidth="2.7" /></>,
-    search: <><circle cx="10.8" cy="10.8" r="5.8" /><path d="m16 16 4 4" /></>,
-    settings: <><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.05 2.05-.06-.06A1.7 1.7 0 0 0 15.8 18.6a1.7 1.7 0 0 0-1 1.55v.09h-2.9v-.09a1.7 1.7 0 0 0-1-1.55 1.7 1.7 0 0 0-1.88.34l-.06.06-2.05-2.05.06-.06A1.7 1.7 0 0 0 7.3 15a1.7 1.7 0 0 0-1.55-1H5.7v-2.9h.09A1.7 1.7 0 0 0 7.3 10a1.7 1.7 0 0 0-.34-1.88L6.9 8.06 8.95 6l.06.06A1.7 1.7 0 0 0 10.9 6.4a1.7 1.7 0 0 0 1-1.55v-.09h2.9v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.88-.34l.06-.06 2.05 2.05-.06.06A1.7 1.7 0 0 0 19.4 10a1.7 1.7 0 0 0 1.55 1h.09V14h-.09a1.7 1.7 0 0 0-1.55 1Z" /></>,
-    sort: <><path d="M8 6h12M4 6h.01M4 12h.01M4 18h.01M8 12h8M8 18h4" strokeWidth="2.4" /></>,
-    upload: <><path d="M12 15V3M7.5 7.5 12 3l4.5 4.5M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4" /></>,
-    pdf: <><path d="M7 3h7l4 4v14H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" /><path d="M14 3v5h5M8 16h8M8 12h3" /></>,
-    send: <><path d="m21 3-7.5 18-2.8-7.7L3 10.5 21 3Z" /><path d="m10.7 13.3 4.4-4.4" /></>,
-    note: <><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5" /></>,
-  };
-  return <svg {...common}>{paths[name]}</svg>;
+function WindowControls({ withDivider = false }: { withDivider?: boolean }) {
+  return (
+    <div
+      className={`flex items-center gap-gutter-xs ${withDivider ? "pl-gutter-sm border-l border-light-outline-variant" : ""}`}
+      aria-label="Contrôles de la fenêtre"
+    >
+      <button
+        type="button"
+        aria-label="Réduire la fenêtre"
+        className="inline-flex items-center justify-center w-9 h-9 rounded-DEFAULT text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary transition-colors duration-state-change ease-state-change"
+      >
+        <span className="material-symbols-outlined text-body-md" aria-hidden="true">remove</span>
+      </button>
+      <button
+        type="button"
+        aria-label="Agrandir la fenêtre"
+        className="inline-flex items-center justify-center w-9 h-9 rounded-DEFAULT text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary transition-colors duration-state-change ease-state-change"
+      >
+        <span className="material-symbols-outlined text-body-md" aria-hidden="true">crop_square</span>
+      </button>
+      <button
+        type="button"
+        aria-label="Fermer la fenêtre"
+        className="inline-flex items-center justify-center w-9 h-9 rounded-DEFAULT text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary transition-colors duration-state-change ease-state-change"
+      >
+        <span className="material-symbols-outlined text-body-md" aria-hidden="true">close</span>
+      </button>
+    </div>
+  );
 }
 
 function App() {
-  const [view, setView] = useState<View>("library");
+  const [view, setView] = useState<View>(() =>
+    window.localStorage.getItem("lectio_welcome_seen") ? "library" : "welcome"
+  );
   const [layout, setLayout] = useState<Layout>("grid");
   const [filter, setFilter] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -127,47 +145,49 @@ function App() {
     }
   };
 
-  const items = useMemo(() => {
-    const source = documents.length > 0
-      ? documents.map((document) => ({
-          id: document.id,
-          title: document.title,
-          caption: `${document.pageCount} pages · document local`,
-          icon: "pdf" as const,
-          doc: document,
-        }))
-      : demoNotebooks.map(([title, caption, icon], idx) => ({
-          id: -(idx + 1),
-          title,
-          caption,
-          icon,
-          doc: null as LibraryDocument | null,
-        }));
-    return source.filter((item) => item.title.toLocaleLowerCase().includes(filter.toLocaleLowerCase()));
-  }, [documents, filter]);
-
   return (
-    <div className="lectio-app">
+    <>
       {statusError && (
-        <div role="alert" style={{ padding: "8px 16px", background: "#fee2e2", color: "#991b1b", fontSize: "0.9rem" }}>
-          {statusError}
+        <div
+          role="alert"
+          className="fixed top-3 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-light-error-container text-light-on-error-container text-body-md shadow-md flex items-center gap-2"
+        >
+          <span>{statusError}</span>
+          <button type="button" onClick={() => setStatusError(null)} className="font-bold">×</button>
         </div>
       )}
-      {view === "library" ? (
-        <LibraryScreen
+
+      {view === "welcome" && (
+        <WelcomeScreen onNext={() => setView("setup")} />
+      )}
+
+      {view === "setup" && (
+        <InitialSetupScreen
+          onFinish={() => {
+            window.localStorage.setItem("lectio_welcome_seen", "1");
+            setView("library");
+          }}
+        />
+      )}
+
+      {view === "library" && (
+        <NotebooksScreen
+          documents={documents}
           filter={filter}
-          items={items}
           layout={layout}
           setFilter={setFilter}
           setLayout={setLayout}
           openSettings={() => setSettingsOpen(true)}
+          onReplayWelcome={() => setView("welcome")}
           onNewNotebook={() => void handleImportPdf()}
           openDocument={(doc) => {
             setActiveDoc(doc);
             setView("workspace");
           }}
         />
-      ) : (
+      )}
+
+      {view === "workspace" && (
         <WorkspaceScreen
           activeDoc={activeDoc}
           documents={documents}
@@ -180,6 +200,7 @@ function App() {
           openSettings={() => setSettingsOpen(true)}
         />
       )}
+
       {settingsOpen && (
         <SettingsDialog
           chatModel={chatModel}
@@ -187,93 +208,414 @@ function App() {
           close={() => setSettingsOpen(false)}
         />
       )}
-    </div>
-  );
-}
-
-type LibraryItem = {
-  id: number;
-  title: string;
-  caption: string;
-  icon: "book" | "pdf";
-  doc: LibraryDocument | null;
-};
-
-function LibraryScreen({
-  filter,
-  items,
-  layout,
-  setFilter,
-  setLayout,
-  openSettings,
-  onNewNotebook,
-  openDocument,
-}: {
-  filter: string;
-  items: LibraryItem[];
-  layout: Layout;
-  setFilter: (value: string) => void;
-  setLayout: (value: Layout) => void;
-  openSettings: () => void;
-  onNewNotebook: () => void;
-  openDocument: (doc: LibraryDocument | null) => void;
-}) {
-  return (
-    <>
-      <header className="home-topbar">
-        <div className="home-brand"><Icon name="book" size={27} /><span>Lectio</span></div>
-        <div className="home-actions">
-          <label className="notebook-search">
-            <Icon name="search" size={17} />
-            <input
-              aria-label="Rechercher des notebooks"
-              value={filter}
-              onChange={(event) => setFilter(event.target.value)}
-              placeholder="Rechercher des notebooks"
-              type="search"
-            />
-          </label>
-          <div className="view-toggle" aria-label="Mode d’affichage">
-            <button aria-label="Affichage en mosaïque" className={layout === "grid" ? "active" : ""} onClick={() => setLayout("grid")} type="button"><Icon name="grid" size={17} /></button>
-            <button aria-label="Affichage en liste" className={layout === "list" ? "active" : ""} onClick={() => setLayout("list")} type="button"><Icon name="list" size={17} /></button>
-          </div>
-          <button className="icon-button" aria-label="Paramètres" onClick={openSettings} type="button"><Icon name="settings" size={20} /></button>
-        </div>
-      </header>
-      <main className="notebooks-main">
-        <div className="section-bar">
-          <div className="section-title">
-            <h1>Mes notebooks</h1>
-            <button className="icon-button" aria-label="Trier les notebooks" type="button"><Icon name="sort" size={18} /></button>
-          </div>
-          <button className="new-notebook" onClick={onNewNotebook} type="button"><Icon name="add" size={19} /> Nouveau notebook</button>
-        </div>
-        <div className={`notebook-collection ${layout}`}>
-          {items.map((item) => (
-            <article
-              className="notebook-card"
-              key={item.id}
-              onClick={() => openDocument(item.doc)}
-              tabIndex={0}
-              role="button"
-              onKeyDown={(event) => {
-                if (event.key === "Enter") openDocument(item.doc);
-              }}
-            >
-              <div className="card-top">
-                <div className="notebook-symbol"><Icon name={item.icon} size={20} /></div>
-                <button className="icon-button card-menu" aria-label={`Options de ${item.title}`} onClick={(event) => event.stopPropagation()} type="button"><Icon name="dots" size={19} /></button>
-              </div>
-              <div><h2>{item.title}</h2><p>{item.caption}</p></div>
-            </article>
-          ))}
-        </div>
-        {items.length === 0 && <p className="empty-filter">Aucun notebook ne correspond à cette recherche.</p>}
-      </main>
     </>
   );
 }
 
+/* ============================================================================
+   ÉCRAN 1 : Accueil — Fond Sauge & Papier (1_accueil.raw.html)
+============================================================================ */
+function WelcomeScreen({ onNext }: { onNext: () => void }) {
+  return (
+    <div className="relative min-h-screen w-full overflow-hidden flex flex-col justify-between shader-fallback-sage">
+      <SageShaderBg animated />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none select-none absolute inset-0"
+        style={{
+          background:
+            "radial-gradient(55% 48% at 50% 48%, rgba(246, 247, 244, 0.78) 0%, rgba(246, 247, 244, 0.28) 60%, rgba(246, 247, 244, 0) 100%)",
+        }}
+      />
+
+      <header className="relative z-10 w-full flex items-center justify-center pt-gutter-xl px-page-margin">
+        <div className="flex items-center gap-gutter-sm">
+          <LectioBrandMark size={28} />
+          <span className="font-headline text-headline-md text-light-on-surface tracking-tight">Lectio</span>
+        </div>
+        <div className="absolute top-gutter-sm right-gutter-md">
+          <WindowControls />
+        </div>
+      </header>
+
+      <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-page-margin pb-section">
+        <div className="w-full max-w-2xl mx-auto flex flex-col items-center text-center gap-gutter-lg">
+          <h1 className="font-display text-display-lg text-light-on-surface text-balance">
+            Vos cours en PDF, interrogés en local avec sources citées
+          </h1>
+          <p className="font-body text-body-lg text-light-on-surface-variant text-pretty max-w-xl">
+            Importez vos supports de cours, posez vos questions en langage naturel et vérifiez chaque
+            réponse grâce à l’aperçu visuel de la page citée.
+          </p>
+          <div className="pt-gutter-sm">
+            <button
+              type="button"
+              onClick={onNext}
+              className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-full bg-light-primary text-light-on-primary hover:bg-light-primary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary active:scale-95 transition-colors duration-state-change ease-state-change"
+            >
+              <span className="font-label text-label-lg">Importer mes premiers cours</span>
+              <span className="material-symbols-outlined text-body-lg" aria-hidden="true">chevron_right</span>
+            </button>
+          </div>
+        </div>
+      </main>
+
+      <footer className="relative z-10 h-12" aria-hidden="true" />
+    </div>
+  );
+}
+
+/* ============================================================================
+   ÉCRAN 2 : Configuration initiale (2_config_init.raw.html)
+============================================================================ */
+function InitialSetupScreen({ onFinish }: { onFinish: () => void }) {
+  const [modelMode, setModelMode] = useState<"Rapide" | "Équilibré">("Équilibré");
+  const [previews, setPreviews] = useState<boolean>(true);
+  const [updates, setUpdates] = useState<boolean>(true);
+  const [telemetry, setTelemetry] = useState<boolean>(false);
+
+  const activeBtn =
+    "px-3.5 py-1.5 rounded-sm font-label text-label-sm bg-light-primary text-light-on-primary transition-colors duration-state-change ease-state-change";
+  const idleBtn =
+    "px-3.5 py-1.5 rounded-sm font-label text-label-sm text-light-on-surface-variant hover:text-light-on-surface transition-colors duration-state-change ease-state-change";
+
+  return (
+    <div className="relative min-h-screen w-full overflow-hidden flex flex-col justify-between shader-fallback-sage-subtle">
+      <SageShaderBg />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none select-none absolute inset-0"
+        style={{
+          background:
+            "radial-gradient(60% 54% at 50% 50%, rgba(246, 247, 244, 0.72) 0%, rgba(246, 247, 244, 0.28) 65%, rgba(246, 247, 244, 0) 100%)",
+        }}
+      />
+
+      <header className="relative z-10 w-full flex flex-col items-center justify-center pt-gutter-xl px-page-margin gap-gutter-sm">
+        <div className="flex items-center gap-gutter-sm">
+          <LectioBrandMark size={28} />
+          <span className="font-headline text-headline-md text-light-on-surface tracking-tight">Lectio</span>
+        </div>
+        <div className="w-24 h-1 rounded-full bg-light-primary" aria-hidden="true" />
+        <div className="absolute top-gutter-sm right-gutter-md">
+          <WindowControls />
+        </div>
+      </header>
+
+      <main className="relative z-10 flex-1 flex items-center justify-center px-page-margin py-gutter-xl">
+        <section
+          aria-labelledby="setup-heading"
+          className="w-full max-w-2xl bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-hidden"
+        >
+          <div className="px-gutter-xl pt-gutter-xl pb-gutter-lg border-b border-light-outline-variant">
+            <h1 id="setup-heading" className="font-headline text-headline-md text-light-on-surface mb-gutter-xs">
+              Configuration en une étape
+            </h1>
+            <p className="font-body text-body-md text-light-on-surface-variant text-pretty max-w-prose">
+              Réglez vos préférences de confidentialité et votre environnement local avant d’importer
+              vos cours. Chaque option reste modifiable plus tard dans Paramètres.
+            </p>
+          </div>
+
+          <div className="divide-y divide-light-outline-variant px-gutter-xl">
+            <div className="py-gutter-lg flex items-start justify-between gap-gutter-lg">
+              <div className="flex items-start gap-gutter-md min-w-0">
+                <span className="material-symbols-outlined text-body-lg text-light-on-surface-variant mt-0.5 shrink-0" aria-hidden="true">folder_open</span>
+                <div className="flex flex-col gap-gutter-xs">
+                  <span className="font-label text-label-lg text-light-on-surface">Dossier local des cours PDF</span>
+                  <p className="font-body text-body-md text-light-on-surface-variant text-pretty">
+                    Emplacement sur votre ordinateur où Lectio conserve et indexe vos supports.
+                  </p>
+                  <span className="inline-flex items-center w-fit px-2.5 py-1 rounded-DEFAULT bg-light-surface-container-low border border-light-outline-variant font-mono text-mono-xs text-light-on-surface">
+                    ~/Documents/Lectio/Cours
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="shrink-0 inline-flex items-center justify-center px-3.5 py-1.5 rounded-DEFAULT border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container font-label text-label-sm transition-colors duration-state-change ease-state-change"
+              >
+                Changer
+              </button>
+            </div>
+
+            <div className="py-gutter-lg flex items-start justify-between gap-gutter-lg">
+              <div className="flex items-start gap-gutter-md min-w-0">
+                <span className="material-symbols-outlined text-body-lg text-light-on-surface-variant mt-0.5 shrink-0" aria-hidden="true">memory</span>
+                <div className="flex flex-col gap-gutter-xs">
+                  <span className="font-label text-label-lg text-light-on-surface">Modèle d’IA hors ligne</span>
+                  <p className="font-body text-body-md text-light-on-surface-variant text-pretty">
+                    Exécuté localement pour retrouver les passages pertinents et rédiger les réponses.
+                  </p>
+                </div>
+              </div>
+              <div className="shrink-0 inline-flex rounded-DEFAULT border border-light-outline-variant bg-light-surface-container-low p-0.5" role="group">
+                <button type="button" onClick={() => setModelMode("Rapide")} className={modelMode === "Rapide" ? activeBtn : idleBtn}>Rapide</button>
+                <button type="button" onClick={() => setModelMode("Équilibré")} className={modelMode === "Équilibré" ? activeBtn : idleBtn}>Équilibré</button>
+              </div>
+            </div>
+
+            <div className="py-gutter-lg flex items-start justify-between gap-gutter-lg">
+              <div className="flex items-start gap-gutter-md min-w-0">
+                <span className="material-symbols-outlined text-body-lg text-light-on-surface-variant mt-0.5 shrink-0" aria-hidden="true">auto_stories</span>
+                <div className="flex flex-col gap-gutter-xs">
+                  <span className="font-label text-label-lg text-light-on-surface">Aperçus visuels des pages citées</span>
+                  <p className="font-body text-body-md text-light-on-surface-variant text-pretty">
+                    Prépare les miniatures haute netteté de chaque page PDF dès l’importation.
+                  </p>
+                </div>
+              </div>
+              <div className="shrink-0 inline-flex rounded-DEFAULT border border-light-outline-variant bg-light-surface-container-low p-0.5" role="group">
+                <button type="button" onClick={() => setPreviews(true)} className={previews ? activeBtn : idleBtn}>Oui</button>
+                <button type="button" onClick={() => setPreviews(false)} className={!previews ? activeBtn : idleBtn}>Non</button>
+              </div>
+            </div>
+
+            <div className="py-gutter-lg flex items-start justify-between gap-gutter-lg">
+              <div className="flex items-start gap-gutter-md min-w-0">
+                <span className="material-symbols-outlined text-body-lg text-light-on-surface-variant mt-0.5 shrink-0" aria-hidden="true">sync</span>
+                <div className="flex flex-col gap-gutter-xs">
+                  <span className="font-label text-label-lg text-light-on-surface">Rechercher les mises à jour</span>
+                  <p className="font-body text-body-md text-light-on-surface-variant text-pretty">
+                    Vérifie une fois par jour si une version plus récente existe. Aucun identifiant envoyé.
+                  </p>
+                </div>
+              </div>
+              <div className="shrink-0 inline-flex rounded-DEFAULT border border-light-outline-variant bg-light-surface-container-low p-0.5" role="group">
+                <button type="button" onClick={() => setUpdates(true)} className={updates ? activeBtn : idleBtn}>Oui</button>
+                <button type="button" onClick={() => setUpdates(false)} className={!updates ? activeBtn : idleBtn}>Non</button>
+              </div>
+            </div>
+
+            <div className="py-gutter-lg flex items-start justify-between gap-gutter-lg">
+              <div className="flex items-start gap-gutter-md min-w-0">
+                <span className="material-symbols-outlined text-body-lg text-light-on-surface-variant mt-0.5 shrink-0" aria-hidden="true">bar_chart</span>
+                <div className="flex flex-col gap-gutter-xs">
+                  <span className="font-label text-label-lg text-light-on-surface">Partager des statistiques d’utilisation</span>
+                  <p className="font-body text-body-md text-light-on-surface-variant text-pretty">
+                    Compteur anonyme d’ouverture de l’app. Jamais vos cours PDF, vos questions ni un identifiant.
+                  </p>
+                </div>
+              </div>
+              <div className="shrink-0 inline-flex rounded-DEFAULT border border-light-outline-variant bg-light-surface-container-low p-0.5" role="group">
+                <button type="button" onClick={() => setTelemetry(true)} className={telemetry ? activeBtn : idleBtn}>Oui</button>
+                <button type="button" onClick={() => setTelemetry(false)} className={!telemetry ? activeBtn : idleBtn}>Non</button>
+              </div>
+            </div>
+          </div>
+
+          <div className="px-gutter-xl py-gutter-md bg-light-surface-container-low border-t border-light-outline-variant flex items-center justify-between gap-gutter-md">
+            <span className="font-body text-body-md text-light-on-surface-variant">
+              Tout reste stocké localement sur votre machine.
+            </span>
+            <button
+              type="button"
+              onClick={onFinish}
+              className="shrink-0 inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-light-primary text-light-on-primary hover:bg-light-primary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary active:scale-95 transition-colors duration-state-change ease-state-change"
+            >
+              <span className="font-label text-label-lg">Terminer la configuration</span>
+              <span className="material-symbols-outlined text-body-lg" aria-hidden="true">chevron_right</span>
+            </button>
+          </div>
+        </section>
+      </main>
+
+      <footer className="relative z-10 h-8" aria-hidden="true" />
+    </div>
+  );
+}
+
+/* ============================================================================
+   ÉCRAN 3 : Mes notebooks — Lectio (3_notebooks.raw.html)
+============================================================================ */
+function NotebooksScreen({
+  documents,
+  filter,
+  layout,
+  setFilter,
+  setLayout,
+  openSettings,
+  onReplayWelcome,
+  onNewNotebook,
+  openDocument,
+}: {
+  documents: LibraryDocument[];
+  filter: string;
+  layout: Layout;
+  setFilter: (value: string) => void;
+  setLayout: (value: Layout) => void;
+  openSettings: () => void;
+  onReplayWelcome: () => void;
+  onNewNotebook: () => void;
+  openDocument: (doc: LibraryDocument | null) => void;
+}) {
+  const cards = useMemo(() => {
+    const base =
+      documents.length > 0
+        ? documents.map((doc) => ({
+            key: String(doc.id),
+            title: doc.title,
+            meta: `${doc.pageCount} pages · document local`,
+            icon: "picture_as_pdf",
+            doc,
+          }))
+        : STITCH_DEMO_NOTEBOOKS.map((n, i) => ({
+            key: `demo-${i}`,
+            title: n.title,
+            meta: n.meta,
+            icon: n.icon,
+            doc: null as LibraryDocument | null,
+          }));
+    return base.filter((c) => c.title.toLocaleLowerCase().includes(filter.toLocaleLowerCase()));
+  }, [documents, filter]);
+
+  return (
+    <div className="relative min-h-screen w-full overflow-hidden flex flex-col shader-fallback-sage-subtle">
+      <SageShaderBg />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none select-none absolute inset-0"
+        style={{
+          background:
+            "radial-gradient(64% 58% at 50% 45%, rgba(246, 247, 244, 0.68) 0%, rgba(246, 247, 244, 0.25) 65%, rgba(246, 247, 244, 0) 100%)",
+        }}
+      />
+
+      <header className="relative z-10 w-full px-page-margin py-gutter-md border-b border-light-outline-variant bg-light-surface-container-low/80 backdrop-blur-sm flex items-center justify-between gap-gutter-lg">
+        <div className="flex items-center gap-gutter-sm shrink-0">
+          <LectioBrandMark size={26} />
+          <span className="font-headline text-headline-md text-light-on-surface tracking-tight">Lectio</span>
+        </div>
+
+        <div className="flex items-center gap-gutter-md">
+          {/* Bouton temporaire de dev — à retirer à la fin */}
+          <button
+            type="button"
+            onClick={onReplayWelcome}
+            className="px-3 py-1.5 rounded-DEFAULT text-label-sm text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change"
+          >
+            Revoir 1ʳᵉ page
+          </button>
+
+          <div className="w-72 flex items-center gap-gutter-sm px-3.5 py-2 rounded-full bg-light-surface-container-lowest border border-light-outline-variant focus-within:border-light-primary transition-colors duration-state-change ease-state-change">
+            <span className="material-symbols-outlined text-body-md text-light-on-surface-variant shrink-0" aria-hidden="true">search</span>
+            <input
+              type="search"
+              aria-label="Rechercher des notebooks"
+              placeholder="Rechercher des notebooks"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              className="flex-1 min-w-0 border-0 bg-transparent p-0 font-body text-body-md text-light-on-surface placeholder:text-light-on-surface-variant focus:ring-0 focus:outline-none"
+            />
+          </div>
+
+          <div className="inline-flex items-center rounded-full border border-light-outline-variant bg-light-surface-container-lowest p-0.5 shrink-0" role="group" aria-label="Mode d’affichage">
+            <button
+              type="button"
+              onClick={() => setLayout("grid")}
+              aria-label="Affichage en mosaïque"
+              className={
+                layout === "grid"
+                  ? "inline-flex items-center justify-center w-8 h-8 rounded-full bg-light-primary text-light-on-primary transition-colors duration-state-change ease-state-change"
+                  : "inline-flex items-center justify-center w-8 h-8 rounded-full text-light-on-surface-variant hover:text-light-on-surface transition-colors duration-state-change ease-state-change"
+              }
+            >
+              <span className="material-symbols-outlined text-body-md" aria-hidden="true">grid_view</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setLayout("list")}
+              aria-label="Affichage en liste"
+              className={
+                layout === "list"
+                  ? "inline-flex items-center justify-center w-8 h-8 rounded-full bg-light-primary text-light-on-primary transition-colors duration-state-change ease-state-change"
+                  : "inline-flex items-center justify-center w-8 h-8 rounded-full text-light-on-surface-variant hover:text-light-on-surface transition-colors duration-state-change ease-state-change"
+              }
+            >
+              <span className="material-symbols-outlined text-body-md" aria-hidden="true">view_list</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={openSettings}
+            aria-label="Paramètres"
+            className="inline-flex items-center justify-center w-9 h-9 rounded-DEFAULT text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change"
+          >
+            <span className="material-symbols-outlined text-body-lg" aria-hidden="true">settings</span>
+          </button>
+
+          <WindowControls withDivider />
+        </div>
+      </header>
+
+      <main className="relative z-10 flex-1 w-full max-w-6xl mx-auto px-page-margin py-gutter-xl flex flex-col gap-gutter-lg">
+        <div className="flex items-center justify-between gap-gutter-md">
+          <div className="flex items-center gap-gutter-sm">
+            <h1 className="font-headline text-headline-md text-light-on-surface">Mes notebooks</h1>
+            <button
+              type="button"
+              aria-label="Trier les notebooks"
+              className="inline-flex items-center justify-center w-9 h-9 rounded-DEFAULT text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change"
+            >
+              <span className="material-symbols-outlined text-body-md" aria-hidden="true">sort</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={onNewNotebook}
+            className="inline-flex items-center justify-center gap-2 px-5 py-2 rounded-full bg-light-primary text-light-on-primary hover:bg-light-primary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary active:scale-95 transition-colors duration-state-change ease-state-change"
+          >
+            <span className="material-symbols-outlined text-body-lg" aria-hidden="true">add</span>
+            <span className="font-label text-label-lg">Nouveau notebook</span>
+          </button>
+        </div>
+
+        <div className={layout === "grid" ? "grid grid-cols-4 gap-gutter-md items-stretch" : "flex flex-col gap-gutter-sm"}>
+          {cards.map((card) => (
+            <article
+              key={card.key}
+              onClick={() => openDocument(card.doc)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") openDocument(card.doc);
+              }}
+              role="button"
+              tabIndex={0}
+              className={
+                layout === "grid"
+                  ? "group h-full bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-gutter-lg flex flex-col justify-between gap-gutter-lg hover:bg-light-surface-container-low transition-colors duration-state-change ease-state-change cursor-pointer"
+                  : "group bg-light-surface-container-lowest border border-light-outline-variant rounded-lg px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md hover:bg-light-surface-container-low transition-colors duration-state-change ease-state-change cursor-pointer"
+              }
+            >
+              <div className={layout === "grid" ? "flex items-start justify-between gap-gutter-sm" : "flex items-center gap-gutter-md order-2"}>
+                <div className="w-10 h-10 rounded-DEFAULT bg-light-surface-container flex items-center justify-center text-light-on-surface shrink-0">
+                  <span className="material-symbols-outlined text-body-lg" aria-hidden="true">{card.icon}</span>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Options du notebook"
+                  onClick={(e) => e.stopPropagation()}
+                  className="inline-flex items-center justify-center w-8 h-8 rounded-DEFAULT text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change"
+                >
+                  <span className="material-symbols-outlined text-body-md" aria-hidden="true">more_vert</span>
+                </button>
+              </div>
+              <div className="flex flex-col gap-gutter-xs min-w-0">
+                <h2 className="font-title text-title-md text-light-on-surface truncate">{card.title}</h2>
+                <p className="font-mono text-mono-xs text-light-on-surface-variant tabular-nums">{card.meta}</p>
+              </div>
+            </article>
+          ))}
+        </div>
+      </main>
+    </div>
+  );
+}
+
+/* ============================================================================
+   ÉCRAN 4 : Espace de travail — Lectio (4_workspace.raw.html)
+============================================================================ */
 function WorkspaceScreen({
   activeDoc,
   documents,
@@ -290,13 +632,17 @@ function WorkspaceScreen({
   openSettings: () => void;
 }) {
   const [question, setQuestion] = useState("");
+  const [slashOpen, setSlashOpen] = useState(false);
+  const [leftOpen, setLeftOpen] = useState(true);
+  const [rightOpen, setRightOpen] = useState(true);
+  const [sessions, setSessions] = useState<Session[]>([]);
   const [sessionId, setSessionId] = useState<number | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [streamingText, setStreamingText] = useState("");
   const [loading, setLoading] = useState(false);
-  const [previewPage, setPreviewPage] = useState<{ pageNo: number; src: string } | null>(null);
   const [notes, setNotes] = useState<NoteItem[]>([]);
   const [studioLoading, setStudioLoading] = useState(false);
+  const [previewPage, setPreviewPage] = useState<{ pageNo: number; src: string | null } | null>(null);
   const [selectedIds, setSelectedIds] = useState<number[]>(() =>
     activeDoc ? [activeDoc.id] : documents.map((d) => d.id)
   );
@@ -307,79 +653,9 @@ function WorkspaceScreen({
     }
   }, [activeDoc, selectedIds]);
 
-  const toggleSource = (id: number) => {
-    setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
-  };
-
-  const toggleAllSources = () => {
-    if (selectedIds.length === documents.length) {
-      setSelectedIds([]);
-    } else {
-      setSelectedIds(documents.map((d) => d.id));
-    }
-  };
-
-  const refreshNotes = () => {
-    if (!isTauri()) return;
-    void invoke<NoteItem[]>("list_notes", {
-      documentId: activeDoc ? activeDoc.id : null,
-    })
-      .then(setNotes)
-      .catch(() => undefined);
-  };
-
-  const runStudio = async (kind: "quiz" | "report" | "mindmap") => {
-    if (!isTauri() || selectedIds.length === 0 || studioLoading) return;
-    setStudioLoading(true);
-    try {
-      await invoke<NoteItem>("generate_studio_artifact", {
-        documentIds: selectedIds,
-        kind,
-        chatModel,
-      });
-      refreshNotes();
-    } finally {
-      setStudioLoading(false);
-    }
-  };
-
-  const handleCreateNote = async () => {
-    if (!isTauri()) return;
-    const content = window.prompt("Contenu de votre note :");
-    if (!content || !content.trim()) return;
-    await invoke<NoteItem>("create_note", {
-      documentId: activeDoc ? activeDoc.id : null,
-      title: "Note personnelle",
-      content: content.trim(),
-    });
-    refreshNotes();
-  };
-
-  const handleDeleteNote = async (noteId: number) => {
-    if (!isTauri()) return;
-    await invoke("delete_note", { noteId });
-    refreshNotes();
-  };
-
-  const openPagePreview = async (pageNo: number) => {
-    const targetDocId = activeDoc?.id ?? selectedIds[0];
-    if (!isTauri() || !targetDocId) return;
-    try {
-      const src = await invoke<string>("render_document_page", {
-        documentId: targetDocId,
-        pageNo,
-        width: 900,
-      });
-      setPreviewPage({ pageNo, src });
-    } catch {
-      // Preview remains closed if Pdfium rendering is unavailable
-    }
-  };
-
   useEffect(() => {
     if (!isTauri() || !activeDoc) {
+      setSessions([]);
       setSessionId(null);
       setMessages([]);
       setNotes([]);
@@ -387,25 +663,26 @@ function WorkspaceScreen({
     }
 
     let cancelled = false;
-    async function initSession() {
+    async function initWorkspace() {
       if (!activeDoc) return;
-      const sessions = await invoke<Session[]>("list_sessions", { documentId: activeDoc.id });
-      let current = sessions[0];
-      if (!current) {
-        current = await invoke<Session>("create_session", {
+      let list = await invoke<Session[]>("list_sessions", { documentId: activeDoc.id });
+      if (list.length === 0) {
+        const created = await invoke<Session>("create_session", {
           documentId: activeDoc.id,
           title: `Session · ${activeDoc.title}`,
         });
+        list = [created];
       }
       if (cancelled) return;
-      setSessionId(current.id);
-      const history = await invoke<Message[]>("get_session_messages", { sessionId: current.id });
+      setSessions(list);
+      setSessionId(list[0].id);
+      const history = await invoke<Message[]>("get_session_messages", { sessionId: list[0].id });
       if (!cancelled) setMessages(history);
       const savedNotes = await invoke<NoteItem[]>("list_notes", { documentId: activeDoc.id });
       if (!cancelled) setNotes(savedNotes);
     }
 
-    void initSession();
+    void initWorkspace();
     return () => {
       cancelled = true;
     };
@@ -435,6 +712,7 @@ function WorkspaceScreen({
     setLoading(true);
     setStreamingText("");
     setQuestion("");
+    setSlashOpen(false);
     setMessages((prev) => [
       ...prev,
       { id: -Date.now(), sessionId, role: "user", content: trimmed, createdAt: Date.now(), citations: [] },
@@ -453,240 +731,643 @@ function WorkspaceScreen({
     }
   };
 
+  const runStudio = async (kind: "quiz" | "report" | "mindmap") => {
+    if (!isTauri() || selectedIds.length === 0 || studioLoading) return;
+    setStudioLoading(true);
+    try {
+      await invoke<NoteItem>("generate_studio_artifact", {
+        documentIds: selectedIds,
+        kind,
+        chatModel,
+      });
+      const savedNotes = await invoke<NoteItem[]>("list_notes", {
+        documentId: activeDoc ? activeDoc.id : null,
+      });
+      setNotes(savedNotes);
+    } finally {
+      setStudioLoading(false);
+    }
+  };
+
+  const openPagePreview = async (pageNo: number) => {
+    const targetDocId = activeDoc?.id ?? selectedIds[0];
+    if (!isTauri() || !targetDocId) {
+      setPreviewPage({ pageNo, src: null });
+      return;
+    }
+    try {
+      const src = await invoke<string>("render_document_page", {
+        documentId: targetDocId,
+        pageNo,
+        width: 900,
+      });
+      setPreviewPage({ pageNo, src });
+    } catch {
+      setPreviewPage({ pageNo, src: null });
+    }
+  };
+
+  const studioTiles: { icon: string; label: string; action?: "quiz" | "report" | "mindmap" }[] = [
+    { icon: "markdown", label: "Markdown" },
+    { icon: "description", label: "Word" },
+    { icon: "slideshow", label: "Présentation" },
+    { icon: "table_chart", label: "Tableur" },
+    { icon: "web", label: "Page web" },
+    { icon: "picture_as_pdf", label: "PDF" },
+    { icon: "account_tree", label: "Carte mentale", action: "mindmap" },
+    { icon: "style", label: "Fiches", action: "report" },
+    { icon: "quiz", label: "Quiz", action: "quiz" },
+    { icon: "podcasts", label: "Podcast" },
+    { icon: "image", label: "Image" },
+    { icon: "auto_awesome_mosaic", label: "BD" },
+  ];
+
+  const sourceCount = documents.length > 0 ? selectedIds.length : 3;
+
   return (
-    <div className="workspace-screen">
-      <header className="workspace-topbar">
-        <div className="workspace-top-left">
-          <button className="icon-button" aria-label="Retour aux notebooks" onClick={goHome} type="button"><Icon name="arrowBack" size={19} /></button>
-          <button className="notebooks-link" onClick={goHome} type="button">Mes notebooks</button>
-          {activeDoc && <span style={{ marginLeft: 12, opacity: 0.7, fontSize: "0.9rem" }}>{activeDoc.title}</span>}
+    <div className="relative min-h-screen w-full overflow-hidden flex flex-col shader-fallback-sage-subtle">
+      <SageShaderBg />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none select-none absolute inset-0"
+        style={{
+          background:
+            "radial-gradient(64% 58% at 50% 45%, rgba(246, 247, 244, 0.72) 0%, rgba(246, 247, 244, 0.30) 65%, rgba(246, 247, 244, 0) 100%)",
+        }}
+      />
+
+      {/* Top Global Window Bar */}
+      <header className="relative z-10 w-full h-10 px-gutter-sm border-b border-light-outline-variant bg-light-surface-container-low/80 backdrop-blur-sm flex items-center justify-between shrink-0">
+        <div className="flex items-center gap-gutter-xs">
+          <button
+            type="button"
+            onClick={() => setLeftOpen((v) => !v)}
+            aria-label="Afficher ou masquer la barre latérale"
+            className="inline-flex items-center justify-center w-9 h-9 rounded-DEFAULT text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change"
+          >
+            <span className="material-symbols-outlined text-body-md" aria-hidden="true">dock_to_right</span>
+          </button>
+          <button
+            type="button"
+            onClick={goHome}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-DEFAULT text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface font-label text-label-sm transition-colors duration-state-change ease-state-change"
+          >
+            <span className="material-symbols-outlined text-body-md" aria-hidden="true">arrow_back</span>
+            <span>Mes notebooks</span>
+          </button>
         </div>
-        <div className="workspace-top-right">
-          <button className="icon-button" aria-label="Paramètres" onClick={openSettings} type="button"><Icon name="settings" size={19} /></button>
+
+        <div className="flex items-center gap-gutter-xs">
+          <button
+            type="button"
+            aria-label="Mises à jour locales"
+            className="inline-flex items-center justify-center w-9 h-9 rounded-DEFAULT text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change"
+          >
+            <span className="material-symbols-outlined text-body-md" aria-hidden="true">arrow_circle_up</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setRightOpen((v) => !v)}
+            aria-label="Afficher ou masquer le panneau Studio"
+            className="inline-flex items-center justify-center w-9 h-9 rounded-DEFAULT text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change"
+          >
+            <span className="material-symbols-outlined text-body-md" aria-hidden="true">dock_to_left</span>
+          </button>
+          <WindowControls />
         </div>
       </header>
-      <div className="workspace-layout">
-        <aside className="sources-panel">
-          <div className="sources-header"><h2>Sources</h2></div>
-          <div className="source-actions">
-            <button onClick={onImportPdf} type="button"><Icon name="add" size={17} />Ajouter des sources</button>
-            <button onClick={() => void handleCreateNote()} type="button"><Icon name="note" size={17} />Créer une note</button>
-          </div>
-          <div className="sources-search">
-            <input aria-label="Rechercher de nouvelles sources" placeholder="Rechercher de nouvelles sources" />
-            <button className="icon-button" aria-label="Rechercher" type="button"><Icon name="search" size={18} /></button>
-          </div>
-          <div className="select-sources">
-            <button className="icon-button" aria-label="Trier les sources" type="button"><Icon name="sort" size={17} /></button>
-            <label>
-              Tout sélectionner{" "}
-              <input
-                checked={documents.length > 0 && selectedIds.length === documents.length}
-                onChange={toggleAllSources}
-                type="checkbox"
-              />
-            </label>
-          </div>
-          <ul className="source-list">
-            {documents.length > 0 ? (
-              documents.map((doc) => (
-                <li key={doc.id}>
+
+      {/* Main 3-Column Desktop Workspace */}
+      <div className="relative z-10 flex-1 flex min-w-0">
+        {/* 1. Left Sidebar: Sources Panel */}
+        {leftOpen && (
+          <aside aria-label="Sources du notebook" className="w-96 shrink-0 bg-light-surface-container-low/75 backdrop-blur-sm border-r border-light-outline-variant flex flex-col justify-between">
+            <div className="flex flex-col">
+              <div className="px-gutter-md py-gutter-sm border-b border-light-outline-variant flex items-center justify-between">
+                <h2 className="font-headline text-title-md text-light-on-surface">Sources</h2>
+              </div>
+
+              <div className="px-gutter-sm pt-gutter-md grid grid-cols-2 gap-gutter-xs">
+                <button
+                  type="button"
+                  onClick={onImportPdf}
+                  className="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface hover:bg-light-surface-container transition-colors duration-state-change ease-state-change"
+                >
+                  <span className="material-symbols-outlined text-body-md shrink-0" aria-hidden="true">add</span>
+                  <span className="font-label text-label-sm whitespace-nowrap">Ajouter des sources</span>
+                </button>
+                <button
+                  type="button"
+                  className="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface hover:bg-light-surface-container transition-colors duration-state-change ease-state-change"
+                >
+                  <span className="material-symbols-outlined text-body-md shrink-0" aria-hidden="true">add</span>
+                  <span className="font-label text-label-sm whitespace-nowrap">Créer une note</span>
+                </button>
+              </div>
+
+              <div className="px-gutter-sm pt-gutter-sm">
+                <div className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-sm flex flex-col gap-gutter-sm">
                   <input
-                    checked={selectedIds.includes(doc.id)}
-                    onChange={() => toggleSource(doc.id)}
-                    type="checkbox"
+                    type="text"
+                    aria-label="Rechercher de nouvelles sources"
+                    placeholder="Rechercher de nouvelles sources"
+                    className="w-full border-0 bg-transparent p-0 font-body text-body-md text-light-on-surface placeholder:text-light-on-surface-variant focus:ring-0 focus:outline-none"
                   />
-                  <Icon name="pdf" size={19} />
-                  <span>{doc.title} ({doc.pageCount} p.)</span>
-                </li>
-              ))
-            ) : (
-              <li>
-                <input defaultChecked type="checkbox" />
-                <Icon name="pdf" size={19} />
-                <span>Ajoutez un PDF pour commencer</span>
-              </li>
-            )}
-          </ul>
-          <div className="sources-footer">
-            <button onClick={onImportPdf} type="button"><Icon name="upload" size={18} />Ajouter des sources</button>
-          </div>
-        </aside>
-
-        <main className="conversation">
-          {messages.length === 0 ? (
-            <div className="conversation-intro">
-              <div className="conversation-logo"><Icon name="book" size={30} /></div>
-              <h1>Que souhaitez-vous apprendre ?</h1>
-              <p>Posez une question sur vos sources. Chaque résultat reste lié à sa page d’origine.</p>
-            </div>
-          ) : (
-            <div style={{ flex: 1, overflowY: "auto", padding: "16px 24px", display: "flex", flexDirection: "column", gap: "12px" }}>
-              {messages.map((msg) => (
-                <div
-                  key={msg.id}
-                  style={{
-                    alignSelf: msg.role === "user" ? "flex-end" : "flex-start",
-                    maxWidth: "85%",
-                    padding: "10px 14px",
-                    borderRadius: "12px",
-                    background: msg.role === "user" ? "#1e293b" : "#f1f5f9",
-                    color: msg.role === "user" ? "#ffffff" : "#0f172a",
-                    whiteSpace: "pre-wrap",
-                    fontSize: "0.95rem",
-                  }}
-                >
-                  <div>{msg.content}</div>
-                  {msg.citations.length > 0 && (
-                    <div style={{ marginTop: 8, display: "flex", gap: 6, flexWrap: "wrap" }}>
-                      {msg.citations.map((cit) => (
-                        <button
-                          key={cit.chunkId}
-                          onClick={() => void openPagePreview(cit.pageNo)}
-                          type="button"
-                          style={{
-                            fontSize: "0.75rem",
-                            padding: "2px 8px",
-                            borderRadius: "999px",
-                            background: "#e2e8f0",
-                            color: "#334155",
-                            border: "none",
-                            cursor: "pointer",
-                          }}
-                        >
-                          Page {cit.pageNo}
-                        </button>
-                      ))}
+                  <div className="flex items-center justify-between gap-gutter-xs">
+                    <div className="flex items-center gap-gutter-xs">
+                      <button type="button" className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-light-surface-container text-light-on-surface font-label text-label-sm hover:bg-light-surface-container-high transition-colors duration-state-change ease-state-change">
+                        <span className="material-symbols-outlined text-body-md" aria-hidden="true">language</span>
+                        <span>Web</span>
+                        <span className="material-symbols-outlined text-body-md" aria-hidden="true">expand_more</span>
+                      </button>
+                      <button type="button" className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-light-surface-container text-light-on-surface font-label text-label-sm hover:bg-light-surface-container-high transition-colors duration-state-change ease-state-change">
+                        <span className="material-symbols-outlined text-body-md" aria-hidden="true">manage_search</span>
+                        <span>Fast Research</span>
+                        <span className="material-symbols-outlined text-body-md" aria-hidden="true">expand_more</span>
+                      </button>
                     </div>
-                  )}
+                    <button type="button" aria-label="Lancer la recherche de sources" className="inline-flex items-center justify-center w-8 h-8 rounded-DEFAULT text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change shrink-0">
+                      <span className="material-symbols-outlined text-body-md" aria-hidden="true">arrow_forward</span>
+                    </button>
+                  </div>
                 </div>
-              ))}
-              {loading && (
-                <div
-                  style={{
-                    alignSelf: "flex-start",
-                    maxWidth: "85%",
-                    padding: "10px 14px",
-                    borderRadius: "12px",
-                    background: "#f1f5f9",
-                    color: "#0f172a",
-                    whiteSpace: "pre-wrap",
-                    fontSize: "0.95rem",
-                  }}
-                >
-                  {streamingText || "Recherche dans vos sources…"}
-                </div>
-              )}
-            </div>
-          )}
+              </div>
 
-          <div className="question-composer">
-            <textarea
-              aria-label="Votre question"
-              value={question}
-              onChange={(event) => setQuestion(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.shiftKey) {
-                  event.preventDefault();
-                  void handleSend();
-                }
-              }}
-              placeholder={activeDoc ? "Posez une question sur vos sources…" : "Importez d’abord un PDF pour poser une question…"}
-              rows={3}
-            />
-            <div className="composer-bottom">
-              <button className="composer-add" onClick={onImportPdf} type="button"><Icon name="add" size={18} /> Ajouter une source</button>
+              <div className="px-gutter-md pt-gutter-md pb-gutter-xs flex items-center justify-between">
+                <button type="button" aria-label="Filtrer les sources" className="inline-flex items-center justify-center w-8 h-8 rounded-DEFAULT text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change">
+                  <span className="material-symbols-outlined text-body-md" aria-hidden="true">sort</span>
+                </button>
+                <label className="inline-flex items-center gap-gutter-sm cursor-pointer select-none">
+                  <span className="font-label text-label-sm text-light-on-surface">Tout sélectionner</span>
+                  <input
+                    type="checkbox"
+                    checked={documents.length === 0 || selectedIds.length === documents.length}
+                    onChange={() =>
+                      setSelectedIds(selectedIds.length === documents.length ? [] : documents.map((d) => d.id))
+                    }
+                    className="w-4 h-4 rounded-sm border-light-outline text-light-primary focus:ring-light-primary"
+                  />
+                </label>
+              </div>
+
+              <ul className="px-gutter-sm py-gutter-xs flex flex-col gap-0.5" aria-label="Liste des sources importées">
+                {documents.length > 0 ? (
+                  documents.map((doc) => (
+                    <li key={doc.id}>
+                      <label className="flex items-center justify-between gap-gutter-sm px-gutter-sm py-2 rounded-DEFAULT hover:bg-light-surface-container cursor-pointer transition-colors duration-state-change ease-state-change">
+                        <span className="flex items-center gap-gutter-sm min-w-0">
+                          <span className="material-symbols-outlined text-body-lg text-light-on-surface shrink-0" aria-hidden="true">picture_as_pdf</span>
+                          <span className="font-body text-body-md text-light-on-surface truncate">{doc.title}</span>
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={selectedIds.includes(doc.id)}
+                          onChange={() =>
+                            setSelectedIds((prev) =>
+                              prev.includes(doc.id) ? prev.filter((x) => x !== doc.id) : [...prev, doc.id]
+                            )
+                          }
+                          className="w-4 h-4 rounded-sm border-light-outline text-light-primary focus:ring-light-primary shrink-0"
+                        />
+                      </label>
+                    </li>
+                  ))
+                ) : (
+                  <>
+                    <li>
+                      <label className="flex items-center justify-between gap-gutter-sm px-gutter-sm py-2 rounded-DEFAULT hover:bg-light-surface-container cursor-pointer">
+                        <span className="flex items-center gap-gutter-sm min-w-0">
+                          <span className="material-symbols-outlined text-body-lg text-light-on-surface shrink-0">picture_as_pdf</span>
+                          <span className="font-body text-body-md text-light-on-surface truncate">Structures_Arbres_Graphes.pdf</span>
+                        </span>
+                        <input type="checkbox" defaultChecked className="w-4 h-4 rounded-sm border-light-outline text-light-primary focus:ring-light-primary shrink-0" />
+                      </label>
+                    </li>
+                    <li>
+                      <label className="flex items-center justify-between gap-gutter-sm px-gutter-sm py-2 rounded-DEFAULT hover:bg-light-surface-container cursor-pointer">
+                        <span className="flex items-center gap-gutter-sm min-w-0">
+                          <span className="material-symbols-outlined text-body-lg text-light-on-surface shrink-0">picture_as_pdf</span>
+                          <span className="font-body text-body-md text-light-on-surface truncate">Cours_Algorithmique_L2.pdf</span>
+                        </span>
+                        <input type="checkbox" defaultChecked className="w-4 h-4 rounded-sm border-light-outline text-light-primary focus:ring-light-primary shrink-0" />
+                      </label>
+                    </li>
+                    <li>
+                      <label className="flex items-center justify-between gap-gutter-sm px-gutter-sm py-2 rounded-DEFAULT hover:bg-light-surface-container cursor-pointer">
+                        <span className="flex items-center gap-gutter-sm min-w-0">
+                          <span className="material-symbols-outlined text-body-lg text-light-on-surface shrink-0">slideshow</span>
+                          <span className="font-body text-body-md text-light-on-surface truncate">soutenance_cours.pptx</span>
+                        </span>
+                        <input type="checkbox" defaultChecked className="w-4 h-4 rounded-sm border-light-outline text-light-primary focus:ring-light-primary shrink-0" />
+                      </label>
+                    </li>
+                  </>
+                )}
+              </ul>
+
+              <div className="mt-gutter-md border-t border-light-outline-variant flex flex-col">
+                <div className="px-gutter-md pt-gutter-md pb-gutter-xs flex items-center justify-between gap-gutter-sm">
+                  <span className="font-label text-label-sm text-light-on-surface-variant">Chats</span>
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface hover:bg-light-surface-container font-label text-label-sm transition-colors duration-state-change ease-state-change"
+                  >
+                    <span className="material-symbols-outlined text-body-md" aria-hidden="true">add</span>
+                    <span>Nouveau chat</span>
+                  </button>
+                </div>
+
+                <ul className="px-gutter-sm py-gutter-xs flex flex-col gap-0.5" aria-label="Historique des chats">
+                  {sessions.length > 0 ? (
+                    sessions.map((s) => (
+                      <li key={s.id}>
+                        <button
+                          type="button"
+                          onClick={() => setSessionId(s.id)}
+                          className={`w-full flex items-center gap-gutter-sm px-gutter-sm py-2 rounded-DEFAULT transition-colors duration-state-change ease-state-change ${
+                            s.id === sessionId
+                              ? "bg-light-surface-container text-light-on-surface"
+                              : "text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface"
+                          }`}
+                        >
+                          <span className="material-symbols-outlined text-body-md shrink-0" aria-hidden="true">chat_bubble_outline</span>
+                          <span className="font-body text-body-md truncate">{s.title}</span>
+                        </button>
+                      </li>
+                    ))
+                  ) : (
+                    <>
+                      <li>
+                        <button type="button" className="w-full flex items-center gap-gutter-sm px-gutter-sm py-2 rounded-DEFAULT bg-light-surface-container text-light-on-surface">
+                          <span className="material-symbols-outlined text-body-md shrink-0">chat_bubble_outline</span>
+                          <span className="font-body text-body-md truncate">Salut</span>
+                        </button>
+                      </li>
+                      <li>
+                        <button type="button" className="w-full flex items-center gap-gutter-sm px-gutter-sm py-2 rounded-DEFAULT text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface">
+                          <span className="material-symbols-outlined text-body-md shrink-0">chat_bubble_outline</span>
+                          <span className="font-body text-body-md truncate">Complexité des arbres AVL</span>
+                        </button>
+                      </li>
+                      <li>
+                        <button type="button" className="w-full flex items-center gap-gutter-sm px-gutter-sm py-2 rounded-DEFAULT text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface">
+                          <span className="material-symbols-outlined text-body-md shrink-0">chat_bubble_outline</span>
+                          <span className="font-body text-body-md truncate">Correction TD — Graphes orientés</span>
+                        </button>
+                      </li>
+                    </>
+                  )}
+                </ul>
+              </div>
+            </div>
+
+            <div className="px-gutter-md py-gutter-sm border-t border-light-outline-variant flex items-center justify-between">
               <button
-                className="send-button"
-                aria-label="Envoyer la question"
-                disabled={!question.trim() || selectedIds.length === 0 || loading}
-                onClick={() => void handleSend()}
                 type="button"
+                onClick={openSettings}
+                className="inline-flex items-center gap-gutter-xs px-gutter-sm py-1.5 rounded-DEFAULT text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change"
               >
-                <Icon name="send" size={18} />
+                <span className="material-symbols-outlined text-body-lg" aria-hidden="true">settings</span>
+                <span className="font-label text-label-sm">Paramètres</span>
               </button>
+            </div>
+          </aside>
+        )}
+
+        {/* 2. Center Main Chat Pane */}
+        <main className="flex-1 min-w-0 bg-light-surface-container-lowest/85 backdrop-blur-sm flex flex-col justify-between">
+          <div className="px-gutter-lg pt-gutter-md pb-gutter-sm flex items-center justify-between gap-gutter-md">
+            <button type="button" className="inline-flex items-center gap-gutter-xs text-light-on-surface hover:text-light-primary transition-colors duration-state-change ease-state-change">
+              <span className="font-label text-label-lg">{activeDoc ? activeDoc.title : "Complexité des arbres AVL"}</span>
+              <span className="material-symbols-outlined text-body-md text-light-on-surface-variant" aria-hidden="true">expand_more</span>
+            </button>
+
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-light-surface-container-low border border-light-outline-variant font-label text-label-sm text-light-on-surface-variant">
+              <span className="material-symbols-outlined text-body-md" aria-hidden="true">lock</span>
+              <span>Local</span>
+            </span>
+          </div>
+
+          <div className="flex-1 px-gutter-xl py-gutter-lg flex flex-col gap-gutter-xl max-w-2xl w-full mx-auto overflow-y-auto">
+            {messages.length > 0 ? (
+              <>
+                {messages.map((msg) =>
+                  msg.role === "user" ? (
+                    <div key={msg.id} className="flex justify-end">
+                      <div className="max-w-md px-gutter-md py-2.5 rounded-lg bg-light-primary text-light-on-primary">
+                        <p className="font-body text-body-md text-pretty">{msg.content}</p>
+                      </div>
+                    </div>
+                  ) : (
+                    <article key={msg.id} aria-label="Réponse de Lectio" className="flex flex-col gap-gutter-md">
+                      <p className="font-body text-body-lg text-light-on-surface text-pretty whitespace-pre-wrap">
+                        {msg.content}
+                      </p>
+                      {msg.citations.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-gutter-sm">
+                          <span className="font-label text-label-sm text-light-on-surface-variant">Pages citées :</span>
+                          {msg.citations.map((cit, i) => (
+                            <button
+                              key={cit.chunkId}
+                              type="button"
+                              onClick={() => void openPagePreview(cit.pageNo)}
+                              className={
+                                i === 0
+                                  ? "inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-light-primary text-light-on-primary font-mono text-mono-xs transition-colors duration-state-change ease-state-change"
+                                  : "inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-light-surface-container border border-light-outline-variant text-light-on-surface hover:bg-light-surface-container-high font-mono text-mono-xs transition-colors duration-state-change ease-state-change"
+                              }
+                            >
+                              <span className="material-symbols-outlined text-body-md" aria-hidden="true">description</span>
+                              <span>{activeDoc?.title ?? "Document"} · p. {cit.pageNo}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </article>
+                  )
+                )}
+                {loading && (
+                  <article aria-label="Réponse de Lectio" className="flex flex-col gap-gutter-md">
+                    <p className="font-body text-body-lg text-light-on-surface text-pretty whitespace-pre-wrap">
+                      {streamingText || "Recherche dans vos sources…"}
+                    </p>
+                  </article>
+                )}
+              </>
+            ) : (
+              <>
+                <div className="flex justify-end">
+                  <div className="max-w-md px-gutter-md py-2.5 rounded-lg bg-light-primary text-light-on-primary">
+                    <p className="font-body text-body-md text-pretty">
+                      Quelle est la complexité d’insertion et de recherche dans un arbre AVL ?
+                    </p>
+                  </div>
+                </div>
+
+                <article aria-label="Réponse de Lectio" className="flex flex-col gap-gutter-md">
+                  <p className="font-body text-body-lg text-light-on-surface text-pretty">
+                    Dans un arbre AVL à <span className="font-mono">n</span> nœuds, la recherche et l’insertion s’effectuent en temps logarithmique <span className="font-mono font-medium">O(log n)</span> dans le pire des cas. Cette borne est garantie par le facteur d’équilibre maintenu entre <span className="font-mono">-1</span> et <span className="font-mono">+1</span> grâce aux rotations lors de l’insertion.
+                  </p>
+
+                  <div className="flex flex-wrap items-center gap-gutter-sm">
+                    <span className="font-label text-label-sm text-light-on-surface-variant">Pages citées :</span>
+                    <button
+                      type="button"
+                      onClick={() => void openPagePreview(14)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-light-primary text-light-on-primary font-mono text-mono-xs transition-colors duration-state-change ease-state-change"
+                    >
+                      <span className="material-symbols-outlined text-body-md" aria-hidden="true">description</span>
+                      <span>Structures_Arbres_Graphes.pdf · p. 14</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void openPagePreview(15)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-light-surface-container border border-light-outline-variant text-light-on-surface hover:bg-light-surface-container-high font-mono text-mono-xs transition-colors duration-state-change ease-state-change"
+                    >
+                      <span className="material-symbols-outlined text-body-md" aria-hidden="true">description</span>
+                      <span>Structures_Arbres_Graphes.pdf · p. 15</span>
+                    </button>
+                  </div>
+
+                  <div className="p-gutter-md rounded-md bg-light-surface-container-low border border-light-outline-variant flex flex-col gap-gutter-xs">
+                    <div className="flex items-center justify-between gap-gutter-sm">
+                      <span className="font-label text-label-sm text-light-on-surface">Passage pertinent retrouvé</span>
+                      <span className="font-mono text-mono-xs text-light-on-surface-variant">Page 14</span>
+                    </div>
+                    <p className="font-body text-body-md text-light-on-surface-variant text-pretty">
+                      « Théorème 3.4 : La hauteur h d’un arbre AVL de n nœuds vérifie h ≤ 1,44 log₂(n + 2). Par conséquent, toute recherche ou insertion reste bornée par O(log n). »
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-gutter-sm text-light-on-surface-variant">
+                    <button type="button" aria-label="Copier la réponse" className="inline-flex items-center justify-center w-8 h-8 rounded-DEFAULT hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change">
+                      <span className="material-symbols-outlined text-body-md" aria-hidden="true">content_copy</span>
+                    </button>
+                    <span className="font-label text-label-sm">il y a 1 minute</span>
+                  </div>
+                </article>
+              </>
+            )}
+          </div>
+
+          {/* Bottom Question Composer */}
+          <div className="px-gutter-xl pb-gutter-md pt-gutter-sm max-w-2xl w-full mx-auto relative">
+            {slashOpen && (
+              <div className="absolute bottom-full left-gutter-xl right-gutter-xl mb-2 rounded-lg border border-light-outline-variant bg-light-surface-container-lowest shadow-lg p-1.5 z-20" role="menu">
+                <div className="px-2.5 py-1 flex items-center justify-between">
+                  <span className="font-mono text-mono-xs text-light-on-surface-variant">Commandes locales</span>
+                  <span className="font-mono text-mono-xs text-light-on-surface-variant">Échap pour fermer</span>
+                </div>
+                {[
+                  { cmd: "/résumer ", label: "Synthétiser les pages sélectionnées", tag: "PDF" },
+                  { cmd: "/citer ", label: "Extraire la preuve exacte avec numéro de page", tag: "Source" },
+                  { cmd: "/quiz ", label: "Générer 3 questions d’entraînement", tag: "Révision" },
+                ].map((item) => (
+                  <button
+                    key={item.cmd}
+                    type="button"
+                    onClick={() => {
+                      setQuestion(item.cmd);
+                      setSlashOpen(false);
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-DEFAULT hover:bg-light-surface-container text-left"
+                  >
+                    <span className="flex items-center gap-2">
+                      <span className="font-mono text-mono-xs text-light-primary font-medium">{item.cmd}</span>
+                      <span className="font-body text-body-md text-light-on-surface">{item.label}</span>
+                    </span>
+                    <span className="font-mono text-mono-xs text-light-on-surface-variant">{item.tag}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="rounded-xl border border-light-outline-variant/90 bg-light-surface-container-lowest/95 backdrop-blur-md shadow-sm focus-within:border-light-primary focus-within:shadow-md transition-all duration-state-change ease-state-change">
+              <div className="px-3.5 pt-2.5 pb-1 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-light-surface-container-low border border-light-outline-variant/80 font-label text-label-sm text-light-on-surface">
+                    <span className="material-symbols-outlined text-[15px] text-light-primary" aria-hidden="true">description</span>
+                    <span>{sourceCount} sources</span>
+                  </span>
+                  <span className="font-mono text-mono-xs text-light-on-surface-variant">Tapez / pour une commande</span>
+                </div>
+                <span className="font-mono text-mono-xs text-light-on-surface-variant tabular-nums">100 % local</span>
+              </div>
+
+              <div className="px-3.5 py-1.5">
+                <textarea
+                  rows={2}
+                  value={question}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setQuestion(val);
+                    setSlashOpen(val === "/");
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") setSlashOpen(false);
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      void handleSend();
+                    }
+                  }}
+                  aria-label="Posez une question sur vos cours PDF"
+                  placeholder="Posez une question sur vos cours PDF, ou tapez / pour une commande…"
+                  className="w-full resize-none border-0 bg-transparent p-0 font-body text-body-md text-light-on-surface placeholder:text-light-on-surface-variant focus:ring-0 focus:outline-none leading-relaxed"
+                />
+              </div>
+
+              <div className="px-2.5 pb-2.5 pt-1.5 flex items-center justify-between gap-1.5 border-t border-light-outline-variant/40">
+                <div className="flex items-center gap-1 min-w-0">
+                  <button type="button" onClick={onImportPdf} aria-label="Ajouter un PDF" className="inline-flex items-center justify-center w-7 h-7 rounded-DEFAULT text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface shrink-0">
+                    <span className="material-symbols-outlined text-body-md">add</span>
+                  </button>
+                  <button type="button" onClick={() => setSlashOpen((v) => !v)} aria-label="Commandes slash" className="inline-flex items-center justify-center w-7 h-7 rounded-DEFAULT text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface font-mono text-mono-xs font-medium shrink-0">
+                    /
+                  </button>
+                  <span className="h-4 w-px bg-light-outline-variant/70 mx-0.5 shrink-0" aria-hidden="true" />
+                  <button type="button" className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-light-surface-container-low hover:bg-light-surface-container font-label text-label-sm text-light-on-surface-variant hover:text-light-on-surface whitespace-nowrap shrink-0">
+                    <span className="material-symbols-outlined text-[14px]">chat_bubble_outline</span>
+                    <span>Basique (Q&amp;R)</span>
+                    <span className="material-symbols-outlined text-[14px]">expand_more</span>
+                  </button>
+                  <button type="button" onClick={openSettings} className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-light-surface-container-low hover:bg-light-surface-container font-mono text-mono-xs text-light-on-surface-variant hover:text-light-on-surface whitespace-nowrap shrink-0">
+                    <span>{chatModel}</span>
+                    <span className="material-symbols-outlined text-[14px]">expand_more</span>
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1 shrink-0">
+                  <button type="button" aria-label="Dicter la question" className="inline-flex items-center justify-center w-7 h-7 rounded-DEFAULT text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface shrink-0">
+                    <span className="material-symbols-outlined text-body-md">mic</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleSend()}
+                    aria-label="Envoyer la question"
+                    className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-light-primary text-light-on-primary hover:bg-light-primary-container transition-colors duration-state-change ease-state-change shrink-0"
+                  >
+                    <span className="material-symbols-outlined text-body-md">arrow_upward</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-1.5 px-1 flex items-center justify-between gap-gutter-sm">
+              <span className="font-label text-label-sm text-light-on-surface-variant truncate">
+                Lectio répond uniquement depuis vos PDF locaux.
+              </span>
+              <span className="font-mono text-mono-xs text-light-on-surface-variant whitespace-nowrap shrink-0">
+                Entrée ↵
+              </span>
             </div>
           </div>
         </main>
 
-        <aside className="studio-panel">
-          <div className="studio-header"><h2>Studio</h2></div>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr", gap: "8px", padding: "12px" }}>
-            <button disabled={selectedIds.length === 0 || studioLoading} onClick={() => void runStudio("quiz")} type="button" style={{ padding: "8px 12px", borderRadius: "8px", border: "1px solid #cbd5e1", background: "#fff", cursor: "pointer", textAlign: "left" }}>
-              Quiz (QCM)
-            </button>
-            <button disabled={selectedIds.length === 0 || studioLoading} onClick={() => void runStudio("report")} type="button" style={{ padding: "8px 12px", borderRadius: "8px", border: "1px solid #cbd5e1", background: "#fff", cursor: "pointer", textAlign: "left" }}>
-              Fiche de révision / Rapport
-            </button>
-            <button disabled={selectedIds.length === 0 || studioLoading} onClick={() => void runStudio("mindmap")} type="button" style={{ padding: "8px 12px", borderRadius: "8px", border: "1px solid #cbd5e1", background: "#fff", cursor: "pointer", textAlign: "left" }}>
-              Carte mentale
-            </button>
-          </div>
-          {studioLoading ? (
-            <div className="studio-empty"><p>Génération locale en cours avec {chatModel}…</p></div>
-          ) : notes.length > 0 ? (
-            <div style={{ padding: "0 12px 16px", overflowY: "auto", flex: 1, display: "flex", flexDirection: "column", gap: "10px" }}>
-              {notes.map((note) => (
-                <div key={note.id} style={{ background: "#f8fafc", padding: "10px", borderRadius: "8px", border: "1px solid #e2e8f0" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
-                    <strong style={{ fontSize: "0.9rem" }}>{note.title}</strong>
+        {/* 3. Right Panel: Studio & Visual Preview */}
+        {rightOpen && (
+          <aside aria-label="Studio et aperçu des sources" className="w-96 shrink-0 bg-light-surface-container-low/75 backdrop-blur-sm border-l border-light-outline-variant flex flex-col">
+            {previewPage ? (
+              <div className="flex-1 flex flex-col justify-between">
+                <div className="flex flex-col">
+                  <div className="px-gutter-md py-gutter-sm border-b border-light-outline-variant flex items-center justify-between gap-gutter-sm">
+                    <h2 className="font-headline text-title-md text-light-on-surface truncate">Aperçu de la page citée</h2>
                     <button
-                      aria-label="Supprimer la note"
-                      className="icon-button"
-                      onClick={() => void handleDeleteNote(note.id)}
                       type="button"
+                      onClick={() => setPreviewPage(null)}
+                      aria-label="Revenir à Studio"
+                      className="inline-flex items-center justify-center w-8 h-8 rounded-DEFAULT text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface shrink-0"
                     >
-                      <Icon name="close" size={14} />
+                      <span className="material-symbols-outlined text-body-md">close</span>
                     </button>
                   </div>
-                  <div style={{ whiteSpace: "pre-wrap", fontSize: "0.84rem", lineHeight: 1.5 }}>
-                    {note.content}
+                  <div className="px-gutter-md py-gutter-xs border-b border-light-outline-variant flex items-center justify-between gap-gutter-sm">
+                    <div className="min-w-0 flex flex-col">
+                      <span className="font-label text-label-sm text-light-on-surface truncate">
+                        {activeDoc?.title ?? "Structures_Arbres_Graphes.pdf"}
+                      </span>
+                      <span className="font-mono text-mono-xs text-light-on-surface-variant">
+                        Page {previewPage.pageNo}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="p-gutter-md overflow-y-auto">
+                    {previewPage.src ? (
+                      <img src={previewPage.src} alt={`Page ${previewPage.pageNo}`} className="w-full rounded-DEFAULT border border-light-outline-variant" />
+                    ) : (
+                      <div className="p-gutter-lg rounded-DEFAULT bg-light-surface-container-lowest border border-light-outline-variant text-center text-body-md text-light-on-surface-variant">
+                        Aperçu PDF de la page {previewPage.pageNo} (disponible dans l’application Tauri avec Pdfium).
+                      </div>
+                    )}
                   </div>
                 </div>
-              ))}
-              {loading && (
-                <div
-                  style={{
-                    alignSelf: "flex-start",
-                    maxWidth: "85%",
-                    padding: "10px 14px",
-                    borderRadius: "12px",
-                    background: "#f1f5f9",
-                    color: "#0f172a",
-                    whiteSpace: "pre-wrap",
-                    fontSize: "0.95rem",
-                  }}
-                >
-                  {streamingText || "Recherche dans vos sources…"}
+              </div>
+            ) : (
+              <div className="flex-1 flex flex-col overflow-y-auto">
+                <div className="px-gutter-md pt-gutter-md pb-gutter-sm">
+                  <h2 className="font-headline text-title-md text-light-on-surface">Studio</h2>
                 </div>
-              )}
-            </div>
-          ) : (
-            <div className="studio-empty">
-              <Icon name="note" size={26} />
-              <h3>Créez à partir de vos sources</h3>
-              <p>Quiz, fiches de révision et cartes mentales générés et sauvegardés 100 % en local.</p>
-            </div>
-          )}
-        </aside>
+
+                <div className="px-gutter-md grid grid-cols-3 gap-gutter-sm">
+                  {studioTiles.map((tile) => (
+                    <button
+                      key={tile.label}
+                      type="button"
+                      onClick={() => {
+                        if (tile.action) void runStudio(tile.action);
+                      }}
+                      className="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-DEFAULT bg-light-surface-container-lowest border border-light-outline-variant hover:bg-light-surface-container transition-colors duration-state-change ease-state-change"
+                    >
+                      <span className="material-symbols-outlined text-body-lg text-light-on-surface" aria-hidden="true">{tile.icon}</span>
+                      <span className="font-label text-label-sm text-light-on-surface">{tile.label}</span>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="mt-gutter-lg px-gutter-md pb-gutter-sm">
+                  <h3 className="font-label text-label-lg text-light-on-surface">Artefacts</h3>
+                </div>
+
+                {studioLoading ? (
+                  <div className="px-gutter-md py-gutter-lg text-center text-body-md text-light-on-surface-variant">
+                    Génération locale en cours…
+                  </div>
+                ) : notes.length > 0 ? (
+                  <div className="px-gutter-md pb-gutter-lg flex flex-col gap-gutter-sm">
+                    {notes.map((n) => (
+                      <div key={n.id} className="p-gutter-sm rounded-DEFAULT bg-light-surface-container-lowest border border-light-outline-variant">
+                        <div className="font-label text-label-sm text-light-on-surface mb-1">{n.title}</div>
+                        <div className="font-body text-body-md text-light-on-surface-variant whitespace-pre-wrap">{n.content}</div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="px-gutter-md py-gutter-xl flex flex-col items-center text-center gap-gutter-sm">
+                    <div className="w-9 h-9 rounded-DEFAULT bg-light-surface-container flex items-center justify-center text-light-on-surface-variant">
+                      <span className="material-symbols-outlined text-body-lg" aria-hidden="true">article</span>
+                    </div>
+                    <p className="font-label text-label-sm text-light-on-surface">Aucun artefact généré pour l’instant</p>
+                    <p className="font-body text-body-md text-light-on-surface-variant text-pretty">
+                      Les artefacts générés dans Studio apparaîtront ici.
+                    </p>
+                    <button type="button" className="inline-flex items-center gap-1 font-label text-label-sm text-light-on-surface-variant hover:text-light-on-surface transition-colors duration-state-change ease-state-change">
+                      <span>Comment créer un document dans Studio</span>
+                      <span className="material-symbols-outlined text-body-md" aria-hidden="true">north_east</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </aside>
+        )}
       </div>
-      {previewPage && (
-        <div className="dialog-layer" role="presentation">
-          <button className="dialog-scrim" aria-label="Fermer l'aperçu" onClick={() => setPreviewPage(null)} type="button" />
-          <section aria-modal="true" className="settings-dialog" role="dialog" style={{ maxWidth: "820px", padding: "16px", flexDirection: "column", gap: "12px" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <h2 style={{ margin: 0 }}>Aperçu · Page {previewPage.pageNo}</h2>
-              <button className="icon-button" aria-label="Fermer l'aperçu" onClick={() => setPreviewPage(null)} type="button"><Icon name="close" size={20} /></button>
-            </div>
-            <div style={{ overflowY: "auto", maxHeight: "75vh", textAlign: "center" }}>
-              <img alt={`Page ${previewPage.pageNo}`} src={previewPage.src} style={{ maxWidth: "100%", borderRadius: "8px" }} />
-            </div>
-          </section>
-        </div>
-      )}
     </div>
   );
 }
+
+/* ============================================================================
+   ÉCRAN 5 : Paramètres — Lectio (5_parametres.raw.html)
+============================================================================ */
+type SettingsTabKey = "general" | "text-gen" | "resources" | "storage" | "office" | "bug" | "about";
 
 function SettingsDialog({
   chatModel,
@@ -697,74 +1378,196 @@ function SettingsDialog({
   setChatModel: (model: string) => void;
   close: () => void;
 }) {
-  const presets = [
-    { id: "qwen2.5:3b", label: "Qwen 2.5 3B (Recommandé · léger)" },
-    { id: "qwen2.5:7b", label: "Qwen 2.5 7B (Précis)" },
-    { id: "gemma2:9b", label: "Gemma 2 9B (Avancé)" },
+  const [tab, setTab] = useState<SettingsTabKey>("general");
+  const [rowIndices, setRowIndices] = useState<Record<string, number>>({});
+
+  const sections: Record<
+    SettingsTabKey,
+    {
+      title: string;
+      desc: string;
+      rows: { title: string; desc: string; options: string[]; primary?: boolean; isModel?: boolean }[];
+    }
+  > = {
+    general: {
+      title: "Général",
+      desc: "Réglez la langue de l’interface, le comportement à l’ouverture et l’affichage automatique des pages citées dans vos cours.",
+      rows: [
+        { title: "Langue de l’interface", desc: "Français (FR) — interface et résumés de cours", options: ["Français", "English"] },
+        { title: "À l’ouverture de Lectio", desc: "Afficher la liste de mes notebooks ou reprendre le dernier cours", options: ["Mes notebooks", "Dernier cours"] },
+        { title: "Aperçu automatique de la page citée", desc: "Ouvrir la miniature du PDF dès qu’une citation est sélectionnée", options: ["Activé", "Désactivé"], primary: true },
+        { title: "Vérifier les mises à jour", desc: "Contrôle discret une fois par jour sans identifiant envoyé", options: ["Activée", "Désactivée"] },
+      ],
+    },
+    "text-gen": {
+      title: "Génération de texte",
+      desc: "Choisissez le modèle local utilisé par Lectio pour répondre à vos questions et citer les pages de vos cours.",
+      rows: [
+        { title: "Modèle local actif", desc: "Exécution 100 % locale — citations rapides avec aperçu de page", options: ["qwen2.5:3b", "qwen2.5:7b", "gemma2:9b"], primary: true, isModel: true },
+        { title: "Longueur des réponses", desc: "Privilégier des synthèses courtes appuyées sur les passages cités", options: ["Concis", "Détaillé"] },
+      ],
+    },
+    resources: {
+      title: "Ressources",
+      desc: "Contrôlez la mémoire vive et l’accélération GPU allouées à Lectio sur votre ordinateur.",
+      rows: [
+        { title: "Accélération matérielle", desc: "Utilisation automatique du GPU disponible (plafond 6 Go RAM)", options: ["Auto (GPU)", "CPU uniquement"], primary: true },
+        { title: "Threads CPU pour l’indexation PDF", desc: "Nombre de cœurs utilisés lors de l’importation de nouveaux cours", options: ["4 cœurs", "8 cœurs", "2 cœurs"] },
+      ],
+    },
+    storage: {
+      title: "Stockage",
+      desc: "Emplacement local de vos notebooks, PDF indexés et miniatures de pages citées.",
+      rows: [
+        { title: "~/Documents/Lectio", desc: "1,4 Go utilisés sur le disque local (18 PDF indexés)", options: ["Ouvrir", "Dossier ouvert"], primary: true },
+        { title: "Cache des miniatures de pages", desc: "210 Mo — accélère l’affichage des pages citées", options: ["Vider", "Vidé (0 Mo)"] },
+      ],
+    },
+    office: {
+      title: "Prise en charge d’Office",
+      desc: "LibreOffice permet à Lectio d’afficher les pages Word et PowerPoint telles qu’Office les met en page, de mettre de vrais totaux dans les classeurs qu’il crée et de convertir des documents en PDF. C’est facultatif et gratuit, et rien n’est téléchargé avant que vous l’activiez.",
+      rows: [
+        { title: "Module LibreOffice local", desc: "Non installé — environ 340 Mo hors-ligne", options: ["Activer", "Activé"], primary: true },
+      ],
+    },
+    bug: {
+      title: "Signaler un bug",
+      desc: "Exportez un journal technique anonymisé (sans aucun contenu de vos PDF) pour nous aider à corriger un souci.",
+      rows: [
+        { title: "Journal de diagnostic local", desc: "Dernier contrôle : aucun avertissement détecté", options: ["Exporter", "Exporté"], primary: true },
+      ],
+    },
+    about: {
+      title: "À propos",
+      desc: "Lectio — votre carnet de cours IA local, conçu pour retrouver et vérifier chaque passage cité dans vos PDF.",
+      rows: [
+        { title: "Lectio Desktop v1.0.0", desc: "Licence locale • Tous vos documents restent sur votre appareil", options: ["Vérifier", "À jour"], primary: true },
+      ],
+    },
+  };
+
+  const navGroups: { group: string; items: { id: SettingsTabKey; icon: string; label: string }[] }[] = [
+    { group: "Paramètres", items: [{ id: "general", icon: "settings", label: "Général" }] },
+    { group: "Modèles", items: [{ id: "text-gen", icon: "chat", label: "Gén. de texte" }] },
+    {
+      group: "Système",
+      items: [
+        { id: "resources", icon: "memory", label: "Ressources" },
+        { id: "storage", icon: "hard_drive", label: "Stockage" },
+        { id: "office", icon: "description", label: "Office" },
+      ],
+    },
+    {
+      group: "Application",
+      items: [
+        { id: "bug", icon: "bug_report", label: "Signaler un bug" },
+        { id: "about", icon: "info", label: "À propos" },
+      ],
+    },
   ];
 
+  const activeSection = sections[tab];
+
   return (
-    <div className="dialog-layer" role="presentation">
-      <button className="dialog-scrim" aria-label="Fermer les paramètres" onClick={close} type="button" />
-      <section aria-modal="true" aria-labelledby="settings-title" className="settings-dialog" role="dialog">
-        <aside className="settings-nav">
-          <p>Paramètres</p>
-          <button className="selected" type="button"><Icon name="settings" size={18} />Général</button>
-          <p>Système</p>
-          <button type="button"><Icon name="book" size={18} />Stockage</button>
-          <p>Application</p>
-          <button type="button"><Icon name="note" size={18} />À propos</button>
+    <div className="fixed inset-0 z-40 flex items-center justify-center p-gutter-xl">
+      <div onClick={close} aria-hidden="true" className="fixed inset-0 bg-light-on-surface/20 backdrop-blur-sm" />
+
+      <main
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="settings-section-title"
+        className="relative z-10 w-full max-w-4xl min-h-[640px] bg-light-surface-container-lowest rounded-xl border border-light-outline-variant/80 shadow-2xl overflow-hidden flex"
+      >
+        <aside className="w-60 shrink-0 bg-light-surface-container-low border-r border-light-outline-variant/60 p-gutter-md flex flex-col gap-gutter-md nav-scroll overflow-y-auto">
+          {navGroups.map((g) => (
+            <section key={g.group}>
+              <h2 className="text-label-sm text-light-on-surface-variant px-2.5 mb-1.5">{g.group}</h2>
+              <nav className="flex flex-col gap-0.5">
+                {g.items.map((item) => {
+                  const selected = tab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setTab(item.id)}
+                      aria-current={selected ? "page" : undefined}
+                      className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-DEFAULT text-body-md transition-colors duration-state-change text-left ${
+                        selected
+                          ? "font-medium bg-light-surface-container text-light-on-surface"
+                          : "text-light-on-surface hover:bg-light-surface-container"
+                      }`}
+                    >
+                      <span className={`material-symbols-outlined text-[18px] ${selected ? "text-light-on-surface" : "text-light-on-surface-variant"}`}>
+                        {item.icon}
+                      </span>
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </nav>
+            </section>
+          ))}
         </aside>
-        <div className="settings-content">
-          <button className="icon-button close-settings" aria-label="Fermer les paramètres" onClick={close} type="button"><Icon name="close" size={20} /></button>
-          <h1 id="settings-title">Général</h1>
-          <p>Réglez les préférences locales de Lectio. Aucun réglage ne quitte votre appareil.</p>
-          <div className="setting-row"><div><h2>Langue de l’interface</h2><p>Français (FR)</p></div><button type="button">Français</button></div>
-          <div className="setting-row"><div><h2>Aperçu automatique de la page citée</h2><p>Ouvrir la page source lorsque vous sélectionnez un extrait.</p></div><button className="dark-button" type="button">Activé</button></div>
-          <div className="setting-row" style={{ flexDirection: "column", alignItems: "stretch", gap: "8px" }}>
-            <div>
-              <h2>Modèle IA local (Ollama)</h2>
-              <p>Modèle utilisé pour la synthèse et le Studio (personnalisable).</p>
+
+        <section className="flex-1 bg-light-surface-container-lowest p-gutter-xl relative flex flex-col">
+          <button
+            type="button"
+            onClick={close}
+            aria-label="Fermer les paramètres"
+            className="absolute top-gutter-md right-gutter-md w-8 h-8 rounded-DEFAULT flex items-center justify-center text-light-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container transition-colors duration-state-change"
+          >
+            <span className="material-symbols-outlined text-[20px]">close</span>
+          </button>
+
+          <div className="pt-gutter-sm pr-gutter-md flex flex-col gap-gutter-lg max-w-2xl">
+            <header className="space-y-1.5">
+              <h1 id="settings-section-title" className="font-headline text-title-md text-light-on-surface">
+                {activeSection.title}
+              </h1>
+              <p className="text-body-md text-light-on-surface-variant leading-relaxed">
+                {activeSection.desc}
+              </p>
+            </header>
+
+            <div className="flex flex-col gap-gutter-sm">
+              {activeSection.rows.map((row, idx) => {
+                const key = `${tab}-${idx}`;
+                const currentIdx = rowIndices[key] ?? 0;
+                const label = row.isModel ? chatModel : row.options[currentIdx];
+
+                return (
+                  <div
+                    key={row.title}
+                    className="bg-light-surface-container-low rounded-md p-gutter-md flex items-center justify-between gap-gutter-md border border-light-outline-variant/50"
+                  >
+                    <div className="space-y-0.5">
+                      <p className="text-label-lg text-light-on-surface">{row.title}</p>
+                      <p className="text-body-md text-light-on-surface-variant">{row.desc}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = (currentIdx + 1) % row.options.length;
+                        setRowIndices((prev) => ({ ...prev, [key]: next }));
+                        if (row.isModel) {
+                          setChatModel(row.options[next]);
+                        }
+                      }}
+                      className={
+                        row.primary
+                          ? "px-4 py-1.5 rounded-full bg-light-primary text-light-on-primary text-label-sm hover:bg-light-primary-container transition-colors duration-state-change shrink-0"
+                          : "px-3.5 py-1.5 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-label-sm text-light-on-surface hover:bg-light-surface-container transition-colors duration-state-change shrink-0"
+                      }
+                    >
+                      {label}
+                    </button>
+                  </div>
+                );
+              })}
             </div>
-            <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-              {presets.map((preset) => (
-                <button
-                  key={preset.id}
-                  className={chatModel === preset.id ? "dark-button" : ""}
-                  onClick={() => setChatModel(preset.id)}
-                  type="button"
-                >
-                  {preset.label}
-                </button>
-              ))}
-              {loading && (
-                <div
-                  style={{
-                    alignSelf: "flex-start",
-                    maxWidth: "85%",
-                    padding: "10px 14px",
-                    borderRadius: "12px",
-                    background: "#f1f5f9",
-                    color: "#0f172a",
-                    whiteSpace: "pre-wrap",
-                    fontSize: "0.95rem",
-                  }}
-                >
-                  {streamingText || "Recherche dans vos sources…"}
-                </div>
-              )}
-            </div>
-            <input
-              aria-label="Nom du modèle Ollama"
-              value={chatModel}
-              onChange={(event) => setChatModel(event.target.value)}
-              placeholder="ex: qwen2.5:3b"
-              style={{ padding: "8px 10px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
-            />
           </div>
-          <div className="setting-row"><div><h2>Connexion réseau</h2><p>Lectio ne contacte aucun serveur externe.</p></div><span className="local-status">Hors ligne</span></div>
-        </div>
-      </section>
+        </section>
+      </main>
     </div>
   );
 }
