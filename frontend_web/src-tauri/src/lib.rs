@@ -139,6 +139,7 @@ impl From<NoteRecord> for NoteDto {
                 NoteKind::Quiz => "quiz".to_owned(),
                 NoteKind::Report => "report".to_owned(),
                 NoteKind::MindMap => "mindmap".to_owned(),
+                NoteKind::Podcast => "podcast".to_owned(),
             },
             title: note.title,
             content: note.content,
@@ -161,8 +162,65 @@ fn database_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(data_dir(app)?.join("textocr.db"))
 }
 
+fn apply_llm_settings(config: &mut LocalLlmConfig, settings: &HashMap<String, String>) {
+    if let Some(url) = settings
+        .get("ollama_base_url")
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+    {
+        config.base_url = url.trim_end_matches('/').to_owned();
+    }
+    if let Some(model) = settings
+        .get("embed_model")
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+    {
+        config.embed_model = model.to_owned();
+    }
+    if let Some(model) = settings
+        .get("chat_model")
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+    {
+        config.chat_model = model.to_owned();
+    }
+}
+
+fn llm_config_from_store(store: &Store, chat_override: Option<String>) -> LocalLlmConfig {
+    let mut config = LocalLlmConfig::default();
+    if let Ok(settings) = store.get_settings() {
+        apply_llm_settings(&mut config, &settings);
+    }
+    if let Some(model) = chat_override.filter(|value| !value.trim().is_empty()) {
+        config.chat_model = model;
+    }
+    config
+}
+
+fn resolve_llm_config(
+    app: &AppHandle,
+    base_url: Option<String>,
+    chat_override: Option<String>,
+) -> LocalLlmConfig {
+    let mut config = LocalLlmConfig::default();
+    if let Ok(path) = database_path(app) {
+        if let Ok(store) = Store::open(&path) {
+            if let Ok(settings) = store.get_settings() {
+                apply_llm_settings(&mut config, &settings);
+            }
+        }
+    }
+    if let Some(url) = base_url.filter(|value| !value.trim().is_empty()) {
+        config.base_url = url.trim().trim_end_matches('/').to_owned();
+    }
+    if let Some(model) = chat_override.filter(|value| !value.trim().is_empty()) {
+        config.chat_model = model;
+    }
+    config
+}
+
 fn index_document_embeddings(store: &mut Store, doc_id: DocumentId) -> Result<usize, String> {
-    let config = LocalLlmConfig::default();
+    let config = llm_config_from_store(store, None);
     let llm = LocalLlmClient::new(config.clone());
     let chunks = store
         .document_chunks(doc_id, 500)
@@ -358,10 +416,7 @@ fn ask_document(
         .add_message(sess_id, MessageRole::User, &question, &[])
         .map_err(|error| error.to_string())?;
 
-    let mut config = LocalLlmConfig::default();
-    if let Some(model) = chat_model.filter(|m| !m.trim().is_empty()) {
-        config.chat_model = model;
-    }
+    let config = llm_config_from_store(&store, chat_model);
     let llm = LocalLlmClient::new(config);
 
     let top_k = match effort.as_deref() {
@@ -508,13 +563,11 @@ fn generate_studio_artifact(
         "quiz" => (StudioKind::Quiz, NoteKind::Quiz, "Quiz de révision"),
         "report" => (StudioKind::Report, NoteKind::Report, "Fiche de révision"),
         "mindmap" => (StudioKind::MindMap, NoteKind::MindMap, "Carte mentale"),
+        "podcast" => (StudioKind::Podcast, NoteKind::Podcast, "Script de podcast"),
         other => return Err(format!("type Studio inconnu : {other}")),
     };
 
-    let mut config = LocalLlmConfig::default();
-    if let Some(model) = chat_model.filter(|m| !m.trim().is_empty()) {
-        config.chat_model = model;
-    }
+    let config = llm_config_from_store(&store, chat_model);
 
     let combined_title = if titles.is_empty() {
         "Sources sélectionnées".to_owned()

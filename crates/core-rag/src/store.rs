@@ -334,6 +334,8 @@ pub enum NoteKind {
     Report,
     /// Generated mind map outline.
     MindMap,
+    /// Generated spoken-revision script.
+    Podcast,
 }
 
 impl NoteKind {
@@ -343,6 +345,7 @@ impl NoteKind {
             Self::Quiz => "quiz",
             Self::Report => "report",
             Self::MindMap => "mindmap",
+            Self::Podcast => "podcast",
         }
     }
 
@@ -352,6 +355,7 @@ impl NoteKind {
             "quiz" => Ok(Self::Quiz),
             "report" => Ok(Self::Report),
             "mindmap" => Ok(Self::MindMap),
+            "podcast" => Ok(Self::Podcast),
             other => Err(CoreError::InvalidData(format!("unknown note kind: {other}"))),
         }
     }

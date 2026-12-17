@@ -455,9 +455,9 @@ function InitialSetupScreen({ onFinish }: { onFinish: (cfg: SetupResult) => void
   };
 
   const activeBtn =
-    "px-3.5 py-1.5 rounded-sm font-label text-label-sm bg-light-primary text-light-on-primary transition-colors duration-state-change ease-state-change";
+    "px-3.5 h-8 rounded-full font-label text-label-sm bg-white text-light-on-surface shadow-[0_1px_2px_rgba(28,27,27,0.08)]";
   const idleBtn =
-    "px-3.5 py-1.5 rounded-sm font-label text-label-sm text-light-on-surface-variant hover:text-light-on-surface transition-colors duration-state-change ease-state-change";
+    "px-3.5 h-8 rounded-full font-label text-label-sm text-light-on-surface-variant hover:text-light-on-surface";
 
   return (
     <div className="relative h-screen w-full overflow-hidden flex flex-col justify-between shader-fallback-sage-subtle">
@@ -512,7 +512,7 @@ function InitialSetupScreen({ onFinish }: { onFinish: (cfg: SetupResult) => void
       <main className="relative z-10 flex-1 min-h-0 flex items-center justify-center px-page-margin py-gutter-md">
         <section
           aria-labelledby="setup-heading"
-          className="w-full max-w-2xl bg-light-surface-container-lowest border border-light-outline-variant rounded-lg overflow-hidden shadow-sm"
+          className="w-full max-w-2xl bg-light-surface-container-lowest border border-light-outline-variant/60 rounded-[1.75rem] overflow-hidden shadow-[0_22px_50px_-32px_rgba(59,82,73,0.55)]"
         >
           {/* Étape 1 : Profil & Apparence */}
           {step === 0 && (
@@ -540,7 +540,7 @@ function InitialSetupScreen({ onFinish }: { onFinish: (cfg: SetupResult) => void
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
                     placeholder="Ex. Euloge"
-                    className="w-full px-3.5 py-2 rounded-DEFAULT bg-light-surface-container-low border border-light-outline-variant font-body text-body-md text-light-on-surface placeholder:text-light-on-surface-variant focus:border-light-primary focus:ring-0 focus:outline-none"
+                    className="setup-field w-full font-body text-body-md placeholder:text-light-on-surface-variant/75"
                   />
                 </div>
 
@@ -555,42 +555,46 @@ function InitialSetupScreen({ onFinish }: { onFinish: (cfg: SetupResult) => void
                     <button
                       type="button"
                       onClick={() => setTheme("light")}
-                      className={`p-3.5 rounded-DEFAULT border text-left flex items-center justify-between transition-colors duration-state-change ${
+                      className={`px-3 py-2.5 rounded-[1.35rem] text-left flex items-center justify-between gap-3 transition-[background-color,box-shadow] duration-200 ${
                         theme === "light"
-                          ? "border-light-primary bg-light-surface-container-low"
-                          : "border-light-outline-variant bg-light-surface-container-lowest hover:bg-light-surface-container-low"
+                          ? "bg-white shadow-[inset_0_0_0_1.5px_#3B5249]"
+                          : "bg-light-surface-container-low/80 hover:bg-white"
                       }`}
                     >
-                      <div className="flex items-center gap-2.5">
-                        <span className="material-symbols-outlined text-body-lg text-light-primary">light_mode</span>
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="h-9 w-9 rounded-full bg-[#F6F7F4] shadow-[inset_0_0_0_1px_rgba(59,82,73,0.18)] flex items-center justify-center shrink-0" aria-hidden="true">
+                          <span className="h-3.5 w-3.5 rounded-full bg-[#C5D5CC]" />
+                        </span>
                         <div>
                           <div className="font-label text-label-lg text-light-on-surface">Clair</div>
-                          <div className="font-body text-label-sm text-light-on-surface-variant">Sauge & Papier</div>
+                          <div className="font-body text-label-sm text-light-on-surface-variant">Sauge et papier</div>
                         </div>
                       </div>
                       {theme === "light" && (
-                        <span className="material-symbols-outlined text-body-lg text-light-primary">check_circle</span>
+                        <span className="material-symbols-outlined text-[18px] text-light-primary" style={{ fontVariationSettings: "'FILL' 1" }}>check_circle</span>
                       )}
                     </button>
 
                     <button
                       type="button"
                       onClick={() => setTheme("dark")}
-                      className={`p-3.5 rounded-DEFAULT border text-left flex items-center justify-between transition-colors duration-state-change ${
+                      className={`px-3 py-2.5 rounded-[1.35rem] text-left flex items-center justify-between gap-3 transition-[background-color,box-shadow] duration-200 ${
                         theme === "dark"
-                          ? "border-light-primary bg-light-surface-container-low"
-                          : "border-light-outline-variant bg-light-surface-container-lowest hover:bg-light-surface-container-low"
+                          ? "bg-white shadow-[inset_0_0_0_1.5px_#3B5249]"
+                          : "bg-light-surface-container-low/80 hover:bg-white"
                       }`}
                     >
-                      <div className="flex items-center gap-2.5">
-                        <span className="material-symbols-outlined text-body-lg text-light-on-surface-variant">dark_mode</span>
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="h-9 w-9 rounded-full bg-[#2C3E37] flex items-center justify-center shrink-0" aria-hidden="true">
+                          <span className="h-3.5 w-3.5 rounded-full bg-[#8FA89C]" />
+                        </span>
                         <div>
                           <div className="font-label text-label-lg text-light-on-surface">Sombre</div>
                           <div className="font-body text-label-sm text-light-on-surface-variant">Bientôt activé</div>
                         </div>
                       </div>
                       {theme === "dark" && (
-                        <span className="material-symbols-outlined text-body-lg text-light-primary">check_circle</span>
+                        <span className="material-symbols-outlined text-[18px] text-light-primary" style={{ fontVariationSettings: "'FILL' 1" }}>check_circle</span>
                       )}
                     </button>
                   </div>
@@ -615,12 +619,12 @@ function InitialSetupScreen({ onFinish }: { onFinish: (cfg: SetupResult) => void
                 <div className="py-3.5 grid grid-cols-2 gap-gutter-md">
                   <div className="flex flex-col gap-1">
                     <span className="font-label text-label-sm text-light-on-surface">Bibliothèque des cours PDF</span>
-                    <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-DEFAULT bg-light-surface-container-low border border-light-outline-variant">
+                    <div className="flex items-center justify-between gap-2 h-11 pl-4 pr-1.5 rounded-full bg-[#EEF3F0] shadow-[inset_0_0_0_1px_rgba(59,82,73,0.18)]">
                       <span className="font-mono text-mono-xs text-light-on-surface truncate">{libraryDir}</span>
                       <button
                         type="button"
                         onClick={() => void pickDirectory(setLibraryDir)}
-                        className="font-label text-label-sm text-light-primary hover:underline shrink-0"
+                        className="h-8 px-3 rounded-full bg-light-surface-container font-label text-label-sm text-light-primary hover:bg-[#E3EBE6] shrink-0"
                       >
                         Changer
                       </button>
@@ -629,12 +633,12 @@ function InitialSetupScreen({ onFinish }: { onFinish: (cfg: SetupResult) => void
 
                   <div className="flex flex-col gap-1">
                     <span className="font-label text-label-sm text-light-on-surface">Dossier des modèles IA</span>
-                    <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-DEFAULT bg-light-surface-container-low border border-light-outline-variant">
+                    <div className="flex items-center justify-between gap-2 h-11 pl-4 pr-1.5 rounded-full bg-[#EEF3F0] shadow-[inset_0_0_0_1px_rgba(59,82,73,0.18)]">
                       <span className="font-mono text-mono-xs text-light-on-surface truncate">{modelsDir}</span>
                       <button
                         type="button"
                         onClick={() => void pickDirectory(setModelsDir)}
-                        className="font-label text-label-sm text-light-primary hover:underline shrink-0"
+                        className="h-8 px-3 rounded-full bg-light-surface-container font-label text-label-sm text-light-primary hover:bg-[#E3EBE6] shrink-0"
                       >
                         Changer
                       </button>
@@ -649,7 +653,7 @@ function InitialSetupScreen({ onFinish }: { onFinish: (cfg: SetupResult) => void
                       Télécharger les modèles recommandés ou détecter ceux déjà sur votre PC.
                     </p>
                   </div>
-                  <div className="shrink-0 inline-flex rounded-DEFAULT border border-light-outline-variant bg-light-surface-container-low p-0.5">
+                  <div className="shrink-0 inline-flex items-center rounded-full bg-light-surface-container p-1">
                     <button
                       type="button"
                       onClick={() => setModelSource("download")}
@@ -671,7 +675,8 @@ function InitialSetupScreen({ onFinish }: { onFinish: (cfg: SetupResult) => void
                 </div>
 
                 {modelSource === "local" ? (
-                  <div className="py-2.5 flex items-center justify-between gap-2 bg-light-surface-container-low/60 -mx-gutter-xl px-gutter-xl">
+                  <div className="py-2.5">
+                  <div className="flex items-center justify-between gap-2 h-11 pl-4 pr-1.5 rounded-full bg-light-surface-container-low">
                     <span className="font-mono text-mono-xs text-light-on-surface-variant truncate">
                       {scanning
                         ? "Recherche des modèles sur votre PC…"
@@ -684,23 +689,26 @@ function InitialSetupScreen({ onFinish }: { onFinish: (cfg: SetupResult) => void
                     <button
                       type="button"
                       onClick={() => void handleScanLocalModels()}
-                      className="px-3 py-1 rounded-DEFAULT border border-light-outline-variant bg-light-surface-container-lowest font-label text-label-sm text-light-on-surface hover:bg-light-surface-container shrink-0"
+                      className="h-8 px-3.5 rounded-full bg-white font-label text-label-sm text-light-on-surface shadow-[0_1px_2px_rgba(28,27,27,0.06)] hover:bg-[#F6F7F4] shrink-0"
                     >
                       Rechercher
                     </button>
                   </div>
+                  </div>
                 ) : (
-                  <div className="py-2.5 flex items-center justify-between gap-2 bg-light-surface-container-low/60 -mx-gutter-xl px-gutter-xl">
+                  <div className="py-2.5">
+                  <div className="flex items-center justify-between gap-2 h-11 pl-4 pr-1.5 rounded-full bg-light-surface-container-low">
                     <span className="font-mono text-mono-xs text-light-on-surface-variant truncate">
                       {pullStatus ?? `Prêt à installer ${chatModel} + ${embedModel} via Ollama.`}
                     </span>
                     <button
                       type="button"
                       onClick={() => void handlePullSelectedModels()}
-                      className="px-3 py-1 rounded-DEFAULT border border-light-outline-variant bg-light-surface-container-lowest font-label text-label-sm text-light-on-surface hover:bg-light-surface-container shrink-0"
+                      className="h-8 px-3.5 rounded-full bg-white font-label text-label-sm text-light-on-surface shadow-[0_1px_2px_rgba(28,27,27,0.06)] hover:bg-[#F6F7F4] shrink-0"
                     >
                       Télécharger maintenant
                     </button>
+                  </div>
                   </div>
                 )}
 
@@ -713,7 +721,7 @@ function InitialSetupScreen({ onFinish }: { onFinish: (cfg: SetupResult) => void
                       id="chat-model-select"
                       value={chatModel}
                       onChange={(e) => setChatModel(e.target.value)}
-                      className="px-3 py-2 rounded-DEFAULT bg-light-surface-container-low border border-light-outline-variant font-mono text-mono-xs text-light-on-surface focus:border-light-primary focus:ring-0"
+                      className="setup-field w-full font-mono text-mono-xs"
                     >
                       <option value="qwen2.5:3b">qwen2.5:3b (Recommandé · ~2 Go)</option>
                       <option value="qwen2.5:7b">qwen2.5:7b (Précis · ~4.7 Go)</option>
@@ -729,7 +737,7 @@ function InitialSetupScreen({ onFinish }: { onFinish: (cfg: SetupResult) => void
                       id="embed-model-select"
                       value={embedModel}
                       onChange={(e) => setEmbedModel(e.target.value)}
-                      className="px-3 py-2 rounded-DEFAULT bg-light-surface-container-low border border-light-outline-variant font-mono text-mono-xs text-light-on-surface focus:border-light-primary focus:ring-0"
+                      className="setup-field w-full font-mono text-mono-xs"
                     >
                       <option value="nomic-embed-text">nomic-embed-text (~274 Mo)</option>
                       <option value="bge-m3">bge-m3 (Multilingue FR · ~1.2 Go)</option>
@@ -763,7 +771,7 @@ function InitialSetupScreen({ onFinish }: { onFinish: (cfg: SetupResult) => void
                       </p>
                     </div>
                   </div>
-                  <div className="shrink-0 inline-flex rounded-DEFAULT border border-light-outline-variant bg-light-surface-container-low p-0.5">
+                  <div className="shrink-0 inline-flex items-center rounded-full bg-light-surface-container p-1">
                     <button type="button" onClick={() => setInstallOcr(true)} className={installOcr ? activeBtn : idleBtn}>Oui</button>
                     <button type="button" onClick={() => setInstallOcr(false)} className={!installOcr ? activeBtn : idleBtn}>Non</button>
                   </div>
@@ -779,7 +787,7 @@ function InitialSetupScreen({ onFinish }: { onFinish: (cfg: SetupResult) => void
                       </p>
                     </div>
                   </div>
-                  <div className="shrink-0 inline-flex rounded-DEFAULT border border-light-outline-variant bg-light-surface-container-low p-0.5">
+                  <div className="shrink-0 inline-flex items-center rounded-full bg-light-surface-container p-1">
                     <button type="button" onClick={() => setInstallAudioStudio(true)} className={installAudioStudio ? activeBtn : idleBtn}>Oui</button>
                     <button type="button" onClick={() => setInstallAudioStudio(false)} className={!installAudioStudio ? activeBtn : idleBtn}>Non</button>
                   </div>
@@ -795,7 +803,7 @@ function InitialSetupScreen({ onFinish }: { onFinish: (cfg: SetupResult) => void
                       </p>
                     </div>
                   </div>
-                  <div className="shrink-0 inline-flex rounded-DEFAULT border border-light-outline-variant bg-light-surface-container-low p-0.5">
+                  <div className="shrink-0 inline-flex items-center rounded-full bg-light-surface-container p-1">
                     <button type="button" onClick={() => setCheckUpdates(true)} className={checkUpdates ? activeBtn : idleBtn}>Activé</button>
                     <button type="button" onClick={() => setCheckUpdates(false)} className={!checkUpdates ? activeBtn : idleBtn}>Désactivé</button>
                   </div>

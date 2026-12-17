@@ -18,6 +18,8 @@ pub enum StudioKind {
     Report,
     /// Hierarchical mind map outline in Markdown.
     MindMap,
+    /// Two-voice revision dialogue meant to be read aloud.
+    Podcast,
 }
 
 /// Configuration for the local inference server (Ollama by default).
@@ -335,6 +337,12 @@ Si les extraits ne permettent pas de répondre avec certitude, dis-le clairement
                 "Génère une carte mentale hiérarchique en français résumant les concepts du document. \
                  Réponds UNIQUEMENT avec un objet JSON valide (sans texte avant/après, sans balises markdown) au format exact : \
                  {\"root\":\"Thème central\",\"branches\":[{\"title\":\"Branche\",\"page\":1,\"children\":[\"Sous-point 1\",\"Sous-point 2\"]}]}"
+            }
+            StudioKind::Podcast => {
+                "Écris un court dialogue de révision en français, à deux voix (Léa et Marc), fondé uniquement sur ces extraits. \
+                 6 à 10 répliques, ton clair, sans invention. \
+                 Réponds UNIQUEMENT avec un objet JSON valide (sans texte avant/après, sans balises markdown) au format exact : \
+                 {\"title\":\"Titre du podcast\",\"lines\":[{\"speaker\":\"Léa\",\"text\":\"...\"},{\"speaker\":\"Marc\",\"text\":\"...\"}]}"
             }
         };
 

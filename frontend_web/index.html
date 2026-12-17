@@ -13,40 +13,40 @@
         theme: {
           extend: {
             colors: {
-              'light-primary': '#3B5249',
-              'light-on-primary': '#FFFFFF',
-              'light-primary-container': '#2C3E37',
-              'light-on-primary-container': '#FFFFFF',
-              'light-secondary': '#5F5E5E',
-              'light-on-secondary': '#FFFFFF',
-              'light-secondary-container': '#E5E2E1',
-              'light-on-secondary-container': '#1C1B1B',
-              'light-tertiary': '#444748',
-              'light-on-tertiary': '#FFFFFF',
-              'light-tertiary-container': '#E0E3E3',
-              'light-on-tertiary-container': '#191C1D',
-              'light-error': '#BA1A1A',
-              'light-on-error': '#FFFFFF',
-              'light-error-container': '#FFDAD6',
-              'light-on-error-container': '#93000A',
-              'light-background': '#F7F5F3',
-              'light-on-background': '#1C1B1B',
-              'light-surface': '#F7F5F3',
-              'light-surface-dim': '#DDD9D8',
-              'light-surface-bright': '#FFFFFF',
-              'light-surface-container-lowest': '#FFFFFF',
-              'light-surface-container-low': '#F3F0EF',
-              'light-surface-container': '#EBE7E7',
-              'light-surface-container-high': '#E5E2E1',
-              'light-surface-container-highest': '#DDD9D8',
-              'light-on-surface': '#1C1B1B',
-              'light-surface-variant': '#E0E3E3',
-              'light-on-surface-variant': '#5B5F60',
-              'light-outline': '#747878',
-              'light-outline-variant': '#C4C7C7',
-              'light-inverse-surface': '#313030',
-              'light-inverse-on-surface': '#F4F0EF',
-              'light-inverse-primary': '#C8C6C5',
+              'light-primary': 'var(--c-primary)',
+              'light-on-primary': 'var(--c-on-primary)',
+              'light-primary-container': 'var(--c-primary-container)',
+              'light-on-primary-container': 'var(--c-on-primary-container)',
+              'light-secondary': 'var(--c-secondary)',
+              'light-on-secondary': 'var(--c-on-secondary)',
+              'light-secondary-container': 'var(--c-secondary-container)',
+              'light-on-secondary-container': 'var(--c-on-secondary-container)',
+              'light-tertiary': 'var(--c-tertiary)',
+              'light-on-tertiary': 'var(--c-on-tertiary)',
+              'light-tertiary-container': 'var(--c-tertiary-container)',
+              'light-on-tertiary-container': 'var(--c-on-tertiary-container)',
+              'light-error': 'var(--c-error)',
+              'light-on-error': 'var(--c-on-error)',
+              'light-error-container': 'var(--c-error-container)',
+              'light-on-error-container': 'var(--c-on-error-container)',
+              'light-background': 'var(--c-background)',
+              'light-on-background': 'var(--c-on-background)',
+              'light-surface': 'var(--c-surface)',
+              'light-surface-dim': 'var(--c-surface-dim)',
+              'light-surface-bright': 'var(--c-surface-bright)',
+              'light-surface-container-lowest': 'var(--c-surface-lowest)',
+              'light-surface-container-low': 'var(--c-surface-low)',
+              'light-surface-container': 'var(--c-surface-container)',
+              'light-surface-container-high': 'var(--c-surface-high)',
+              'light-surface-container-highest': 'var(--c-surface-highest)',
+              'light-on-surface': 'var(--c-on-surface)',
+              'light-surface-variant': 'var(--c-surface-variant)',
+              'light-on-surface-variant': 'var(--c-on-surface-variant)',
+              'light-outline': 'var(--c-outline)',
+              'light-outline-variant': 'var(--c-outline-variant)',
+              'light-inverse-surface': 'var(--c-inverse-surface)',
+              'light-inverse-on-surface': 'var(--c-inverse-on-surface)',
+              'light-inverse-primary': 'var(--c-inverse-primary)',
             },
             borderRadius: {
               sm: '4px',
@@ -99,6 +99,83 @@
     </script>
     <link href="https://fonts.googleapis.com/css2?family=Alata&family=Instrument+Sans:wght@400;500;600;700&family=Spline+Sans+Mono:wght@400;500&display=swap" rel="stylesheet" />
     <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet" />
+    <style>
+      :root {
+        --c-primary: #3B5249;
+        --c-on-primary: #FFFFFF;
+        --c-primary-container: #2C3E37;
+        --c-on-primary-container: #FFFFFF;
+        --c-secondary: #5F5E5E;
+        --c-on-secondary: #FFFFFF;
+        --c-secondary-container: #E5E2E1;
+        --c-on-secondary-container: #1C1B1B;
+        --c-tertiary: #444748;
+        --c-on-tertiary: #FFFFFF;
+        --c-tertiary-container: #E0E3E3;
+        --c-on-tertiary-container: #191C1D;
+        --c-error: #BA1A1A;
+        --c-on-error: #FFFFFF;
+        --c-error-container: #FFDAD6;
+        --c-on-error-container: #93000A;
+        --c-background: #F7F5F3;
+        --c-on-background: #1C1B1B;
+        --c-surface: #F7F5F3;
+        --c-surface-dim: #DDD9D8;
+        --c-surface-bright: #FFFFFF;
+        --c-surface-lowest: #FFFFFF;
+        --c-surface-low: #F3F0EF;
+        --c-surface-container: #EBE7E7;
+        --c-surface-high: #E5E2E1;
+        --c-surface-highest: #DDD9D8;
+        --c-on-surface: #1C1B1B;
+        --c-surface-variant: #E0E3E3;
+        --c-on-surface-variant: #5B5F60;
+        --c-outline: #747878;
+        --c-outline-variant: #C4C7C7;
+        --c-inverse-surface: #313030;
+        --c-inverse-on-surface: #F4F0EF;
+        --c-inverse-primary: #C8C6C5;
+      }
+      html.dark {
+        --c-primary: #C5D5CC;
+        --c-on-primary: #1A2822;
+        --c-primary-container: #8FA89C;
+        --c-on-primary-container: #102019;
+        --c-secondary: #C9C6C5;
+        --c-on-secondary: #1C1B1B;
+        --c-secondary-container: #3A3938;
+        --c-on-secondary-container: #E7E4E3;
+        --c-tertiary: #C4C7C7;
+        --c-on-tertiary: #191C1D;
+        --c-tertiary-container: #333637;
+        --c-on-tertiary-container: #E0E3E3;
+        --c-error: #FFB4AB;
+        --c-on-error: #690005;
+        --c-error-container: #93000A;
+        --c-on-error-container: #FFDAD6;
+        --c-background: #141C19;
+        --c-on-background: #E7EEEA;
+        --c-surface: #141C19;
+        --c-surface-dim: #101714;
+        --c-surface-bright: #24302B;
+        --c-surface-lowest: #101714;
+        --c-surface-low: #1C2622;
+        --c-surface-container: #26312C;
+        --c-surface-high: #31403A;
+        --c-surface-highest: #3C4C45;
+        --c-on-surface: #E7EEEA;
+        --c-surface-variant: #31403A;
+        --c-on-surface-variant: #B7C4BD;
+        --c-outline: #8A9A93;
+        --c-outline-variant: #3D4C46;
+        --c-inverse-surface: #E7EEEA;
+        --c-inverse-on-surface: #1A2420;
+        --c-inverse-primary: #3B5249;
+      }
+    </style>
+    <script>
+      if (localStorage.getItem("lectio_theme") === "dark") document.documentElement.classList.add("dark");
+    </script>
     <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
   </head>
   <body class="bg-light-surface text-light-on-surface font-body antialiased selection:bg-light-primary selection:text-light-on-primary">

@@ -30,6 +30,19 @@
     radial-gradient(64% 52% at 52% 88%, rgba(148, 175, 165, 0.14) 0%, rgba(148, 175, 165, 0) 70%);
 }
 
+html.dark .shader-fallback-sage,
+html.dark .shader-fallback-sage-subtle {
+  background-color: #141C19;
+  background-image:
+    radial-gradient(62% 58% at 18% 22%, rgba(90, 120, 108, 0.28) 0%, rgba(90, 120, 108, 0) 68%),
+    radial-gradient(58% 60% at 84% 24%, rgba(60, 80, 72, 0.34) 0%, rgba(60, 80, 72, 0) 68%),
+    radial-gradient(64% 52% at 52% 88%, rgba(40, 60, 52, 0.4) 0%, rgba(40, 60, 52, 0) 70%);
+}
+
+html.dark .paper-wash {
+  display: none;
+}
+
 .nav-scroll::-webkit-scrollbar {
   width: 4px;
 }
@@ -52,4 +65,33 @@
 
 .step-enter {
   animation: lectioStepIn 200ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+/* Champs de la configuration : puits arrondis, pas de rectangle de formulaire. */
+input.setup-field,
+select.setup-field {
+  -webkit-appearance: none;
+  appearance: none;
+  border: 0 !important;
+  border-radius: 9999px !important;
+  background-color: var(--c-surface-low);
+  box-shadow: inset 0 0 0 1px var(--c-outline-variant);
+  height: 2.75rem;
+  padding: 0 1.05rem;
+  color: var(--c-on-surface);
+}
+
+select.setup-field {
+  padding-right: 2.4rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M4 6.2 8 10l4-3.8' stroke='%235B5F60' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.95rem center;
+  background-size: 0.95rem;
+}
+
+input.setup-field:focus,
+select.setup-field:focus {
+  outline: none;
+  background-color: var(--c-surface-lowest);
+  box-shadow: inset 0 0 0 1.5px var(--c-primary);
 }
