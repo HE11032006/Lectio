@@ -10,3 +10,7 @@ skills-lock.json
 
 # Notes d'architecture privees (entre l'utilisateur et l'IA)
 docs/adr/
+
+target/
+pdfium/
+SurfSense/

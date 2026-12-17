@@ -197,28 +197,6 @@ fn llm_config_from_store(store: &Store, chat_override: Option<String>) -> LocalL
     config
 }
 
-fn resolve_llm_config(
-    app: &AppHandle,
-    base_url: Option<String>,
-    chat_override: Option<String>,
-) -> LocalLlmConfig {
-    let mut config = LocalLlmConfig::default();
-    if let Ok(path) = database_path(app) {
-        if let Ok(store) = Store::open(&path) {
-            if let Ok(settings) = store.get_settings() {
-                apply_llm_settings(&mut config, &settings);
-            }
-        }
-    }
-    if let Some(url) = base_url.filter(|value| !value.trim().is_empty()) {
-        config.base_url = url.trim().trim_end_matches('/').to_owned();
-    }
-    if let Some(model) = chat_override.filter(|value| !value.trim().is_empty()) {
-        config.chat_model = model;
-    }
-    config
-}
-
 fn index_document_embeddings(store: &mut Store, doc_id: DocumentId) -> Result<usize, String> {
     let config = llm_config_from_store(store, None);
     let llm = LocalLlmClient::new(config.clone());

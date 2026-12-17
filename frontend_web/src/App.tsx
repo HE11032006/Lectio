@@ -1412,6 +1412,13 @@ function WorkspaceScreen({
   const [messages, setMessages] = useState<Message[]>([]);
   const [streamingText, setStreamingText] = useState("");
   const [loading, setLoading] = useState(false);
+  // Auto-scroll du flux des messages uniquement
+  useEffect(() => {
+    const node = document.getElementById("messages-container");
+    if (!node) return;
+    node.scrollTop = node.scrollHeight;
+  }, [messages, streamingText, loading]);
+
   const [notes, setNotes] = useState<NoteItem[]>([]);
   const [studioLoading, setStudioLoading] = useState(false);
   const [studioAlert, setStudioAlert] = useState<{ label: string; tab: SettingsTabKey } | null>(null);
@@ -1501,19 +1508,22 @@ function WorkspaceScreen({
       ...prev,
       { id: -Date.now(), sessionId, role: "user", content: trimmed, createdAt: Date.now(), citations: [] },
     ]);
-    try {
-      const assistantMsg = await invoke<Message>("ask_document", {
-        sessionId,
-        documentIds: selectedIds,
-        question: trimmed,
-        chatModel,
-        effort: opts?.effort ?? effort,
+    // ask_document pousse les tokens via l'event "chat-stream" ; on recharge l'historique à la fin
+    void invoke<Message>("ask_document", {
+      sessionId,
+      documentIds: selectedIds,
+      question: trimmed,
+      chatModel,
+      effort: opts?.effort ?? effort,
+    })
+      .then(() => invoke<Message[]>("get_session_messages", { sessionId }))
+      .then((history) => {
+        setMessages(history.length > 0 ? history : []);
+        setLoading(false);
+      })
+      .catch(() => {
+        setLoading(false);
       });
-      const history = await invoke<Message[]>("get_session_messages", { sessionId });
-      setMessages(history.length > 0 ? history : [assistantMsg]);
-    } finally {
-      setLoading(false);
-    }
   };
 
   const selectSession = async (s: Session) => {
@@ -1724,33 +1734,7 @@ function WorkspaceScreen({
                 </button>
               </div>
 
-              <div className="px-gutter-sm pt-gutter-sm">
-                <div className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-sm flex flex-col gap-gutter-sm">
-                  <input
-                    type="text"
-                    aria-label="Rechercher de nouvelles sources"
-                    placeholder="Rechercher de nouvelles sources"
-                    className="w-full border-0 bg-transparent p-0 font-body text-body-md text-light-on-surface placeholder:text-light-on-surface-variant focus:ring-0 focus:outline-none"
-                  />
-                  <div className="flex items-center justify-between gap-gutter-xs">
-                    <div className="flex items-center gap-gutter-xs">
-                      <button type="button" className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-light-surface-container text-light-on-surface font-label text-label-sm hover:bg-light-surface-container-high transition-colors duration-state-change ease-state-change">
-                        <span className="material-symbols-outlined text-body-md" aria-hidden="true">language</span>
-                        <span>Web</span>
-                        <span className="material-symbols-outlined text-body-md" aria-hidden="true">expand_more</span>
-                      </button>
-                      <button type="button" className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-light-surface-container text-light-on-surface font-label text-label-sm hover:bg-light-surface-container-high transition-colors duration-state-change ease-state-change">
-                        <span className="material-symbols-outlined text-body-md" aria-hidden="true">manage_search</span>
-                        <span>Fast Research</span>
-                        <span className="material-symbols-outlined text-body-md" aria-hidden="true">expand_more</span>
-                      </button>
-                    </div>
-                    <button type="button" aria-label="Lancer la recherche de sources" className="inline-flex items-center justify-center w-8 h-8 rounded-DEFAULT text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change shrink-0">
-                      <span className="material-symbols-outlined text-body-md" aria-hidden="true">arrow_forward</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
+              
 
               <div className="px-gutter-md pt-gutter-md pb-gutter-xs flex items-center justify-between">
                 <button type="button" aria-label="Filtrer les sources" className="inline-flex items-center justify-center w-8 h-8 rounded-DEFAULT text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change">
@@ -1935,8 +1919,8 @@ function WorkspaceScreen({
             )}
           </div>
 
-          <div className="flex-1 px-gutter-xl py-gutter-lg flex flex-col gap-gutter-xl max-w-4xl w-full mx-auto overflow-y-auto">
-            {messages.length > 0 ? (
+          <div id="messages-container" className="flex-1 px-gutter-xl py-gutter-lg flex flex-col gap-gutter-xl max-w-4xl w-full mx-auto overflow-y-auto">
+            {messages.length === 0 && !loading ? (
               <>
                 {messages.map((msg) =>
                   msg.role === "user" ? (
