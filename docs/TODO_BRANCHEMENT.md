@@ -26,7 +26,7 @@ Actuellement, les valeurs sont stockées en état React ou `localStorage`. Il fa
   - Brancher *Supprimer* avec confirmation avant suppression réelle (`delete_document`).
   - Brancher *Modifier le nom* sur `rename_document` (déjà prêt côté Tauri).
   - Ajouter l’action *Réindexer les vecteurs* (`reindex_document_vectors`) dans le menu de la carte si besoin.
-- [ ] **Suppression des données de démo** : une fois l’onboarding terminé, afficher un état vide propre avec bouton d’import si la bibliothèque est vide (ou garder un mode démo explicite).
+- [x] **Suppression des données de démo** : une fois l’onboarding terminé, afficher un état vide propre avec bouton d’import si la bibliothèque est vide (ou garder un mode démo explicite).
 
 ---
 

@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "Lectio — Réviser hors ligne",
+        "title": "Lectio",
         "width": 1280,
         "height": 820,
         "minWidth": 1024,
