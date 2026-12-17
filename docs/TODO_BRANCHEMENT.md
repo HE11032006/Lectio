@@ -12,17 +12,17 @@ Ce document résume tout ce qui reste à connecter entre le frontend (`frontend_
 
 ## 2. Écran 2 — Configuration initiale (`InitialSetupScreen`)
 Actuellement, les valeurs sont stockées en état React ou `localStorage`. Il faut les persister côté Rust (table `settings` dans SQLite ou fichier `config.json` dans `app_local_data_dir`) :
-- [ ] **Sélecteurs de dossiers réels** : brancher les boutons *Changer* (`library_dir` et `models_dir`) sur `open({ directory: true })` de `@tauri-apps/plugin-dialog`, et utiliser `library_dir` dans `import_pdf` / `Store::open`.
-- [ ] **Détection des modèles déjà présents sur le PC** : ajouter une commande Tauri `list_local_models` qui interroge Ollama (`GET http://127.0.0.1:11434/api/tags`) et/ou scanne `models_dir` pour lister les modèles réellement installés.
-- [ ] **Téléchargement de modèles** : ajouter une commande Tauri `pull_local_model` (`POST http://127.0.0.1:11434/api/pull` en streaming) pour télécharger le modèle de chat + le modèle d’embedding choisis, avec barre de progression.
+- [x] **Sélecteurs de dossiers réels** : brancher les boutons *Changer* (`library_dir` et `models_dir`) sur `open({ directory: true })` de `@tauri-apps/plugin-dialog`, et utiliser `library_dir` dans `import_pdf` / `Store::open`.
+- [x] **Détection des modèles déjà présents sur le PC** : ajouter une commande Tauri `list_local_models` qui interroge Ollama (`GET http://127.0.0.1:11434/api/tags`) et/ou scanne `models_dir` pour lister les modèles réellement installés.
+- [x] **Téléchargement de modèles** : ajouter une commande Tauri `pull_local_model` (`POST http://127.0.0.1:11434/api/pull` en streaming) pour télécharger le modèle de chat + le modèle d’embedding choisis, avec barre de progression.
 - [ ] **Modules optionnels (OCR & Studio Audio/Vidéo)** : relier les choix à `check_capabilities` et proposer l’installation ou l’activation guidée de Tesseract / Whisper + FFmpeg.
 - [ ] **Profil & Thème** : persister `username`, `check_updates` et implémenter le vrai **mode sombre** (classes `dark:` Tailwind + tokens `dark-*` dans `index.html`).
 
 ---
 
 ## 3. Écran 3 — Mes notebooks (`NotebooksScreen`)
-- [ ] **Persistance des icônes / emojis** : stocker l’icône ou l’emoji choisi par `document_id` en base SQLite (colonne `icon` dans `documents`) au lieu de `localStorage` seul.
-- [ ] **Menu `...` sur les cartes** :
+- [x] **Persistance des icônes / emojis** : stocker l’icône ou l’emoji choisi par `document_id` en base SQLite (colonne `icon` dans `documents`) au lieu de `localStorage` seul.
+- [x] **Menu `...` sur les cartes** :
   - Brancher *Supprimer* avec confirmation avant suppression réelle (`delete_document`).
   - Brancher *Modifier le nom* sur `rename_document` (déjà prêt côté Tauri).
   - Ajouter l’action *Réindexer les vecteurs* (`reindex_document_vectors`) dans le menu de la carte si besoin.
@@ -31,40 +31,40 @@ Actuellement, les valeurs sont stockées en état React ou `localStorage`. Il fa
 ---
 
 ## 4. Écran 4 — Chat & Espace de travail (`WorkspaceScreen` + `PromptInputBox`)
-- [ ] **Menu déroulant des modèles dans le chat** :
+- [x] **Menu déroulant des modèles dans le chat** :
   - Actuellement, cliquer sur `qwen2.5:3b` dans `PromptInputBox` ouvre les Paramètres.
   - **À faire** : ouvrir un **popover/liste déroulante directement au-dessus du bouton** affichant les modèles locaux détectés sur le PC (via `list_local_models`) pour changer de modèle en 1 clic sans quitter le chat.
-- [ ] **Titre du chat éditable** :
+- [x] **Titre du chat éditable** :
   - Quand l’utilisateur modifie le titre en haut du chat, appeler la commande Tauri `rename_session` (à exposer depuis `Store::rename_session`).
-- [ ] **Gestion des sessions dans la barre latérale gauche (`Chats`)** :
+- [x] **Gestion des sessions dans la barre latérale gauche (`Chats`)** :
   - Brancher le bouton *Nouveau chat* (`create_session`), le changement de session (`get_session_messages`), et la suppression d’une session (`delete_session`).
-- [ ] **Bouton `Créer une note` (colonne gauche)** :
+- [x] **Bouton `Créer une note` (colonne gauche)** :
   - Ouvrir une modale de saisie reliée à `create_note` et rafraîchir la liste des artefacts à droite.
 - [ ] **Recherche de sources & Dictée vocale** :
   - Brancher la barre *Rechercher de nouvelles sources* (filtre local des sources ou recherche rapide).
   - Brancher le bouton micro de `PromptInputBox` sur une transcription locale (Whisper) quand disponible.
-- [ ] **Options du `PromptInputBox`** :
+- [x] **Options du `PromptInputBox`** :
   - Brancher le sélecteur **Effort** (`Rapide`, `Équilibré`, `Approfondi`) sur `ask_document` (ajuster `top_k` du reranker et longueur de contexte/réponse).
   - Brancher le toggle **Web** (ou le désactiver clairement tant que le mode hors ligne strict est actif).
-- [ ] **Aperçu des pages citées** :
+- [x] **Aperçu des pages citées** :
   - Ajouter `document_id` dans `CitationDto` / `CitationRecord` pour que, en mode **multi-sources**, le clic sur une citation ouvre la bonne page du **bon PDF** dans le panneau droit (avec le bouton *Retour* vers Studio déjà en place).
 
 ---
 
 ## 5. Panneau Studio (Droite du Workspace)
 Les outils affichés sont : **Word**, **PDF**, **Carte mentale**, **Fiches**, **Quiz**, **Podcast**.
-- [ ] **Quiz** : rendre le QCM interactif (cliquer sur A/B/C/D pour vérifier la réponse et voir la page source).
-- [ ] **Fiches** : affichage structuré (cartes recto/verso ou synthèse Markdown propre) + bouton Copier / Exporter.
-- [ ] **Carte mentale** : rendu visuel arborescent (liste indentée interactive ou graphe léger).
+- [x] **Quiz** : rendre le QCM interactif (cliquer sur A/B/C/D pour vérifier la réponse et voir la page source).
+- [x] **Fiches** : affichage structuré (cartes recto/verso ou synthèse Markdown propre) + bouton Copier / Exporter.
+- [x] **Carte mentale** : rendu visuel arborescent (liste indentée interactive ou graphe léger).
 - [ ] **Word** : export réel au format `.docx` (ou via LibreOffice si configuré dans Paramètres → Office).
 - [ ] **PDF** : export réel d’une synthèse ou d’un quiz en PDF local.
 - [ ] **Podcast (Studio Audio / Vidéo)** : génération de script dialogue + synthèse vocale locale (TTS) / Whisper, activée uniquement si les modèles compatibles sont détectés.
-- [ ] **Gestion des artefacts** : permettre de supprimer ou ouvrir en grand un artefact sauvegardé dans la section *Artefacts* (sous le séparateur pointillé).
+- [x] **Gestion des artefacts** : permettre de supprimer ou ouvrir en grand un artefact sauvegardé dans la section *Artefacts* (sous le séparateur pointillé).
 
 ---
 
 ## 6. Écran 5 — Paramètres (`SettingsDialog`)
-- [ ] **Persister tous les onglets** en base/config locale :
+- [x] **Persister tous les onglets** en base/config locale :
   - *Général* : langue, écran d’ouverture, aperçu automatique au clic sur citation, vérification des mises à jour.
   - *Apparence* : activer réellement le thème **Clair / Sombre** sur toute l’app et la densité d’affichage.
   - *Nom & Profil* : sauvegarder le nom localement.
