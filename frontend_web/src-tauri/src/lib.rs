@@ -9,10 +9,10 @@ use std::{
 
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use core_rag::{
-    assess_retrieval_confidence, ingest_pdf, rerank_hits, CitationRecord, DocumentId,
-    LocalLlmClient, LocalLlmConfig, LocalModelInfo, MessageRecord, MessageRole, NoteKind,
-    NoteRecord, PageNumber, PdfBackend, PdfiumBackend, RetrievalConfidence, SearchHit, SessionId,
-    SessionRecord, Store, StudioKind, TesseractOcr,
+    assess_retrieval_confidence, ingest_pdf_in_workspace, rerank_hits, CitationRecord,
+    DocumentId, LocalLlmClient, LocalLlmConfig, LocalModelInfo, MessageRecord, MessageRole,
+    NoteKind, NoteRecord, PageNumber, PdfBackend, PdfiumBackend, RetrievalConfidence, SearchHit,
+    SessionId, SessionRecord, Store, StudioKind, TesseractOcr,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -210,9 +210,6 @@ fn index_document_embeddings(store: &mut Store, doc_id: DocumentId) -> Result<us
     let index_record = store
         .set_active_embedding_spec(&spec_json, "chunk_embeddings")
         .map_err(|error| error.to_string())?;
-    store
-        .set_document_embedding_index(doc_id, index_record.id)
-        .map_err(|error| error.to_string())?;
     let chunks = store
         .document_chunks(doc_id, 500)
         .map_err(|error| error.to_string())?;
@@ -228,9 +225,13 @@ fn index_document_embeddings(store: &mut Store, doc_id: DocumentId) -> Result<us
             .collect();
         total += pairs.len();
         store
-            .upsert_chunk_embeddings(&config.embed_model, &pairs)
+            .upsert_chunk_embeddings(&config.embed_model, Some(index_record.id), &pairs)
             .map_err(|error| error.to_string())?;
     }
+
+    store
+        .set_document_embedding_index(doc_id, index_record.id)
+        .map_err(|error| error.to_string())?;
 
     Ok(total)
 }
@@ -255,14 +256,25 @@ fn list_library_documents(app: AppHandle) -> Result<Vec<LibraryDocument>, String
         })
 }
 
-/// Imports a PDF atomically into the local library and indexes its text (and vectors if Ollama is running).
+/// Imports a PDF atomically into the selected workspace (default 1) and indexes its text
+/// (and vectors if Ollama is running).
 #[tauri::command]
-fn import_pdf(app: AppHandle, path: String) -> Result<LibraryDocument, String> {
+fn import_pdf(
+    app: AppHandle,
+    path: String,
+    workspace_id: Option<i64>,
+) -> Result<LibraryDocument, String> {
     let lib_dir = data_dir(&app)?;
     let mut store = Store::open(lib_dir.join("textocr.db")).map_err(|error| error.to_string())?;
     let backend = PdfiumBackend::new();
-    let report = ingest_pdf(&mut store, &backend, &PathBuf::from(path), &lib_dir)
-        .map_err(|error| error.to_string())?;
+    let report = ingest_pdf_in_workspace(
+        &mut store,
+        &backend,
+        &PathBuf::from(path),
+        &lib_dir,
+        workspace_id.unwrap_or(1),
+    )
+    .map_err(|error| error.to_string())?;
 
     let _ = index_document_embeddings(&mut store, report.document_id);
 
@@ -356,13 +368,17 @@ fn rename_workspace(app: AppHandle, workspace_id: i64, name: String) -> Result<(
     store.rename_workspace(workspace_id, &name).map_err(|error| error.to_string())
 }
 
-/// Deletes a workspace, its documents, and their managed files.
+/// Deletes a workspace, its documents, their managed files, and the workspace managed folder.
 #[tauri::command]
 fn delete_workspace(app: AppHandle, workspace_id: i64) -> Result<(), String> {
     let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
     let paths = store.delete_workspace(workspace_id).map_err(|error| error.to_string())?;
     for path in paths {
         let _ = fs::remove_file(path);
+    }
+    let workspace_root = data_dir(&app)?.join("workspaces").join(workspace_id.to_string());
+    if workspace_root.exists() {
+        let _ = fs::remove_dir_all(workspace_root);
     }
     Ok(())
 }
