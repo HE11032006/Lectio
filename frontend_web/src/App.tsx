@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ReactNode,
 } from "react";
 import { SageShaderBg } from "./components/SageShaderBg";
 import { StudioArtifactView } from "./components/StudioGraphics";
@@ -20,6 +21,7 @@ import "./App.css";
 type View = "welcome" | "setup" | "library" | "workspace";
 type Layout = "grid" | "list";
 type LibraryDocument = { id: number; title: string; pageCount: number; icon?: string | null };
+type Workspace = { id: number; name: string; createdAt: number; updatedAt: number };
 type Citation = {
   chunkId: number;
   documentId?: number | null;
@@ -61,6 +63,16 @@ type CitationContextValue = {
 };
 
 const CitationContext = createContext<CitationContextValue | null>(null);
+
+function CitationProvider({
+  citations,
+  onOpen,
+  children,
+}: CitationContextValue & { children: ReactNode }) {
+  return (
+    <CitationContext.Provider value={{ citations, onOpen }}>{children}</CitationContext.Provider>
+  );
+}
 
 /** Rend les jetons `[citation:<chunk_id>]` du texte comme des puces cliquables vers la page source. */
 function CitationAwareText({
@@ -140,6 +152,18 @@ function composedThread(persisted: Message[], pair: LivePair | null): Message[] 
   return [...persisted.filter((m) => !replaced.has(m.id)), ...pair];
 }
 
+function formatRelativeTime(createdAt: number): string {
+  const diffSeconds = Math.max(0, Math.round((Date.now() - createdAt) / 1000));
+  if (diffSeconds < 60) return "à l'instant";
+  const minutes = Math.floor(diffSeconds / 60);
+  if (minutes < 60) return `il y a ${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `il y a ${hours} h`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `il y a ${days} j`;
+  return new Date(createdAt).toLocaleDateString("fr-FR");
+}
+
 function MessageActions({ content, createdAt }: { content: string; createdAt: number }) {
   const [copied, setCopied] = useState(false);
   const date = createdAt > 0 ? new Date(createdAt) : null;
@@ -160,15 +184,15 @@ function MessageActions({ content, createdAt }: { content: string; createdAt: nu
         </span>
       </button>
       {date && (
-        <span className="font-label text-label-sm">
-          {date.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}
+        <span className="font-label text-label-sm" title={date.toLocaleString("fr-FR")}>
+          {formatRelativeTime(createdAt)}
         </span>
       )}
     </span>
   );
 }
 
-function UserMessageBubble({ msg }: { msg: Message }) {
+function UserMessage({ msg }: { msg: Message }) {
   return (
     <div className="flex justify-end">
       <div className="max-w-md px-gutter-md py-2.5 rounded-lg bg-light-primary text-light-on-primary">
@@ -178,7 +202,7 @@ function UserMessageBubble({ msg }: { msg: Message }) {
   );
 }
 
-function AssistantMessageBubble({
+function AssistantMessage({
   msg,
   documentTitle,
   onOpen,
@@ -188,7 +212,7 @@ function AssistantMessageBubble({
   onOpen: (pageNo: number, documentId?: number | null, chunkId?: number) => void;
 }) {
   return (
-    <CitationContext.Provider value={{ citations: msg.citations, onOpen }}>
+    <CitationProvider citations={msg.citations} onOpen={onOpen}>
       <article aria-label="Réponse de Lectio" className="flex flex-col gap-gutter-md">
         <p className="font-body text-body-lg text-light-on-surface text-pretty whitespace-pre-wrap">
           <CitationAwareText content={msg.content} />
@@ -215,7 +239,7 @@ function AssistantMessageBubble({
         )}
         <MessageActions content={msg.content} createdAt={msg.createdAt} />
       </article>
-    </CitationContext.Provider>
+    </CitationProvider>
   );
 }
 
@@ -227,6 +251,84 @@ function ThreadWelcome() {
       <p className="font-body text-body-md text-light-on-surface-variant max-w-md text-pretty">
         Pose une question sur tes sources pour démarrer la conversation.
       </p>
+    </div>
+  );
+}
+
+function ChatViewport({
+  messages,
+  loading,
+  livePair,
+  documentTitle,
+  onOpen,
+  retryQuestion,
+  lastAssistantMessage,
+  onRetry,
+}: {
+  messages: Message[];
+  loading: boolean;
+  livePair: LivePair | null;
+  documentTitle: string;
+  onOpen: (pageNo: number, documentId?: number | null, chunkId?: number) => void;
+  retryQuestion: string | undefined;
+  lastAssistantMessage: Message | undefined;
+  onRetry: (question: string, assistantId: number) => void;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const node = containerRef.current;
+    if (!node) return;
+    node.scrollTop = node.scrollHeight;
+  }, [messages, loading, livePair]);
+
+  return (
+    <div
+      id="messages-container"
+      ref={containerRef}
+      className="flex-1 px-gutter-xl py-gutter-lg flex flex-col gap-gutter-xl max-w-4xl w-full mx-auto overflow-y-auto"
+    >
+      {messages.length > 0 || loading ? (
+        <>
+          {messages
+            .filter((msg) => !(msg.role === "assistant" && msg.content.trim() === ""))
+            .map((msg) =>
+              msg.role === "user" ? (
+                <UserMessage key={msg.id} msg={msg} />
+              ) : (
+                <AssistantMessage
+                  key={msg.id}
+                  msg={msg}
+                  documentTitle={documentTitle}
+                  onOpen={onOpen}
+                />
+              )
+            )}
+          {loading && (!livePair || livePair[1].content.trim() === "") && (
+            <article aria-label="Réponse de Lectio" className="flex flex-col gap-gutter-md">
+              <p className="font-body text-body-lg text-light-on-surface text-pretty whitespace-pre-wrap">
+                Recherche dans vos sources…
+              </p>
+            </article>
+          )}
+          {retryQuestion && lastAssistantMessage && (
+            <div className="flex items-center gap-gutter-sm">
+              <span className="font-body text-body-md text-light-on-surface-variant">
+                Réponse interrompue.
+              </span>
+              <button
+                type="button"
+                onClick={() => onRetry(retryQuestion, lastAssistantMessage.id)}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm hover:bg-light-primary-container transition-colors"
+              >
+                <span className="material-symbols-outlined text-[16px]">refresh</span>
+                Réessayer
+              </button>
+            </div>
+          )}
+        </>
+      ) : (
+        <ThreadWelcome />
+      )}
     </div>
   );
 }
@@ -305,6 +407,10 @@ function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTabKey>("general");
   const [documents, setDocuments] = useState<LibraryDocument[]>([]);
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([
+    { id: 1, name: "Bibliothèque par défaut", createdAt: 0, updatedAt: 0 },
+  ]);
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState(1);
   const [activeDoc, setActiveDoc] = useState<LibraryDocument | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [chatModel, setChatModel] = useState<string>(
@@ -396,7 +502,25 @@ function App() {
         if (saved.theme === "dark" || saved.theme === "light") setTheme(saved.theme);
       })
       .catch(() => undefined);
+    void invoke<Workspace[]>("list_workspaces")
+      .then((list) => {
+        if (list.length === 0) return;
+        setWorkspaces(list);
+        setActiveWorkspaceId((prev) => (list.some((w) => w.id === prev) ? prev : list[0].id));
+      })
+      .catch(() => undefined);
   }, []);
+
+  const handleCreateWorkspace = async (name: string) => {
+    if (!isTauri()) return;
+    try {
+      const created = await invoke<Workspace>("create_workspace", { name });
+      setWorkspaces((prev) => [...prev, created]);
+      setActiveWorkspaceId(created.id);
+    } catch (err) {
+      setStatusError(String(err));
+    }
+  };
 
   const handleSetDocumentIcon = async (id: number, icon: string) => {
     if (!isTauri()) return;
@@ -452,7 +576,10 @@ function App() {
       });
       if (!selected || Array.isArray(selected)) return;
       setStatusError(null);
-      const doc = await invoke<LibraryDocument>("import_pdf", { path: selected });
+      const doc = await invoke<LibraryDocument>("import_pdf", {
+        path: selected,
+        workspaceId: activeWorkspaceId,
+      });
       refreshDocuments();
       setActiveDoc(doc);
       setView("workspace");
@@ -521,6 +648,10 @@ function App() {
         <WorkspaceScreen
           activeDoc={activeDoc}
           documents={documents}
+          workspaces={workspaces}
+          activeWorkspaceId={activeWorkspaceId}
+          onWorkspaceChange={setActiveWorkspaceId}
+          onCreateWorkspace={(name) => void handleCreateWorkspace(name)}
           chatModel={chatModel}
           availableModels={availableModels}
           onModelChange={updateChatModel}
@@ -1626,6 +1757,10 @@ function NotebooksScreen({
 function WorkspaceScreen({
   activeDoc,
   documents,
+  workspaces,
+  activeWorkspaceId,
+  onWorkspaceChange,
+  onCreateWorkspace,
   chatModel,
   availableModels,
   onModelChange,
@@ -1636,6 +1771,10 @@ function WorkspaceScreen({
 }: {
   activeDoc: LibraryDocument | null;
   documents: LibraryDocument[];
+  workspaces: Workspace[];
+  activeWorkspaceId: number;
+  onWorkspaceChange: (id: number) => void;
+  onCreateWorkspace: (name: string) => void;
   chatModel: string;
   availableModels: string[];
   onModelChange: (model: string) => void;
@@ -1648,6 +1787,8 @@ function WorkspaceScreen({
   const [effort, setEffort] = useState<ReasoningEffort>("Équilibré");
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
+  const [creatingWorkspace, setCreatingWorkspace] = useState(false);
+  const [workspaceName, setWorkspaceName] = useState("");
   const [sessions, setSessions] = useState<Session[]>([]);
   const [sessionId, setSessionId] = useState<number | null>(null);
   const [chatTitle, setChatTitle] = useState<string>(
@@ -1655,7 +1796,6 @@ function WorkspaceScreen({
   );
   const [editingTitle, setEditingTitle] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
-  const [citationCatalog, setCitationCatalog] = useState<Citation[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [_activeRun, setActiveRun] = useState<{ sessionId: number; lastSeq: number } | null>(null);
   const livePair = useSyncExternalStore(
@@ -1668,12 +1808,7 @@ function WorkspaceScreen({
     [messages, livePair]
   );
   const isRunning = livePair !== null;
-  // Auto-scroll du flux des messages uniquement
-  useEffect(() => {
-    const node = document.getElementById("messages-container");
-    if (!node) return;
-    node.scrollTop = node.scrollHeight;
-  }, [displayMessages, loading]);
+  const busy = loading || isRunning;
 
   const [notes, setNotes] = useState<NoteItem[]>([]);
   const [studioLoading, setStudioLoading] = useState(false);
@@ -1723,6 +1858,7 @@ function WorkspaceScreen({
     let cancelled = false;
     async function initWorkspace() {
       if (!activeDoc) return;
+      liveRunStore.setPair(null);
       let list = await invoke<Session[]>("list_sessions", { documentId: activeDoc.id });
       if (list.length === 0) {
         const created = await invoke<Session>("create_session", {
@@ -1767,7 +1903,6 @@ function WorkspaceScreen({
           liveRunStore.appendAssistant(frame.payload.text);
           break;
         case "citations":
-          setCitationCatalog(frame.payload.items);
           if (liveRunStore.pair) {
             const [user, assistant] = liveRunStore.pair;
             liveRunStore.setPair([user, { ...assistant, citations: frame.payload.items }]);
@@ -1811,7 +1946,22 @@ function WorkspaceScreen({
       sessionId,
       after: 0,
     })
-      .then((frames) => {
+      .then(async (frames) => {
+        if (frames.length === 0) return;
+        // Après rechargement le pair optimiste est vide : on le reconstruit depuis
+        // l'historique persisté avant d'appliquer les frames rejouées.
+        if (!liveRunStore.pair) {
+          try {
+            const history = await invoke<Message[]>("get_session_messages", { sessionId });
+            const lastUser = [...history].reverse().find((m) => m.role === "user");
+            const lastAssistant = [...history].reverse().find((m) => m.role === "assistant");
+            if (lastUser && lastAssistant && !liveRunStore.pair) {
+              liveRunStore.setPair([lastUser, lastAssistant]);
+            }
+          } catch {
+            // Les frames rejouées s'appliquent quand même à l'historique persisté.
+          }
+        }
         for (const [seq, frame] of frames) applyFrame(seq, frame);
       })
       .catch(() => undefined);
@@ -1827,7 +1977,7 @@ function WorkspaceScreen({
     retryOf?: number | null
   ) => {
     const trimmed = (textArg ?? question).trim();
-    if (!trimmed || !isTauri() || selectedIds.length === 0 || sessionId === null || loading) return;
+    if (!trimmed || !isTauri() || selectedIds.length === 0 || sessionId === null || busy) return;
     setLoading(true);
     setQuestion("");
     setActiveRun(null);
@@ -1850,6 +2000,7 @@ function WorkspaceScreen({
       })
       .catch((err) => {
         console.error(err);
+        liveRunStore.setPair(null);
         setLoading(false);
       });
   };
@@ -1860,6 +2011,7 @@ function WorkspaceScreen({
   };
 
   const selectSession = async (s: Session) => {
+    liveRunStore.setPair(null);
     setSessionId(s.id);
     setChatTitle(s.title);
     if (!isTauri()) return;
@@ -1869,6 +2021,7 @@ function WorkspaceScreen({
 
   const handleNewSession = async () => {
     if (!isTauri() || !activeDoc) return;
+    liveRunStore.setPair(null);
     const created = await invoke<Session>("create_session", {
       documentId: activeDoc.id,
       title: `Session ${sessions.length + 1}`,
@@ -2136,7 +2289,7 @@ function WorkspaceScreen({
   // Dernier tour assistant resté vide = génération interrompue/échouée : retry possible.
   const lastAssistantMessage = [...messages].reverse().find((m) => m.role === "assistant");
   const retryQuestion =
-    lastAssistantMessage && lastAssistantMessage.content.trim() === "" && !loading
+    lastAssistantMessage && lastAssistantMessage.content.trim() === "" && !busy
       ? messages[messages.indexOf(lastAssistantMessage) - 1]?.content
       : undefined;
 
@@ -2209,6 +2362,61 @@ function WorkspaceScreen({
             <div className="flex flex-col">
               <div className="px-gutter-md py-gutter-sm border-b border-light-outline-variant flex items-center justify-between">
                 <h2 className="font-headline text-title-md text-light-on-surface">Sources</h2>
+              </div>
+
+              <div className="px-gutter-sm pt-gutter-sm pb-gutter-xs border-b border-light-outline-variant flex flex-col gap-gutter-xs">
+                <label htmlFor="workspace-select" className="font-label text-label-sm text-light-on-surface-variant">
+                  Espace de travail
+                </label>
+                <div className="flex items-center gap-gutter-xs">
+                  <select
+                    id="workspace-select"
+                    value={activeWorkspaceId}
+                    onChange={(e) => onWorkspaceChange(Number(e.target.value))}
+                    className="flex-1 min-w-0 px-2 py-1.5 rounded-DEFAULT bg-light-surface-container-lowest border border-light-outline-variant font-body text-body-md text-light-on-surface"
+                  >
+                    {workspaces.map((workspace) => (
+                      <option key={workspace.id} value={workspace.id}>
+                        {workspace.name}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    aria-label="Créer un espace de travail"
+                    onClick={() => setCreatingWorkspace((v) => !v)}
+                    className="inline-flex items-center justify-center w-8 h-8 rounded-DEFAULT border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container transition-colors"
+                  >
+                    <span className="material-symbols-outlined text-body-md" aria-hidden="true">add</span>
+                  </button>
+                </div>
+                {creatingWorkspace && (
+                  <form
+                    className="flex items-center gap-gutter-xs"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const name = workspaceName.trim();
+                      if (!name) return;
+                      onCreateWorkspace(name);
+                      setWorkspaceName("");
+                      setCreatingWorkspace(false);
+                    }}
+                  >
+                    <input
+                      type="text"
+                      value={workspaceName}
+                      onChange={(e) => setWorkspaceName(e.target.value)}
+                      placeholder="Nom du workspace"
+                      className="flex-1 min-w-0 px-2 py-1 rounded-DEFAULT bg-light-surface-container-lowest border border-light-outline-variant font-body text-body-sm text-light-on-surface"
+                    />
+                    <button
+                      type="submit"
+                      className="px-2.5 py-1 rounded-DEFAULT bg-light-primary text-light-on-primary font-label text-label-sm"
+                    >
+                      Créer
+                    </button>
+                  </form>
+                )}
               </div>
 
               <div className="px-gutter-sm pt-gutter-md grid grid-cols-2 gap-gutter-xs">
@@ -2415,54 +2623,20 @@ function WorkspaceScreen({
             )}
           </div>
 
-          <div id="messages-container" className="flex-1 px-gutter-xl py-gutter-lg flex flex-col gap-gutter-xl max-w-4xl w-full mx-auto overflow-y-auto">
-            {displayMessages.length > 0 || loading ? (
-              <>
-                {displayMessages
-                  .filter((msg) => !(msg.role === "assistant" && msg.content.trim() === ""))
-                  .map((msg) =>
-                    msg.role === "user" ? (
-                      <UserMessageBubble key={msg.id} msg={msg} />
-                    ) : (
-                      <AssistantMessageBubble
-                        key={msg.id}
-                        msg={msg}
-                        documentTitle={activeDoc?.title ?? "Document"}
-                        onOpen={(pageNo, documentId, chunkId) =>
-                          chunkId
-                            ? void openCitationPanel(chunkId, pageNo, documentId)
-                            : void openPagePreview(pageNo, documentId)
-                        }
-                      />
-                    )
-                  )}
-                {loading && (!livePair || livePair[1].content.trim() === "") && (
-                  <article aria-label="Réponse de Lectio" className="flex flex-col gap-gutter-md">
-                    <p className="font-body text-body-lg text-light-on-surface text-pretty whitespace-pre-wrap">
-                      Recherche dans vos sources…
-                    </p>
-                  </article>
-                )}
-                {retryQuestion && lastAssistantMessage && (
-                  <div className="flex items-center gap-gutter-sm">
-                    <span className="font-body text-body-md text-light-on-surface-variant">
-                      Réponse interrompue.
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => void handleSend(retryQuestion, undefined, lastAssistantMessage.id)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm hover:bg-light-primary-container transition-colors"
-                    >
-                      <span className="material-symbols-outlined text-[16px]">refresh</span>
-                      Réessayer
-                    </button>
-                  </div>
-                )}
-              </>
-            ) : (
-              <ThreadWelcome />
-            )}
-          </div>
+          <ChatViewport
+            messages={displayMessages}
+            loading={busy}
+            livePair={livePair}
+            documentTitle={activeDoc?.title ?? "Document"}
+            onOpen={(pageNo, documentId, chunkId) =>
+              chunkId
+                ? void openCitationPanel(chunkId, pageNo, documentId)
+                : void openPagePreview(pageNo, documentId)
+            }
+            retryQuestion={retryQuestion}
+            lastAssistantMessage={lastAssistantMessage}
+            onRetry={(q, assistantId) => void handleSend(q, undefined, assistantId)}
+          />
 
           {/* Bottom Question Composer (PromptInputBox) */}
           <div className="px-gutter-xl pb-gutter-md pt-gutter-sm max-w-4xl w-full mx-auto relative">
@@ -2471,7 +2645,7 @@ function WorkspaceScreen({
               onValueChange={setQuestion}
               onSend={(msg, opts) => void handleSend(msg, opts)}
               onStop={() => void handleStop()}
-              isLoading={loading}
+              isLoading={busy}
               chatModel={chatModel}
               availableModels={availableModels}
               onModelChange={onModelChange}
