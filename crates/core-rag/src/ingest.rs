@@ -28,8 +28,8 @@ pub struct IngestReport {
     pub status: DocumentStatus,
 }
 
-/// Imports a PDF atomically into `library_dir`, extracts text (with Tesseract OCR fallback
-/// on scanned/poor-text pages when available), chunks pages, and indexes in `store`.
+/// Imports a PDF atomically into `library_dir` (default workspace), extracts text (with Tesseract
+/// OCR fallback on scanned/poor-text pages when available), chunks pages, and indexes in `store`.
 ///
 /// # Errors
 ///
@@ -41,16 +41,32 @@ pub fn ingest_pdf(
     source_path: &Path,
     library_dir: &Path,
 ) -> Result<IngestReport, CoreError> {
+    ingest_pdf_in_workspace(store, backend, source_path, library_dir, 1)
+}
+
+/// Imports a PDF atomically into a specific workspace (managed under `workspaces/<id>/pdfs`).
+///
+/// # Errors
+///
+/// Returns [`CoreError`] if the workspace is unknown, reading/copying/extracting/storing fails.
+pub fn ingest_pdf_in_workspace(
+    store: &mut Store,
+    backend: &dyn PdfBackend,
+    source_path: &Path,
+    library_dir: &Path,
+    workspace_id: i64,
+) -> Result<IngestReport, CoreError> {
     let tesseract = TesseractOcr::new();
     let ocr: Option<&dyn OcrBackend> = if TesseractOcr::is_available() {
         Some(&tesseract)
     } else {
         None
     };
-    ingest_pdf_with_ocr(store, backend, ocr, source_path, library_dir)
+    ingest_pdf_with_ocr_in_workspace(store, backend, ocr, source_path, library_dir, workspace_id)
 }
 
-/// Imports a PDF atomically using an explicit optional [`OcrBackend`] for poor-text pages.
+/// Imports a PDF atomically using an explicit optional [`OcrBackend`] for poor-text pages
+/// (default workspace).
 ///
 /// # Errors
 ///
@@ -62,6 +78,22 @@ pub fn ingest_pdf_with_ocr(
     source_path: &Path,
     library_dir: &Path,
 ) -> Result<IngestReport, CoreError> {
+    ingest_pdf_with_ocr_in_workspace(store, backend, ocr, source_path, library_dir, 1)
+}
+
+/// Imports a PDF atomically into a workspace using an explicit optional [`OcrBackend`].
+///
+/// # Errors
+///
+/// Returns [`CoreError`] if the workspace is unknown, or if reading, copying, extracting, or storing fails.
+pub fn ingest_pdf_with_ocr_in_workspace(
+    store: &mut Store,
+    backend: &dyn PdfBackend,
+    ocr: Option<&dyn OcrBackend>,
+    source_path: &Path,
+    library_dir: &Path,
+    workspace_id: i64,
+) -> Result<IngestReport, CoreError> {
     if !source_path.is_file() {
         return Err(CoreError::PdfBackend(format!(
             "fichier introuvable : {}",
@@ -69,11 +101,17 @@ pub fn ingest_pdf_with_ocr(
         )));
     }
 
+    validate_pdf_extension(source_path)?;
     validate_pdf_signature(source_path)?;
+    if store.workspace(workspace_id)?.is_none() {
+        return Err(CoreError::InvalidData(format!(
+            "workspace introuvable : {workspace_id}"
+        )));
+    }
     let source_hash = hash_file_blake3(source_path)?;
 
     // Déduplication : le même contenu dans le même workspace ne crée pas de doublon.
-    if let Some(existing) = store.document_by_dedup_key(1, &source_hash)? {
+    if let Some(existing) = store.document_by_dedup_key(workspace_id, &source_hash)? {
         if !matches!(
             existing.status,
             DocumentStatus::Failed | DocumentStatus::Cancelled
@@ -91,13 +129,17 @@ pub fn ingest_pdf_with_ocr(
         }
     }
 
-    let pdfs_dir = library_dir.join("pdfs");
+    let pdfs_dir = library_dir
+        .join("workspaces")
+        .join(workspace_id.to_string())
+        .join("pdfs");
     fs::create_dir_all(&pdfs_dir)
         .map_err(|err| CoreError::PdfBackend(format!("impossible de créer {pdfs_dir:?} : {err}")))?;
 
     let managed_path = pdfs_dir.join(format!("{source_hash}.pdf"));
     let temp_path = pdfs_dir.join(format!("{source_hash}.pdf.tmp"));
 
+    let mut created_managed = false;
     if !managed_path.exists() {
         if let Err(err) = copy_streaming(source_path, &temp_path) {
             let _ = fs::remove_file(&temp_path);
@@ -111,13 +153,38 @@ pub fn ingest_pdf_with_ocr(
                 "échec de finalisation de la copie gérée : {err}"
             )));
         }
+        created_managed = true;
     }
 
-    let mut pages = backend.extract_pages(&managed_path)?;
+    let result = index_managed_pdf(
+        store,
+        backend,
+        ocr,
+        source_path,
+        &managed_path,
+        workspace_id,
+        source_hash,
+    );
+    if result.is_err() && created_managed {
+        let _ = fs::remove_file(&managed_path);
+    }
+    result
+}
+
+fn index_managed_pdf(
+    store: &mut Store,
+    backend: &dyn PdfBackend,
+    ocr: Option<&dyn OcrBackend>,
+    source_path: &Path,
+    managed_path: &Path,
+    workspace_id: i64,
+    source_hash: String,
+) -> Result<IngestReport, CoreError> {
+    let mut pages = backend.extract_pages(managed_path)?;
     if let Some(ocr_engine) = ocr {
         for page in &mut pages {
             if page.text.trim().chars().count() < DEFAULT_POOR_TEXT_THRESHOLD_CHARS {
-                if let Ok(png) = backend.render_page(&managed_path, page.page_no, 1600) {
+                if let Ok(png) = backend.render_page(managed_path, page.page_no, 1600) {
                     if let Ok(ocr_text) = ocr_engine.recognize_png(&png) {
                         if ocr_text.trim().chars().count() > page.text.trim().chars().count() {
                             page.text = ocr_text;
@@ -147,11 +214,12 @@ pub fn ingest_pdf_with_ocr(
     let mut new_doc = NewDocument::file(
         title.clone(),
         path_to_string(source_path),
-        path_to_string(&managed_path),
+        path_to_string(managed_path),
         source_hash,
         page_count,
         status,
     );
+    new_doc.workspace_id = workspace_id;
     new_doc.document_metadata = format!(
         "{{\"mime_type\":\"application/pdf\",\"size_bytes\":{size_bytes},\"suffix\":\".pdf\"}}"
     );
@@ -172,9 +240,22 @@ pub fn ingest_pdf_with_ocr(
     })
 }
 
+/// Rejects files whose extension is not `.pdf` (case-insensitive).
+fn validate_pdf_extension(path: &Path) -> Result<(), CoreError> {
+    let is_pdf = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"));
+    if !is_pdf {
+        return Err(CoreError::PdfBackend(
+            "seuls les fichiers .pdf sont acceptés".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 /// Rejects files whose first bytes are not the PDF signature (`%PDF-`).
 fn validate_pdf_signature(path: &Path) -> Result<(), CoreError> {
-    use std::io::Read as _;
     let mut file = fs::File::open(path)
         .map_err(|err| CoreError::PdfBackend(format!("impossible d'ouvrir le PDF : {err}")))?;
     let mut header = [0_u8; 5];

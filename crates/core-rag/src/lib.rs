@@ -12,7 +12,10 @@ pub mod store;
 
 pub use chunk::{chunk_page, ChunkConfig, ChunkDraft};
 pub use error::CoreError;
-pub use ingest::{ingest_pdf, ingest_pdf_with_ocr, IngestReport};
+pub use ingest::{
+    ingest_pdf, ingest_pdf_in_workspace, ingest_pdf_with_ocr, ingest_pdf_with_ocr_in_workspace,
+    IngestReport,
+};
 pub use llm::{EmbedderSpec, LocalLlmClient, LocalLlmConfig, LocalModelInfo, StudioKind};
 pub use ocr::{OcrBackend, TesseractOcr};
 pub use pdf::{ExtractedPage, PageNumber, PdfBackend};

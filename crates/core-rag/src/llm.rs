@@ -67,6 +67,8 @@ pub struct EmbedderSpec {
     pub id: String,
     /// Execution provider (`ollama` today; ONNX would be a new provider value).
     pub provider: String,
+    /// Vector dimensions when known (Ollama reports them with the vectors).
+    pub dimensions: Option<u32>,
     /// Optional asymmetric prefixes for questions vs passages.
     pub query_prefix: String,
     /// Prefix prepended to document passages.
@@ -84,6 +86,7 @@ impl EmbedderSpec {
         Self {
             id: model.into(),
             provider: "ollama".to_owned(),
+            dimensions: None,
             query_prefix: String::new(),
             document_prefix: String::new(),
             batch: 32,
