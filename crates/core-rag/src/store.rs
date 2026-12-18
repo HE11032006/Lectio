@@ -70,7 +70,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     document_id INTEGER REFERENCES documents(id) ON DELETE CASCADE,
     title TEXT NOT NULL,
     created_at INTEGER NOT NULL DEFAULT (unixepoch()),
-    updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+    updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
+    history_start_message_id INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS messages (
@@ -289,6 +290,8 @@ pub struct SessionRecord {
     pub created_at: i64,
     /// Unix timestamp (seconds) of last update.
     pub updated_at: i64,
+    /// First message included in the model prompt history (context budget trimming).
+    pub history_start_message_id: Option<i64>,
 }
 
 /// Citation attached to a persisted assistant message.
@@ -462,6 +465,10 @@ impl Store {
         conn.execute_batch(SCHEMA_SQL)?;
         // Safe migration for databases created before `documents.icon` existed
         let _ = conn.execute("ALTER TABLE documents ADD COLUMN icon TEXT", []);
+        let _ = conn.execute(
+            "ALTER TABLE sessions ADD COLUMN history_start_message_id INTEGER",
+            [],
+        );
         Ok(Self { conn })
     }
 
@@ -851,7 +858,7 @@ impl Store {
     /// Returns [`CoreError::Database`] if reading fails.
     pub fn session(&self, id: SessionId) -> Result<Option<SessionRecord>, CoreError> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, document_id, title, created_at, updated_at
+            "SELECT id, document_id, title, created_at, updated_at, history_start_message_id
              FROM sessions
              WHERE id = ?1",
         )?;
@@ -870,7 +877,7 @@ impl Store {
         match document_id {
             Some(doc_id) => {
                 let mut stmt = self.conn.prepare(
-                    "SELECT id, document_id, title, created_at, updated_at
+                    "SELECT id, document_id, title, created_at, updated_at, history_start_message_id
                      FROM sessions
                      WHERE document_id = ?1
                      ORDER BY updated_at DESC, id DESC",
@@ -882,7 +889,7 @@ impl Store {
             }
             None => {
                 let mut stmt = self.conn.prepare(
-                    "SELECT id, document_id, title, created_at, updated_at
+                    "SELECT id, document_id, title, created_at, updated_at, history_start_message_id
                      FROM sessions
                      ORDER BY updated_at DESC, id DESC",
                 )?;
@@ -936,6 +943,69 @@ impl Store {
         )?;
         tx.commit()?;
         Ok(message_id)
+    }
+
+    /// Replaces the content (and citations) of an existing message atomically.
+    /// Used to fill the optimistic empty assistant message once streaming ends.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if the transaction fails, or
+    /// [`CoreError::InvalidData`] if no such message exists.
+    pub fn update_message(
+        &mut self,
+        message_id: i64,
+        content: &str,
+        citations: &[CitationRecord],
+    ) -> Result<(), CoreError> {
+        let tx = self.conn.transaction()?;
+        let changed = tx.execute(
+            "UPDATE messages SET content = ?1 WHERE id = ?2",
+            params![content, message_id],
+        )?;
+        if changed == 0 {
+            return Err(CoreError::InvalidData(format!(
+                "message introuvable: {message_id}"
+            )));
+        }
+        tx.execute(
+            "DELETE FROM message_citations WHERE message_id = ?1",
+            [message_id],
+        )?;
+        if !citations.is_empty() {
+            let mut cit_stmt = tx.prepare(
+                "INSERT INTO message_citations (message_id, chunk_id, page_no, rank, score)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
+            for citation in citations {
+                cit_stmt.execute(params![
+                    message_id,
+                    citation.chunk_id.get(),
+                    citation.page_no.get(),
+                    citation.rank,
+                    citation.score,
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Persists where the prompt history starts (context-budget trimming).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if the update fails.
+    pub fn set_history_start(
+        &self,
+        session_id: SessionId,
+        history_start_message_id: Option<i64>,
+    ) -> Result<(), CoreError> {
+        self.conn.execute(
+            "UPDATE sessions SET history_start_message_id = ?1 WHERE id = ?2",
+            params![history_start_message_id, session_id.get()],
+        )?;
+        Ok(())
     }
 
     /// Returns all messages in a session in chronological order, including citations.
@@ -1204,6 +1274,7 @@ fn map_session_row(row: &Row<'_>) -> rusqlite::Result<SessionRecord> {
         title: row.get(2)?,
         created_at: row.get(3)?,
         updated_at: row.get(4)?,
+        history_start_message_id: row.get(5)?,
     })
 }
 
@@ -1392,6 +1463,30 @@ mod tests {
         assert_eq!(messages[1].citations.len(), 1);
         assert_eq!(messages[1].citations[0].page_no, p2);
 
+        Ok(())
+    }
+
+    #[test]
+    fn update_message_and_history_start_roundtrip() -> Result<(), CoreError> {
+        let mut store = Store::open_in_memory()?;
+        let session = store.create_session(None, "Test update")?;
+        assert_eq!(session.history_start_message_id, None);
+
+        let user_id = store.add_message(session.id, MessageRole::User, "Question ?", &[])?;
+        let assistant_id =
+            store.add_message(session.id, MessageRole::Assistant, "", &[])?;
+        store.update_message(assistant_id, "Réponse finale.", &[])?;
+        store.set_history_start(session.id, Some(user_id))?;
+
+        let reloaded = store
+            .session(session.id)?
+            .ok_or_else(|| CoreError::InvalidData("session introuvable".to_owned()))?;
+        assert_eq!(reloaded.history_start_message_id, Some(user_id));
+
+        let messages = store.messages(session.id)?;
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[1].id, assistant_id);
+        assert_eq!(messages[1].content, "Réponse finale.");
         Ok(())
     }
 }
