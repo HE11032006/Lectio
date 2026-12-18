@@ -1,6 +1,11 @@
 //! Desktop shell for the local, source-first PDF revision application.
 
-use std::{collections::HashMap, fs, path::PathBuf};
+use std::{
+    collections::HashMap,
+    fs,
+    path::PathBuf,
+    sync::{Mutex, OnceLock},
+};
 
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use core_rag::{
@@ -367,34 +372,127 @@ fn get_session_messages(app: AppHandle, session_id: i64) -> Result<Vec<MessageDt
     Ok(messages.into_iter().map(MessageDto::from).collect())
 }
 
-/// Streaming token payload emitted during `ask_document`.
+/// Structured frame emitted during `ask_document` so the frontend can render
+/// streaming tokens, citations, and terminal states without waiting for the
+/// whole answer to be computed.
 #[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", content = "payload")]
 #[serde(rename_all = "camelCase")]
-struct ChatStreamPayload {
-    session_id: i64,
-    token: String,
-    done: bool,
+enum ChatStreamEvent {
+    /// First frame: stable IDs of the user and assistant messages.
+    Accepted {
+        user_message_id: i64,
+        assistant_message_id: i64,
+    },
+    /// One streamed token of the assistant's answer.
+    Delta { text: String },
+    /// Catalogue of sources that can be cited, sent before the first delta.
+    Citations { items: serde_json::Value },
+    /// Final answer text (replaces the accumulated deltas).
+    Completed { text: String },
+    /// Classified error (model unavailable, empty retrieval, etc.).
+    Error { kind: String, message: String },
+    /// No more frames will follow.
+    Done,
 }
 
-/// Asks a question across one or more selected documents, applies confidence gating, and persists the turn.
+/// Chaque frame émise porte sa session et son numéro de séquence (1-indexé).
+/// `after = 0` rejoue donc toutes les frames d'un run.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ChatStreamEnvelope {
+    session_id: i64,
+    seq: u64,
+    event: ChatStreamEvent,
+}
+
+/// État d'un run de génération.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RunState {
+    Running,
+    Finished,
+    Stopped,
+}
+
+/// Un run de génération conservé en mémoire tant qu'il est actif.
+/// Les frames sont stockées et numérotées pour permettre la reprise après recharge.
+struct Run {
+    frames: Vec<(u64, ChatStreamEvent)>,
+    state: RunState,
+}
+
+/// Registre global des runs en cours (un par session).
+static CHAT_RUNS: OnceLock<Mutex<HashMap<i64, Run>>> = OnceLock::new();
+
+/// DTO retourné dès le démarrage d'un run (pas besoin d'attendre la fin).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StartRunDto {
+    session_id: i64,
+    user_message_id: i64,
+    assistant_message_id: i64,
+}
+
+/// Starts a document-QA run and returns immediately. The stream continues in
+/// the background; frames are emitted via the `chat-stream` event and can be
+/// replayed with `follow_run`.
 #[tauri::command]
-fn ask_document(
+async fn ask_document(
     app: AppHandle,
     session_id: i64,
     document_ids: Vec<i64>,
     question: String,
     chat_model: Option<String>,
     effort: Option<String>,
-) -> Result<MessageDto, String> {
+) -> Result<StartRunDto, String> {
     let mut store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
     let sess_id = SessionId::new(session_id);
     let doc_ids: Vec<DocumentId> = document_ids.into_iter().map(DocumentId::new).collect();
 
+    // Refuse si un run est déjà actif pour cette session.
+    {
+        let registry = CHAT_RUNS
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .map_err(|e| format!("registry poisoned: {e}"))?;
+        if registry.contains_key(&session_id) {
+            return Err("une génération est déjà en cours pour cette session".to_owned());
+        }
+    }
+
+    // Historique borné par le budget de contexte, avant d'ajouter le tour courant.
+    let (prompt_history, new_history_start) =
+        build_prompt_history(&store, sess_id).map_err(|error| error.to_string())?;
     store
+        .set_history_start(sess_id, new_history_start)
+        .map_err(|error| error.to_string())?;
+
+    // Message utilisateur (persistant).
+    let user_message_id = store
         .add_message(sess_id, MessageRole::User, &question, &[])
         .map_err(|error| error.to_string())?;
 
-    let config = llm_config_from_store(&store, chat_model);
+    // Message assistant vide (optimiste, rempli pendant le stream).
+    let assistant_message_id = store
+        .add_message(sess_id, MessageRole::Assistant, "", &[])
+        .map_err(|error| error.to_string())?;
+
+    // Enregistre le run dans le registre.
+    {
+        let mut registry = CHAT_RUNS
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .map_err(|e| format!("registry poisoned: {e}"))?;
+        registry.insert(
+            session_id,
+            Run {
+                frames: Vec::new(),
+                state: RunState::Running,
+            },
+        );
+    }
+
+    let config = llm_config_from_store(&store, chat_model.clone());
     let llm = LocalLlmClient::new(config);
 
     let top_k = match effort.as_deref() {
@@ -412,38 +510,163 @@ fn ask_document(
             .map_err(|error| error.to_string())?,
     };
     let hits = rerank_hits(&question, candidates, top_k);
-
     let confidence = assess_retrieval_confidence(&question, &hits);
-    let (answer, citations) = match confidence {
-        RetrievalConfidence::Insufficient => (
-            "Aucun passage suffisamment pertinent n'a été trouvé dans les sources sélectionnées pour répondre avec fiabilité."
-                .to_owned(),
-            Vec::new(),
-        ),
+
+    let app_clone = app.clone();
+    let question_clone = question.clone();
+    let hits_clone = hits.clone();
+    let confidence_clone = confidence;
+    tauri::async_runtime::spawn(async move {
+        let app_err = app_clone.clone();
+        if let Err(err) = run_chat_stream(
+            app_clone,
+            session_id,
+            user_message_id,
+            assistant_message_id,
+            prompt_history,
+            question_clone,
+            hits_clone,
+            confidence_clone,
+            chat_model,
+            effort,
+        )
+        .await
+        {
+            add_frame(
+                &app_err,
+                session_id,
+                ChatStreamEvent::Error {
+                    kind: "run_failed".to_owned(),
+                    message: err.to_string(),
+                },
+            );
+            add_frame(&app_err, session_id, ChatStreamEvent::Done);
+        }
+        CHAT_RUNS
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .ok()
+            .map(|mut r| r.remove(&session_id));
+    });
+
+    Ok(StartRunDto {
+        session_id,
+        user_message_id,
+        assistant_message_id,
+    })
+}
+
+/// Corps asynchrone d'un run : recherche, rerank, synthèse en stream.
+async fn run_chat_stream(
+    app: AppHandle,
+    session_id: i64,
+    user_message_id: i64,
+    assistant_message_id: i64,
+    prompt_history: Vec<(String, String)>,
+    question: String,
+    hits: Vec<SearchHit>,
+    confidence: RetrievalConfidence,
+    chat_model: Option<String>,
+    _effort: Option<String>,
+) -> Result<(), String> {
+    let mut store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+
+    let config = llm_config_from_store(&store, chat_model);
+    let llm = LocalLlmClient::new(config);
+
+    add_frame(
+        &app,
+        session_id,
+        ChatStreamEvent::Accepted {
+            user_message_id,
+            assistant_message_id,
+        },
+    );
+
+    match confidence {
+        RetrievalConfidence::Insufficient => {
+            let text = "Aucun passage suffisamment pertinent n'a été trouvé dans les sources sélectionnées pour répondre avec fiabilité."
+                .to_owned();
+            store
+                .update_message(assistant_message_id, &text, &[])
+                .map_err(|error| error.to_string())?;
+            add_frame(
+                &app,
+                session_id,
+                ChatStreamEvent::Completed { text },
+            );
+            add_frame(&app, session_id, ChatStreamEvent::Done);
+            return Ok(());
+        }
         RetrievalConfidence::Confident | RetrievalConfidence::Uncertain => {
-            let mut cits = Vec::with_capacity(hits.len());
-            for (idx, hit) in hits.iter().enumerate() {
-                cits.push(CitationRecord {
+            // Build citation catalogue.
+            let items: Vec<serde_json::Value> = hits
+                .iter()
+                .enumerate()
+                .map(|(idx, hit)| {
+                    serde_json::json!({
+                        "chunkId": hit.chunk_id.get(),
+                        "documentId": Some(hit.document_id.get()),
+                        "pageNo": hit.page_no.get(),
+                        "rank": idx + 1,
+                        "score": hit.score,
+                    })
+                })
+                .collect();
+            add_frame(
+                &app,
+                session_id,
+                ChatStreamEvent::Citations {
+                    items: serde_json::json!(items),
+                },
+            );
+
+            let citations: Vec<CitationRecord> = hits
+                .iter()
+                .enumerate()
+                .map(|(idx, hit)| CitationRecord {
                     chunk_id: hit.chunk_id,
                     document_id: Some(hit.document_id),
                     page_no: hit.page_no,
                     rank: u32::try_from(idx + 1).unwrap_or(u32::MAX),
                     score: hit.score,
-                });
-            }
+                })
+                .collect();
 
-            let raw_answer = match llm.synthesize_answer_stream(&question, &hits, |token| {
-                let _ = app.emit(
-                    "chat-stream",
-                    ChatStreamPayload {
+            let mut raw_answer = String::new();
+            let app_for_stream = app.clone();
+            let result = llm.synthesize_answer_stream(
+                &question,
+                &hits,
+                &prompt_history,
+                |token| {
+                    if is_run_stopped(session_id) {
+                        return false;
+                    }
+                    add_frame(
+                        &app_for_stream,
                         session_id,
-                        token: token.to_owned(),
-                        done: false,
-                    },
-                );
-            }) {
+                        ChatStreamEvent::Delta {
+                            text: token.to_owned(),
+                        },
+                    );
+                    raw_answer.push_str(token);
+                    true
+                },
+            );
+
+            let final_answer = match result {
                 Ok(synthesized) => synthesized,
                 Err(_) => {
+                    add_frame(
+                        &app,
+                        session_id,
+                        ChatStreamEvent::Error {
+                            kind: "model_unavailable".to_owned(),
+                            message: "Modèle local non détecté sur localhost:11434 — passages bruts retrouvés :"
+                                .to_owned(),
+                        },
+                    );
                     let mut lines = vec![
                         "(Modèle local non détecté sur localhost:11434 — passages bruts retrouvés :)"
                             .to_owned(),
@@ -454,37 +677,171 @@ fn ask_document(
                     lines.join("\n")
                 }
             };
-            let _ = app.emit(
-                "chat-stream",
-                ChatStreamPayload {
-                    session_id,
-                    token: String::new(),
-                    done: true,
-                },
-            );
 
             let final_answer = if confidence == RetrievalConfidence::Uncertain {
                 format!(
-                    "⚠️ Résultats incertains (correspondance lexicale faible) :\n\n{raw_answer}"
+                    "⚠️ Résultats incertains (correspondance lexicale faible) :\n\n{final_answer}"
                 )
             } else {
-                raw_answer
+                final_answer
             };
 
-            (final_answer, cits)
+            // [n] (numéro d'extrait) -> [citation:<chunk_id>] cliquable côté UI.
+            let final_answer = resolve_citations(&final_answer, &hits);
+            store
+                .update_message(assistant_message_id, &final_answer, &citations)
+                .map_err(|error| error.to_string())?;
+
+            add_frame(
+                &app,
+                session_id,
+                ChatStreamEvent::Completed {
+                    text: final_answer.clone(),
+                },
+            );
+            add_frame(&app, session_id, ChatStreamEvent::Done);
+
+            Ok(())
         }
+    }
+}
+
+/// Ajoute une frame au registre et l'émet via l'event Tauri.
+fn add_frame(app: &AppHandle, session_id: i64, event: ChatStreamEvent) {
+    let mut seq = 0_u64;
+    if let Ok(mut registry) = CHAT_RUNS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+    {
+        if let Some(run) = registry.get_mut(&session_id) {
+            seq = run.frames.len() as u64 + 1;
+            run.frames.push((seq, event.clone()));
+            if matches!(event, ChatStreamEvent::Done) {
+                run.state = RunState::Finished;
+            }
+        }
+    }
+    let _ = app.emit(
+        "chat-stream",
+        ChatStreamEnvelope {
+            session_id,
+            seq,
+            event,
+        },
+    );
+}
+
+fn is_run_stopped(session_id: i64) -> bool {
+    CHAT_RUNS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .map(|registry| {
+            registry
+                .get(&session_id)
+                .is_some_and(|run| run.state == RunState::Stopped)
+        })
+        .unwrap_or(false)
+}
+
+/// Remplace les références `[n]` (numéros d'extraits, 1-indexés) du texte généré
+/// par des jetons `[citation:<chunk_id>]` exploitables par l'UI.
+/// Les références hors catalogue sont supprimées.
+fn resolve_citations(text: &str, hits: &[SearchHit]) -> String {
+    let mut out = String::with_capacity(text.len());
+    let bytes = text.as_bytes();
+    let mut i = 0_usize;
+    while i < bytes.len() {
+        if bytes[i] == b'[' {
+            let mut j = i + 1;
+            while j < bytes.len() && bytes[j].is_ascii_digit() {
+                j += 1;
+            }
+            if j > i + 1 && j < bytes.len() && bytes[j] == b']' {
+                if let Ok(n) = text[i + 1..j].parse::<usize>() {
+                    if n >= 1 && n <= hits.len() {
+                        out.push_str(&format!("[citation:{}]", hits[n - 1].chunk_id.get()));
+                    }
+                    i = j + 1;
+                    continue;
+                }
+            }
+        }
+        let ch_len = text[i..].chars().next().map_or(1, char::len_utf8);
+        out.push_str(&text[i..i + ch_len]);
+        i += ch_len;
+    }
+    out
+}
+
+/// Historique à joindre au prompt : depuis `history_start_message_id` si défini,
+/// sans les tours restés sans réponse, coupé par échanges entiers au budget de contexte.
+/// Retourne aussi le nouveau point de départ à persister.
+fn build_prompt_history(
+    store: &Store,
+    sess_id: SessionId,
+) -> Result<(Vec<(String, String)>, Option<i64>), core_rag::CoreError> {
+    const HISTORY_BUDGET_TOKENS: usize = 2_000;
+    let session = store.session(sess_id)?;
+    let start_id = session.and_then(|s| s.history_start_message_id);
+    let all = store.messages(sess_id)?;
+
+    // Tours répondus uniquement : un assistant vide retire aussi sa question.
+    let mut answered: Vec<core_rag::MessageRecord> = Vec::new();
+    for msg in all {
+        if start_id.is_some_and(|start| msg.id < start) {
+            continue;
+        }
+        if msg.role == MessageRole::Assistant && msg.content.trim().is_empty() {
+            if matches!(answered.last().map(|m| &m.role), Some(MessageRole::User)) {
+                answered.pop();
+            }
+            continue;
+        }
+        answered.push(msg);
+    }
+
+    let cost = |content: &str| content.len().div_ceil(4);
+    let total: usize = answered.iter().map(|m| cost(&m.content)).sum();
+    let kept: Vec<core_rag::MessageRecord> = if total <= HISTORY_BUDGET_TOKENS {
+        answered
+    } else {
+        let room = HISTORY_BUDGET_TOKENS * 9 / 10;
+        let mut acc = 0_usize;
+        let mut keep = 0_usize;
+        for msg in answered.iter().rev() {
+            let c = cost(&msg.content);
+            if acc + c > room {
+                break;
+            }
+            acc += c;
+            keep += 1;
+        }
+        let mut suffix: Vec<core_rag::MessageRecord> =
+            answered.split_off(answered.len().saturating_sub(keep));
+        // Un échange commence toujours par une question.
+        while matches!(suffix.first().map(|m| &m.role), Some(MessageRole::Assistant)) {
+            suffix.remove(0);
+        }
+        suffix
     };
 
-    store
-        .add_message(sess_id, MessageRole::Assistant, &answer, &citations)
-        .map_err(|error| error.to_string())?;
-
-    let messages = store.messages(sess_id).map_err(|error| error.to_string())?;
-    messages
+    let new_start = if total > HISTORY_BUDGET_TOKENS {
+        kept.first().map(|m| m.id).or(start_id)
+    } else {
+        start_id
+    };
+    let history = kept
         .into_iter()
-        .last()
-        .map(MessageDto::from)
-        .ok_or_else(|| "impossible de relire le message enregistré".to_owned())
+        .map(|m| {
+            let role = match m.role {
+                MessageRole::User => "user",
+                MessageRole::Assistant => "assistant",
+            }
+            .to_owned();
+            (role, m.content)
+        })
+        .collect();
+    Ok((history, new_start))
 }
 
 /// Renders a PDF page as a base64 PNG data URL for source preview.
@@ -545,7 +902,7 @@ fn generate_studio_artifact(
         other => return Err(format!("type Studio inconnu : {other}")),
     };
 
-    let config = llm_config_from_store(&store, chat_model);
+    let config = llm_config_from_store(&store, chat_model.clone());
 
     let combined_title = if titles.is_empty() {
         "Sources sélectionnées".to_owned()
@@ -701,6 +1058,41 @@ fn dir_size_bytes(path: &PathBuf) -> u64 {
     sum
 }
 
+/// Rejoue les frames d'un run en cours à partir du numéro de séquence `after`.
+/// Permet à une fenêtre qui se recharge de récupérer ce qu'elle a manqué.
+#[tauri::command]
+fn follow_run(session_id: i64, after: u64) -> Result<Vec<(u64, ChatStreamEvent)>, String> {
+    let registry = CHAT_RUNS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .map_err(|e| format!("registry poisoned: {e}"))?;
+    let run = registry
+        .get(&session_id)
+        .ok_or_else(|| "run introuvable".to_owned())?;
+    let frames: Vec<(u64, ChatStreamEvent)> = run
+        .frames
+        .iter()
+        .filter(|(seq, _)| *seq > after)
+        .cloned()
+        .collect();
+    Ok(frames)
+}
+
+/// Arrête un run en cours.
+#[tauri::command]
+fn stop_run(session_id: i64) -> Result<(), String> {
+    let mut registry = CHAT_RUNS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .map_err(|e| format!("registry poisoned: {e}"))?;
+    if let Some(run) = registry.get_mut(&session_id) {
+        run.state = RunState::Stopped;
+        Ok(())
+    } else {
+        Err("run introuvable".to_owned())
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -720,6 +1112,8 @@ pub fn run() {
             rename_session,
             get_session_messages,
             ask_document,
+            follow_run,
+            stop_run,
             render_document_page,
             generate_studio_artifact,
             create_note,

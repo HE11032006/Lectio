@@ -212,13 +212,18 @@ impl LocalLlmClient {
         }
 
         let mut context = String::new();
-        for hit in hits {
-            context.push_str(&format!("[Page {}]\n{}\n\n", hit.page_no.get(), hit.text));
+        for (idx, hit) in hits.iter().enumerate() {
+            context.push_str(&format!(
+                "[{}] [Page {}]\n{}\n\n",
+                idx + 1,
+                hit.page_no.get(),
+                hit.text
+            ));
         }
 
         let system_prompt = "Tu es Lectio, un assistant local de révision strictement fondé sur les sources fournies. \
 Réponds en français de manière claire et précise, uniquement à partir des extraits ci-dessous. \
-Cite toujours les pages utilisées au format [Page X]. \
+Cite les passages uniquement sous la forme [1], [2], … correspondant à la numérotation des extraits. \
 Si les extraits ne permettent pas de répondre avec certitude, dis-le clairement sans rien inventer.";
 
         let user_prompt = format!("Extraits du document :\n\n{context}Question : {question}");
@@ -234,10 +239,11 @@ Si les extraits ne permettent pas de répondre avec certitude, dis-le clairement
         &self,
         question: &str,
         hits: &[SearchHit],
+        history: &[(String, String)],
         mut on_token: F,
     ) -> Result<String, CoreError>
     where
-        F: FnMut(&str),
+        F: FnMut(&str) -> bool,
     {
         if hits.is_empty() {
             let msg = "Aucun passage pertinent n'a été trouvé dans ce document pour répondre à cette question.";
@@ -246,33 +252,44 @@ Si les extraits ne permettent pas de répondre avec certitude, dis-le clairement
         }
 
         let mut context = String::new();
-        for hit in hits {
-            context.push_str(&format!("[Page {}]\n{}\n\n", hit.page_no.get(), hit.text));
+        for (idx, hit) in hits.iter().enumerate() {
+            context.push_str(&format!(
+                "[{}] [Page {}]\n{}\n\n",
+                idx + 1,
+                hit.page_no.get(),
+                hit.text
+            ));
         }
 
         let system_prompt = "Tu es Lectio, un assistant local de révision strictement fondé sur les sources fournies. \
 Réponds en français de manière claire et précise, uniquement à partir des extraits ci-dessous. \
-Cite toujours les pages utilisées au format [Page X]. \
+Cite les passages uniquement sous la forme [1], [2], … correspondant à la numérotation des extraits. \
 Si les extraits ne permettent pas de répondre avec certitude, dis-le clairement sans rien inventer.";
 
         let user_prompt = format!("Extraits du document :\n\n{context}Question : {question}");
         let url = format!("{}/api/chat", self.config.base_url.trim_end_matches('/'));
+
+        let mut messages = vec![ChatMessage {
+            role: "system",
+            content: system_prompt,
+        }];
+        for (role, content) in history {
+            messages.push(ChatMessage {
+                role,
+                content,
+            });
+        }
+        messages.push(ChatMessage {
+            role: "user",
+            content: &user_prompt,
+        });
 
         let resp = self
             .agent
             .post(&url)
             .send_json(ChatRequest {
                 model: &self.config.chat_model,
-                messages: vec![
-                    ChatMessage {
-                        role: "system",
-                        content: system_prompt,
-                    },
-                    ChatMessage {
-                        role: "user",
-                        content: &user_prompt,
-                    },
-                ],
+                messages,
                 stream: true,
             })
             .map_err(|err| CoreError::Llm(format!("modèle local indisponible : {err}")))?;
@@ -288,8 +305,10 @@ Si les extraits ne permettent pas de répondre avec certitude, dis-le clairement
                 .map_err(|err| CoreError::Llm(format!("chunk JSON invalide : {err}")))?;
             if let Some(msg) = chunk.message {
                 if !msg.content.is_empty() {
-                    on_token(&msg.content);
                     full.push_str(&msg.content);
+                    if !on_token(&msg.content) {
+                        break;
+                    }
                 }
             }
             if chunk.done {
