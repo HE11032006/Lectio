@@ -205,6 +205,14 @@ fn llm_config_from_store(store: &Store, chat_override: Option<String>) -> LocalL
 fn index_document_embeddings(store: &mut Store, doc_id: DocumentId) -> Result<usize, String> {
     let config = llm_config_from_store(store, None);
     let llm = LocalLlmClient::new(config.clone());
+    let spec = core_rag::EmbedderSpec::ollama(config.embed_model.clone());
+    let spec_json = serde_json::to_string(&spec).unwrap_or_else(|_| "{}".to_owned());
+    let index_record = store
+        .set_active_embedding_spec(&spec_json, "chunk_embeddings")
+        .map_err(|error| error.to_string())?;
+    store
+        .set_document_embedding_index(doc_id, index_record.id)
+        .map_err(|error| error.to_string())?;
     let chunks = store
         .document_chunks(doc_id, 500)
         .map_err(|error| error.to_string())?;
@@ -212,7 +220,7 @@ fn index_document_embeddings(store: &mut Store, doc_id: DocumentId) -> Result<us
 
     for batch in chunks.chunks(32) {
         let texts: Vec<&str> = batch.iter().map(|(_, _, text)| text.as_str()).collect();
-        let vectors = llm.embed_texts(&texts).map_err(|error| error.to_string())?;
+        let vectors = llm.embed_documents(&texts).map_err(|error| error.to_string())?;
         let pairs: Vec<_> = batch
             .iter()
             .zip(vectors)
@@ -300,6 +308,61 @@ fn delete_document(app: AppHandle, document_id: i64) -> Result<(), String> {
         .map_err(|error| error.to_string())?
     {
         let _ = fs::remove_file(managed_path);
+    }
+    Ok(())
+}
+
+/// Workspace exposed to the React interface.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkspaceDto {
+    id: i64,
+    name: String,
+    created_at: i64,
+    updated_at: i64,
+}
+
+impl From<core_rag::WorkspaceRecord> for WorkspaceDto {
+    fn from(record: core_rag::WorkspaceRecord) -> Self {
+        Self {
+            id: record.id,
+            name: record.name,
+            created_at: record.created_at,
+            updated_at: record.updated_at,
+        }
+    }
+}
+
+/// Lists library workspaces.
+#[tauri::command]
+fn list_workspaces(app: AppHandle) -> Result<Vec<WorkspaceDto>, String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    let workspaces = store.workspaces().map_err(|error| error.to_string())?;
+    Ok(workspaces.into_iter().map(WorkspaceDto::from).collect())
+}
+
+/// Creates a workspace.
+#[tauri::command]
+fn create_workspace(app: AppHandle, name: String) -> Result<WorkspaceDto, String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    let record = store.create_workspace(&name).map_err(|error| error.to_string())?;
+    Ok(WorkspaceDto::from(record))
+}
+
+/// Renames a workspace.
+#[tauri::command]
+fn rename_workspace(app: AppHandle, workspace_id: i64, name: String) -> Result<(), String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    store.rename_workspace(workspace_id, &name).map_err(|error| error.to_string())
+}
+
+/// Deletes a workspace, its documents, and their managed files.
+#[tauri::command]
+fn delete_workspace(app: AppHandle, workspace_id: i64) -> Result<(), String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    let paths = store.delete_workspace(workspace_id).map_err(|error| error.to_string())?;
+    for path in paths {
+        let _ = fs::remove_file(path);
     }
     Ok(())
 }
@@ -512,9 +575,9 @@ async fn ask_document(
         _ => 5,
     };
 
-    let candidates = match llm.embed_texts(&[question.as_str()]) {
-        Ok(embeds) if !embeds.is_empty() => store
-            .search_hybrid(&doc_ids, &question, &embeds[0], 24)
+    let candidates = match llm.embed_query(&question) {
+        Ok(embedding) if !embedding.is_empty() => store
+            .search_hybrid(&doc_ids, &question, &embedding, 24)
             .map_err(|error| error.to_string())?,
         _ => store
             .search_bm25(&doc_ids, &question, 24)
@@ -1939,6 +2002,10 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             list_library_documents,
+            list_workspaces,
+            create_workspace,
+            rename_workspace,
+            delete_workspace,
             import_pdf,
             set_document_icon,
             reindex_document_vectors,
