@@ -16,6 +16,29 @@ CREATE TABLE IF NOT EXISTS documents (
     page_count INTEGER NOT NULL,
     status TEXT NOT NULL DEFAULT 'indexed',
     icon TEXT,
+    created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+    workspace_id INTEGER NOT NULL DEFAULT 1,
+    document_type TEXT NOT NULL DEFAULT 'FILE',
+    content_hash TEXT,
+    dedup_key TEXT,
+    document_metadata TEXT NOT NULL DEFAULT '{}',
+    folder_id INTEGER,
+    embedding_index_id INTEGER,
+    error_message TEXT
+);
+
+CREATE TABLE IF NOT EXISTS workspaces (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+    updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+
+CREATE TABLE IF NOT EXISTS embedding_indexes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    spec TEXT NOT NULL,
+    vector_table TEXT NOT NULL DEFAULT 'chunk_embeddings',
+    state TEXT NOT NULL DEFAULT 'active',
     created_at INTEGER NOT NULL DEFAULT (unixepoch())
 );
 
@@ -187,6 +210,16 @@ pub enum DocumentStatus {
     Unsearchable,
     /// Managed PDF copy or library root is temporarily inaccessible.
     Unavailable,
+    /// Queued for indexing (job lifecycle, SurfSense-style).
+    Pending,
+    /// Indexation running.
+    Processing,
+    /// Fully indexed and searchable (alias of the `ready` terminal state).
+    Ready,
+    /// Indexing failed (see document `error_message`).
+    Failed,
+    /// Cancelled before completion.
+    Cancelled,
 }
 
 impl DocumentStatus {
@@ -196,6 +229,11 @@ impl DocumentStatus {
             Self::Partial => "partial",
             Self::Unsearchable => "unsearchable",
             Self::Unavailable => "unavailable",
+            Self::Pending => "pending",
+            Self::Processing => "processing",
+            Self::Ready => "ready",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
         }
     }
 
@@ -205,6 +243,11 @@ impl DocumentStatus {
             "partial" => Ok(Self::Partial),
             "unsearchable" => Ok(Self::Unsearchable),
             "unavailable" => Ok(Self::Unavailable),
+            "pending" => Ok(Self::Pending),
+            "processing" => Ok(Self::Processing),
+            "ready" => Ok(Self::Ready),
+            "failed" => Ok(Self::Failed),
+            "cancelled" => Ok(Self::Cancelled),
             other => Err(CoreError::InvalidData(format!("unknown document status: {other}"))),
         }
     }
@@ -231,6 +274,50 @@ pub struct DocumentRecord {
     pub icon: Option<String>,
     /// Unix timestamp (seconds) when the document was added.
     pub created_at: i64,
+    /// Owning workspace (default library is 1).
+    pub workspace_id: i64,
+    /// `FILE` / `NOTE` / `ARTIFACT`.
+    pub document_type: String,
+    /// Hash of the file content (same value as `dedup_key`).
+    pub content_hash: String,
+    /// Deduplication key within the workspace.
+    pub dedup_key: Option<String>,
+    /// Free-form JSON metadata (mime type, size, suffix…).
+    pub document_metadata: String,
+    /// Library folder, `None` at the root.
+    pub folder_id: Option<i64>,
+    /// Embedding index this document was vectorized into.
+    pub embedding_index_id: Option<i64>,
+    /// Failure reason when status is `failed`.
+    pub error_message: Option<String>,
+}
+
+/// A library workspace (documents and their sessions live inside one).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceRecord {
+    /// Unique identifier.
+    pub id: i64,
+    /// Display name.
+    pub name: String,
+    /// Unix timestamp (seconds) of creation.
+    pub created_at: i64,
+    /// Unix timestamp (seconds) of last update.
+    pub updated_at: i64,
+}
+
+/// One versioned embedding index: which spec built the vectors, and where they live.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmbeddingIndexRecord {
+    /// Unique identifier.
+    pub id: i64,
+    /// Serialized `EmbedderSpec` (JSON).
+    pub spec: String,
+    /// Table holding the vectors.
+    pub vector_table: String,
+    /// `active` / `building` / `retired`.
+    pub state: String,
+    /// Unix timestamp (seconds) of creation.
+    pub created_at: i64,
 }
 
 /// Input payload for inserting a new document atomically.
@@ -248,6 +335,40 @@ pub struct NewDocument {
     pub page_count: u32,
     /// Indexing status of the document.
     pub status: DocumentStatus,
+    /// Owning workspace (default library is 1).
+    pub workspace_id: i64,
+    /// `FILE` / `NOTE` / `ARTIFACT`.
+    pub document_type: String,
+    /// Free-form JSON metadata.
+    pub document_metadata: String,
+    /// Library folder, `None` at the root.
+    pub folder_id: Option<i64>,
+}
+
+impl NewDocument {
+    /// Convenience constructor for a plain file in the default workspace.
+    #[must_use]
+    pub fn file(
+        title: String,
+        source_path: String,
+        managed_path: String,
+        source_hash: String,
+        page_count: u32,
+        status: DocumentStatus,
+    ) -> Self {
+        Self {
+            title,
+            source_path,
+            managed_path,
+            source_hash,
+            page_count,
+            status,
+            workspace_id: 1,
+            document_type: "FILE".to_owned(),
+            document_metadata: "{}".to_owned(),
+            folder_id: None,
+        }
+    }
 }
 
 /// A retrieved passage linked to its source page and relevance score.
@@ -548,6 +669,26 @@ impl Store {
         conn.execute_batch(SCHEMA_SQL)?;
         // Safe migration for databases created before `documents.icon` existed
         let _ = conn.execute("ALTER TABLE documents ADD COLUMN icon TEXT", []);
+        for column in [
+            "ALTER TABLE documents ADD COLUMN workspace_id INTEGER NOT NULL DEFAULT 1",
+            "ALTER TABLE documents ADD COLUMN document_type TEXT NOT NULL DEFAULT 'FILE'",
+            "ALTER TABLE documents ADD COLUMN content_hash TEXT",
+            "ALTER TABLE documents ADD COLUMN dedup_key TEXT",
+            "ALTER TABLE documents ADD COLUMN document_metadata TEXT NOT NULL DEFAULT '{}'",
+            "ALTER TABLE documents ADD COLUMN folder_id INTEGER",
+            "ALTER TABLE documents ADD COLUMN embedding_index_id INTEGER",
+            "ALTER TABLE documents ADD COLUMN error_message TEXT",
+        ] {
+            let _ = conn.execute(column, []);
+        }
+        let _ = conn.execute(
+            "UPDATE documents SET content_hash = source_hash, dedup_key = source_hash WHERE content_hash IS NULL",
+            [],
+        );
+        let _ = conn.execute(
+            "INSERT OR IGNORE INTO workspaces (id, name) VALUES (1, 'Bibliothèque par défaut')",
+            [],
+        );
         let _ = conn.execute(
             "ALTER TABLE sessions ADD COLUMN history_start_message_id INTEGER",
             [],
@@ -562,7 +703,7 @@ impl Store {
     /// Returns [`CoreError::Database`] or [`CoreError::InvalidData`] if reading fails.
     pub fn documents(&self) -> Result<Vec<DocumentRecord>, CoreError> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, source_path, managed_path, source_hash, page_count, status, icon, created_at
+            "SELECT id, title, source_path, managed_path, source_hash, page_count, status, icon, created_at, workspace_id, document_type, COALESCE(content_hash, source_hash), dedup_key, document_metadata, folder_id, embedding_index_id, error_message
              FROM documents
              ORDER BY id DESC",
         )?;
@@ -581,7 +722,7 @@ impl Store {
     /// Returns [`CoreError::Database`] or [`CoreError::InvalidData`] if reading fails.
     pub fn document(&self, id: DocumentId) -> Result<Option<DocumentRecord>, CoreError> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, source_path, managed_path, source_hash, page_count, status, icon, created_at
+            "SELECT id, title, source_path, managed_path, source_hash, page_count, status, icon, created_at, workspace_id, document_type, COALESCE(content_hash, source_hash), dedup_key, document_metadata, folder_id, embedding_index_id, error_message
              FROM documents
              WHERE id = ?1",
         )?;
@@ -642,8 +783,8 @@ impl Store {
     ) -> Result<(DocumentId, Vec<ChunkId>), CoreError> {
         let tx = self.conn.transaction()?;
         tx.execute(
-            "INSERT INTO documents (title, source_path, managed_path, source_hash, page_count, status)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO documents (title, source_path, managed_path, source_hash, page_count, status, workspace_id, document_type, content_hash, dedup_key, document_metadata, folder_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?4, ?4, ?9, ?10)",
             params![
                 doc.title,
                 doc.source_path,
@@ -651,6 +792,10 @@ impl Store {
                 doc.source_hash,
                 doc.page_count,
                 doc.status.as_str(),
+                doc.workspace_id,
+                doc.document_type,
+                doc.document_metadata,
+                doc.folder_id,
             ],
         )?;
         let doc_id = DocumentId::new(tx.last_insert_rowid());
@@ -1249,8 +1394,206 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`CoreError::Database`] if deletion fails.
+    /// Finds a document by its deduplication key within a workspace.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if reading fails.
+    pub fn document_by_dedup_key(
+        &self,
+        workspace_id: i64,
+        dedup_key: &str,
+    ) -> Result<Option<DocumentRecord>, CoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, title, source_path, managed_path, source_hash, page_count, status, icon, created_at, workspace_id, document_type, COALESCE(content_hash, source_hash), dedup_key, document_metadata, folder_id, embedding_index_id, error_message
+             FROM documents WHERE workspace_id = ?1 AND dedup_key = ?2",
+        )?;
+        stmt.query_row(params![workspace_id, dedup_key], map_document_row)
+            .optional()
+            .map_err(CoreError::from)
+    }
+
+    /// Updates a document's indexing status (and optional failure reason).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if the update fails.
+    pub fn update_document_status(
+        &self,
+        document_id: DocumentId,
+        status: DocumentStatus,
+        error_message: Option<&str>,
+    ) -> Result<(), CoreError> {
+        self.conn.execute(
+            "UPDATE documents SET status = ?1, error_message = ?2 WHERE id = ?3",
+            params![status.as_str(), error_message, document_id.get()],
+        )?;
+        Ok(())
+    }
+
+    /// Lists workspaces ordered by creation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if reading fails.
+    pub fn workspaces(&self) -> Result<Vec<WorkspaceRecord>, CoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, name, created_at, updated_at FROM workspaces ORDER BY id ASC",
+        )?;
+        let rows = stmt.query_map([], map_workspace_row)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    /// Creates a workspace.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if insertion fails.
+    pub fn create_workspace(&self, name: &str) -> Result<WorkspaceRecord, CoreError> {
+        self.conn.execute(
+            "INSERT INTO workspaces (name) VALUES (?1)",
+            params![name.trim()],
+        )?;
+        let id = self.conn.last_insert_rowid();
+        self.workspace(id)?
+            .ok_or_else(|| CoreError::InvalidData("workspace could not be read back".to_owned()))
+    }
+
+    /// Fetches one workspace by ID.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if reading fails.
+    pub fn workspace(&self, id: i64) -> Result<Option<WorkspaceRecord>, CoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, name, created_at, updated_at FROM workspaces WHERE id = ?1",
+        )?;
+        stmt.query_row([id], map_workspace_row)
+            .optional()
+            .map_err(CoreError::from)
+    }
+
+    /// Renames a workspace.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if the update fails.
+    pub fn rename_workspace(&self, id: i64, name: &str) -> Result<(), CoreError> {
+        self.conn.execute(
+            "UPDATE workspaces SET name = ?1, updated_at = unixepoch() WHERE id = ?2",
+            params![name.trim(), id],
+        )?;
+        Ok(())
+    }
+
+    /// Deletes a workspace and its documents (sessions follow their documents by cascade).
+    /// Returns the managed PDF paths so the caller can remove the files.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if deletion fails.
+    pub fn delete_workspace(&self, id: i64) -> Result<Vec<String>, CoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT managed_path FROM documents WHERE workspace_id = ?1",
+        )?;
+        let rows = stmt.query_map([id], |row| row.get::<_, String>(0))?;
+        let mut paths = Vec::new();
+        for row in rows {
+            paths.push(row?);
+        }
+        self.conn
+            .execute("DELETE FROM documents WHERE workspace_id = ?1", [id])?;
+        self.conn
+            .execute("DELETE FROM workspaces WHERE id = ?1", [id])?;
+        Ok(paths)
+    }
+
+    /// Records a new active embedding index spec, retiring the previous active one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if insertion fails.
+    pub fn set_active_embedding_spec(
+        &self,
+        spec_json: &str,
+        vector_table: &str,
+    ) -> Result<EmbeddingIndexRecord, CoreError> {
+        self.conn.execute(
+            "UPDATE embedding_indexes SET state = 'retired' WHERE state = 'active'",
+            [],
+        )?;
+        self.conn.execute(
+            "INSERT INTO embedding_indexes (spec, vector_table, state) VALUES (?1, ?2, 'active')",
+            params![spec_json, vector_table],
+        )?;
+        let id = self.conn.last_insert_rowid();
+        Ok(EmbeddingIndexRecord {
+            id,
+            spec: spec_json.to_owned(),
+            vector_table: vector_table.to_owned(),
+            state: "active".to_owned(),
+            created_at: 0,
+        })
+    }
+
+    /// Returns the active embedding index, if one was ever recorded.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if reading fails.
+    pub fn active_embedding_index(&self) -> Result<Option<EmbeddingIndexRecord>, CoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, spec, vector_table, state, created_at FROM embedding_indexes WHERE state = 'active' ORDER BY id DESC LIMIT 1",
+        )?;
+        stmt.query_row([], |row| {
+            Ok(EmbeddingIndexRecord {
+                id: row.get(0)?,
+                spec: row.get(1)?,
+                vector_table: row.get(2)?,
+                state: row.get(3)?,
+                created_at: row.get(4)?,
+            })
+        })
+        .optional()
+        .map_err(CoreError::from)
+    }
+
+    /// Links a document to the embedding index it was vectorized into.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if the update fails.
+    pub fn set_document_embedding_index(
+        &self,
+        document_id: DocumentId,
+        embedding_index_id: i64,
+    ) -> Result<(), CoreError> {
+        self.conn.execute(
+            "UPDATE documents SET embedding_index_id = ?1 WHERE id = ?2",
+            params![embedding_index_id, document_id.get()],
+        )?;
+        Ok(())
+    }
+
+    /// Deletes a document and its cascaded data. Refused while indexing is pending/processing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if deletion fails, or [`CoreError::InvalidData`] if indexing is in progress.
     pub fn delete_document(&self, document_id: DocumentId) -> Result<Option<String>, CoreError> {
-        let managed = self.document(document_id)?.map(|doc| doc.managed_path);
+        let existing = self.document(document_id)?;
+        if let Some(doc) = &existing {
+            if matches!(doc.status, DocumentStatus::Pending | DocumentStatus::Processing) {
+                return Err(CoreError::InvalidData(
+                    "document en cours d'indexation : suppression refusée".to_owned(),
+                ));
+            }
+        }
+        let managed = existing.map(|doc| doc.managed_path);
         if managed.is_some() {
             self.conn
                 .execute("DELETE FROM documents WHERE id = ?1", [document_id.get()])?;
@@ -1527,6 +1870,23 @@ fn map_document_row(row: &Row<'_>) -> rusqlite::Result<DocumentRecord> {
         status,
         icon: row.get(7)?,
         created_at: row.get(8)?,
+        workspace_id: row.get(9)?,
+        document_type: row.get(10)?,
+        content_hash: row.get(11)?,
+        dedup_key: row.get(12)?,
+        document_metadata: row.get(13)?,
+        folder_id: row.get(14)?,
+        embedding_index_id: row.get(15)?,
+        error_message: row.get(16)?,
+    })
+}
+
+fn map_workspace_row(row: &Row<'_>) -> rusqlite::Result<WorkspaceRecord> {
+    Ok(WorkspaceRecord {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        created_at: row.get(2)?,
+        updated_at: row.get(3)?,
     })
 }
 
@@ -1644,14 +2004,14 @@ mod tests {
     use super::*;
 
     fn sample_doc() -> NewDocument {
-        NewDocument {
-            title: "Réseaux et Routage".to_owned(),
-            source_path: "/tmp/reseaux.pdf".to_owned(),
-            managed_path: "/data/reseaux.pdf".to_owned(),
-            source_hash: "abc123".to_owned(),
-            page_count: 2,
-            status: DocumentStatus::Indexed,
-        }
+        NewDocument::file(
+            "Réseaux et Routage".to_owned(),
+            "/tmp/reseaux.pdf".to_owned(),
+            "/data/reseaux.pdf".to_owned(),
+            "abc123".to_owned(),
+            2,
+            DocumentStatus::Indexed,
+        )
     }
 
     #[test]
