@@ -27,6 +27,60 @@ type Message = {
   createdAt: number;
   citations: Citation[];
 };
+type ChatStreamEvent =
+  | { type: "accepted"; payload: { userMessageId: number; assistantMessageId: number } }
+  | { type: "delta"; payload: { text: string } }
+  | { type: "citations"; payload: { items: Citation[] } }
+  | { type: "completed"; payload: { text: string } }
+  | { type: "error"; payload: { kind: string; message: string } }
+  | { type: "done" };
+
+type ChatStreamEnvelope = {
+  sessionId: number;
+  seq: number;
+  event: ChatStreamEvent;
+};
+
+type StartRunDto = {
+  sessionId: number;
+  userMessageId: number;
+  assistantMessageId: number;
+};
+
+/** Rend les jetons `[citation:<chunk_id>]` du texte comme des puces cliquables vers la page source. */
+function CitationAwareText({
+  content,
+  citations,
+  onOpen,
+}: {
+  content: string;
+  citations: Citation[];
+  onOpen: (pageNo: number, documentId?: number | null) => void;
+}) {
+  const parts = content.split(/\[citation:(\d+)\]/g);
+  return (
+    <>
+      {parts.map((part, i) => {
+        if (i % 2 === 0) return <span key={i}>{part}</span>;
+        const chunkId = Number(part);
+        const cit = citations.find((c) => c.chunkId === chunkId);
+        return cit ? (
+          <button
+            key={i}
+            type="button"
+            onClick={() => onOpen(cit.pageNo, cit.documentId)}
+            className="inline-flex items-center gap-1 mx-0.5 px-1.5 py-0.5 rounded-full bg-light-primary/10 border border-light-primary/40 text-light-primary font-mono text-mono-xs align-baseline hover:bg-light-primary hover:text-light-on-primary transition-colors"
+          >
+            p. {cit.pageNo}
+          </button>
+        ) : (
+          <span key={i}>{`[citation:${part}]`}</span>
+        );
+      })}
+    </>
+  );
+}
+
 type Session = {
   id: number;
   documentId: number | null;
@@ -1411,7 +1465,9 @@ function WorkspaceScreen({
   const [editingTitle, setEditingTitle] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [streamingText, setStreamingText] = useState("");
+  const [citationCatalog, setCitationCatalog] = useState<Citation[] | null>(null);
   const [loading, setLoading] = useState(false);
+  const [_activeRun, setActiveRun] = useState<{ sessionId: number; lastSeq: number } | null>(null);
   // Auto-scroll du flux des messages uniquement
   useEffect(() => {
     const node = document.getElementById("messages-container");
@@ -1479,17 +1535,68 @@ function WorkspaceScreen({
 
   useEffect(() => {
     if (!isTauri() || sessionId === null) return;
-    const unlistenPromise = listen<{ sessionId: number; token: string; done: boolean }>(
+
+    const applyFrame = (seq: number, frame: ChatStreamEvent) => {
+      setActiveRun((prev) => (prev ? { ...prev, lastSeq: seq } : prev));
+      switch (frame.type) {
+        case "accepted":
+          // Remplace l'ID temporaire du message utilisateur optimiste par l'ID réel.
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id < 0 && m.role === "user"
+                ? { ...m, id: frame.payload.userMessageId }
+                : m
+            )
+          );
+          break;
+        case "delta":
+          setStreamingText((prev) => prev + frame.payload.text);
+          break;
+        case "citations":
+          setCitationCatalog(frame.payload.items);
+          break;
+        case "completed":
+          // Texte final résolu (jetons [citation:…]) : remplace le texte accumulé.
+          setStreamingText(frame.payload.text);
+          break;
+        case "error":
+          console.error("Chat error:", frame.payload.message);
+          break;
+        case "done":
+          setActiveRun(null);
+          setLoading(false);
+          void invoke<Message[]>("get_session_messages", { sessionId })
+            .then((history) => {
+              setMessages(history.length > 0 ? history : []);
+            })
+            .catch(() => {
+              setLoading(false);
+            });
+          break;
+        default:
+          break;
+      }
+    };
+
+    const unlistenPromise = listen<ChatStreamEnvelope>(
       "chat-stream",
       (event) => {
-        if (event.payload.sessionId !== sessionId) return;
-        if (event.payload.done) {
-          setStreamingText("");
-        } else if (event.payload.token) {
-          setStreamingText((prev) => prev + event.payload.token);
-        }
+        const envelope = event.payload;
+        if (envelope.sessionId !== sessionId) return;
+        applyFrame(envelope.seq, envelope.event);
       }
     );
+
+    // Rejoue les frames manquées si un run est en cours pour cette session (rechargement).
+    void invoke<[number, ChatStreamEvent][]>("follow_run", {
+      sessionId,
+      after: 0,
+    })
+      .then((frames) => {
+        for (const [seq, frame] of frames) applyFrame(seq, frame);
+      })
+      .catch(() => undefined);
+
     return () => {
       void unlistenPromise.then((unlisten) => unlisten());
     };
@@ -1504,24 +1611,24 @@ function WorkspaceScreen({
     setLoading(true);
     setStreamingText("");
     setQuestion("");
+    setActiveRun(null);
     setMessages((prev) => [
       ...prev,
       { id: -Date.now(), sessionId, role: "user", content: trimmed, createdAt: Date.now(), citations: [] },
     ]);
-    // ask_document pousse les tokens via l'event "chat-stream" ; on recharge l'historique à la fin
-    void invoke<Message>("ask_document", {
+    // ask_document démarre un run en arrière-plan et retourne immédiatement les IDs.
+    void invoke<StartRunDto>("ask_document", {
       sessionId,
       documentIds: selectedIds,
       question: trimmed,
       chatModel,
       effort: opts?.effort ?? effort,
     })
-      .then(() => invoke<Message[]>("get_session_messages", { sessionId }))
-      .then((history) => {
-        setMessages(history.length > 0 ? history : []);
-        setLoading(false);
+      .then((dto) => {
+        setActiveRun({ sessionId: dto.sessionId, lastSeq: 0 });
       })
-      .catch(() => {
+      .catch((err) => {
+        console.error(err);
         setLoading(false);
       });
   };
@@ -1920,9 +2027,11 @@ function WorkspaceScreen({
           </div>
 
           <div id="messages-container" className="flex-1 px-gutter-xl py-gutter-lg flex flex-col gap-gutter-xl max-w-4xl w-full mx-auto overflow-y-auto">
-            {messages.length === 0 && !loading ? (
+            {messages.length > 0 || loading ? (
               <>
-                {messages.map((msg) =>
+                {messages
+                  .filter((msg) => !(msg.role === "assistant" && msg.content.trim() === ""))
+                  .map((msg) =>
                   msg.role === "user" ? (
                     <div key={msg.id} className="flex justify-end">
                       <div className="max-w-md px-gutter-md py-2.5 rounded-lg bg-light-primary text-light-on-primary">
@@ -1932,7 +2041,11 @@ function WorkspaceScreen({
                   ) : (
                     <article key={msg.id} aria-label="Réponse de Lectio" className="flex flex-col gap-gutter-md">
                       <p className="font-body text-body-lg text-light-on-surface text-pretty whitespace-pre-wrap">
-                        {msg.content}
+                        <CitationAwareText
+                          content={msg.content}
+                          citations={msg.citations}
+                          onOpen={(pageNo, documentId) => void openPagePreview(pageNo, documentId)}
+                        />
                       </p>
                       {msg.citations.length > 0 && (
                         <div className="flex flex-wrap items-center gap-gutter-sm">
@@ -1960,64 +2073,25 @@ function WorkspaceScreen({
                 {loading && (
                   <article aria-label="Réponse de Lectio" className="flex flex-col gap-gutter-md">
                     <p className="font-body text-body-lg text-light-on-surface text-pretty whitespace-pre-wrap">
-                      {streamingText || "Recherche dans vos sources…"}
+                      {streamingText ? (
+                        <CitationAwareText
+                          content={streamingText}
+                          citations={citationCatalog ?? []}
+                          onOpen={(pageNo, documentId) => void openPagePreview(pageNo, documentId)}
+                        />
+                      ) : (
+                        "Recherche dans vos sources…"
+                      )}
                     </p>
                   </article>
                 )}
               </>
             ) : (
-              <>
-                <div className="flex justify-end">
-                  <div className="max-w-md px-gutter-md py-2.5 rounded-lg bg-light-primary text-light-on-primary">
-                    <p className="font-body text-body-md text-pretty">
-                      Quelle est la complexité d’insertion et de recherche dans un arbre AVL ?
-                    </p>
-                  </div>
-                </div>
-
-                <article aria-label="Réponse de Lectio" className="flex flex-col gap-gutter-md">
-                  <p className="font-body text-body-lg text-light-on-surface text-pretty">
-                    Dans un arbre AVL à <span className="font-mono">n</span> nœuds, la recherche et l’insertion s’effectuent en temps logarithmique <span className="font-mono font-medium">O(log n)</span> dans le pire des cas. Cette borne est garantie par le facteur d’équilibre maintenu entre <span className="font-mono">-1</span> et <span className="font-mono">+1</span> grâce aux rotations lors de l’insertion.
-                  </p>
-
-                  <div className="flex flex-wrap items-center gap-gutter-sm">
-                    <span className="font-label text-label-sm text-light-on-surface-variant">Pages citées :</span>
-                    <button
-                      type="button"
-                      onClick={() => void openPagePreview(14)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-light-primary text-light-on-primary font-mono text-mono-xs transition-colors duration-state-change ease-state-change"
-                    >
-                      <span className="material-symbols-outlined text-body-md" aria-hidden="true">description</span>
-                      <span>Structures_Arbres_Graphes.pdf · p. 14</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void openPagePreview(15)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-light-surface-container border border-light-outline-variant text-light-on-surface hover:bg-light-surface-container-high font-mono text-mono-xs transition-colors duration-state-change ease-state-change"
-                    >
-                      <span className="material-symbols-outlined text-body-md" aria-hidden="true">description</span>
-                      <span>Structures_Arbres_Graphes.pdf · p. 15</span>
-                    </button>
-                  </div>
-
-                  <div className="p-gutter-md rounded-md bg-light-surface-container-low border border-light-outline-variant flex flex-col gap-gutter-xs">
-                    <div className="flex items-center justify-between gap-gutter-sm">
-                      <span className="font-label text-label-sm text-light-on-surface">Passage pertinent retrouvé</span>
-                      <span className="font-mono text-mono-xs text-light-on-surface-variant">Page 14</span>
-                    </div>
-                    <p className="font-body text-body-md text-light-on-surface-variant text-pretty">
-                      « Théorème 3.4 : La hauteur h d’un arbre AVL de n nœuds vérifie h ≤ 1,44 log₂(n + 2). Par conséquent, toute recherche ou insertion reste bornée par O(log n). »
-                    </p>
-                  </div>
-
-                  <div className="flex items-center gap-gutter-sm text-light-on-surface-variant">
-                    <button type="button" aria-label="Copier la réponse" className="inline-flex items-center justify-center w-8 h-8 rounded-DEFAULT hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change">
-                      <span className="material-symbols-outlined text-body-md" aria-hidden="true">content_copy</span>
-                    </button>
-                    <span className="font-label text-label-sm">il y a 1 minute</span>
-                  </div>
-                </article>
-              </>
+              <div className="flex flex-col items-center justify-center gap-gutter-sm py-16 text-center">
+                <span className="material-symbols-outlined text-[40px] text-light-outline-variant" aria-hidden="true">chat_bubble</span>
+                <p className="font-title text-title-md text-light-on-surface">Aucun message pour le moment</p>
+                <p className="font-body text-body-md text-light-on-surface-variant max-w-md text-pretty">Pose une question sur tes sources pour démarrer la conversation.</p>
+              </div>
             )}
           </div>
 
