@@ -3,7 +3,15 @@ import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { AnimatePresence, motion } from "framer-motion";
 import { MessageSquareText } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { SageShaderBg } from "./components/SageShaderBg";
 import { StudioArtifactView } from "./components/StudioGraphics";
 import { PromptInputBox, type ReasoningEffort } from "./components/ui/ai-prompt-box";
@@ -47,6 +55,13 @@ type StartRunDto = {
   assistantMessageId: number;
 };
 
+type CitationContextValue = {
+  citations: Citation[];
+  onOpen: (pageNo: number, documentId?: number | null, chunkId?: number) => void;
+};
+
+const CitationContext = createContext<CitationContextValue | null>(null);
+
 /** Rend les jetons `[citation:<chunk_id>]` du texte comme des puces cliquables vers la page source. */
 function CitationAwareText({
   content,
@@ -54,21 +69,24 @@ function CitationAwareText({
   onOpen,
 }: {
   content: string;
-  citations: Citation[];
-  onOpen: (pageNo: number, documentId?: number | null, chunkId?: number) => void;
+  citations?: Citation[];
+  onOpen?: (pageNo: number, documentId?: number | null, chunkId?: number) => void;
 }) {
+  const context = useContext(CitationContext);
+  const effectiveCitations = citations ?? context?.citations ?? [];
+  const effectiveOnOpen = onOpen ?? context?.onOpen;
   const parts = content.split(/\[citation:(\d+)\]/g);
   return (
     <>
       {parts.map((part, i) => {
         if (i % 2 === 0) return <span key={i}>{part}</span>;
         const chunkId = Number(part);
-        const cit = citations.find((c) => c.chunkId === chunkId);
+        const cit = effectiveCitations.find((c) => c.chunkId === chunkId);
         return cit ? (
           <button
             key={i}
             type="button"
-            onClick={() => onOpen(cit.pageNo, cit.documentId, cit.chunkId)}
+            onClick={() => effectiveOnOpen?.(cit.pageNo, cit.documentId, cit.chunkId)}
             className="inline-flex items-center gap-1 mx-0.5 px-1.5 py-0.5 rounded-full bg-light-primary/10 border border-light-primary/40 text-light-primary font-mono text-mono-xs align-baseline hover:bg-light-primary hover:text-light-on-primary transition-colors"
           >
             p. {cit.pageNo}
@@ -78,6 +96,138 @@ function CitationAwareText({
         );
       })}
     </>
+  );
+}
+
+/** Pair optimiste [question, réponse] tenu hors des messages persistés pendant le stream. */
+type LivePair = [Message, Message];
+
+class LiveRunStore {
+  pair: LivePair | null = null;
+  private listeners = new Set<() => void>();
+
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  getSnapshot = () => this.pair;
+
+  setPair(pair: LivePair | null) {
+    this.pair = pair;
+    for (const listener of this.listeners) listener();
+  }
+
+  updateAssistant(content: string) {
+    if (!this.pair) return;
+    this.setPair([this.pair[0], { ...this.pair[1], content }]);
+  }
+
+  appendAssistant(delta: string) {
+    if (!this.pair) return;
+    this.updateAssistant(this.pair[1].content + delta);
+  }
+}
+
+const liveRunStore = new LiveRunStore();
+
+/** Messages persistés + couple en cours (le couple remplace ses équivalents persistés). */
+function composedThread(persisted: Message[], pair: LivePair | null): Message[] {
+  if (!pair) return persisted;
+  const replaced = new Set(pair.map((m) => m.id));
+  return [...persisted.filter((m) => !replaced.has(m.id)), ...pair];
+}
+
+function MessageActions({ content, createdAt }: { content: string; createdAt: number }) {
+  const [copied, setCopied] = useState(false);
+  const date = createdAt > 0 ? new Date(createdAt) : null;
+  return (
+    <span className="flex items-center gap-gutter-sm text-light-on-surface-variant">
+      <button
+        type="button"
+        aria-label="Copier le message"
+        onClick={() => {
+          void navigator.clipboard?.writeText(content).catch(() => undefined);
+          setCopied(true);
+          window.setTimeout(() => setCopied(false), 2000);
+        }}
+        className="inline-flex items-center justify-center w-7 h-7 rounded-DEFAULT hover:bg-light-surface-container transition-colors"
+      >
+        <span className="material-symbols-outlined text-[16px]">
+          {copied ? "check" : "content_copy"}
+        </span>
+      </button>
+      {date && (
+        <span className="font-label text-label-sm">
+          {date.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function UserMessageBubble({ msg }: { msg: Message }) {
+  return (
+    <div className="flex justify-end">
+      <div className="max-w-md px-gutter-md py-2.5 rounded-lg bg-light-primary text-light-on-primary">
+        <p className="font-body text-body-md text-pretty">{msg.content}</p>
+      </div>
+    </div>
+  );
+}
+
+function AssistantMessageBubble({
+  msg,
+  documentTitle,
+  onOpen,
+}: {
+  msg: Message;
+  documentTitle: string;
+  onOpen: (pageNo: number, documentId?: number | null, chunkId?: number) => void;
+}) {
+  return (
+    <CitationContext.Provider value={{ citations: msg.citations, onOpen }}>
+      <article aria-label="Réponse de Lectio" className="flex flex-col gap-gutter-md">
+        <p className="font-body text-body-lg text-light-on-surface text-pretty whitespace-pre-wrap">
+          <CitationAwareText content={msg.content} />
+        </p>
+        {msg.citations.length > 0 && (
+          <div className="flex flex-wrap items-center gap-gutter-sm">
+            <span className="font-label text-label-sm text-light-on-surface-variant">Pages citées :</span>
+            {msg.citations.map((cit, i) => (
+              <button
+                key={cit.chunkId}
+                type="button"
+                onClick={() => onOpen(cit.pageNo, cit.documentId, cit.chunkId)}
+                className={
+                  i === 0
+                    ? "inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-light-primary text-light-on-primary font-mono text-mono-xs transition-colors duration-state-change ease-state-change"
+                    : "inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-light-surface-container border border-light-outline-variant text-light-on-surface hover:bg-light-surface-container-high font-mono text-mono-xs transition-colors duration-state-change ease-state-change"
+                }
+              >
+                <span className="material-symbols-outlined text-body-md" aria-hidden="true">description</span>
+                <span>{documentTitle} · p. {cit.pageNo}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        <MessageActions content={msg.content} createdAt={msg.createdAt} />
+      </article>
+    </CitationContext.Provider>
+  );
+}
+
+function ThreadWelcome() {
+  return (
+    <div className="flex flex-col items-center justify-center gap-gutter-sm py-16 text-center">
+      <span className="material-symbols-outlined text-[40px] text-light-outline-variant" aria-hidden="true">chat_bubble</span>
+      <p className="font-title text-title-md text-light-on-surface">Aucun message pour le moment</p>
+      <p className="font-body text-body-md text-light-on-surface-variant max-w-md text-pretty">
+        Pose une question sur tes sources pour démarrer la conversation.
+      </p>
+    </div>
   );
 }
 
@@ -1505,16 +1655,25 @@ function WorkspaceScreen({
   );
   const [editingTitle, setEditingTitle] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
-  const [streamingText, setStreamingText] = useState("");
   const [citationCatalog, setCitationCatalog] = useState<Citation[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [_activeRun, setActiveRun] = useState<{ sessionId: number; lastSeq: number } | null>(null);
+  const livePair = useSyncExternalStore(
+    liveRunStore.subscribe,
+    liveRunStore.getSnapshot,
+    liveRunStore.getSnapshot
+  );
+  const displayMessages = useMemo(
+    () => composedThread(messages, livePair),
+    [messages, livePair]
+  );
+  const isRunning = livePair !== null;
   // Auto-scroll du flux des messages uniquement
   useEffect(() => {
     const node = document.getElementById("messages-container");
     if (!node) return;
     node.scrollTop = node.scrollHeight;
-  }, [messages, streamingText, loading]);
+  }, [displayMessages, loading]);
 
   const [notes, setNotes] = useState<NoteItem[]>([]);
   const [studioLoading, setStudioLoading] = useState(false);
@@ -1596,24 +1755,26 @@ function WorkspaceScreen({
       setActiveRun((prev) => (prev ? { ...prev, lastSeq: seq } : prev));
       switch (frame.type) {
         case "accepted":
-          // Remplace l'ID temporaire du message utilisateur optimiste par l'ID réel.
-          setMessages((prev) =>
-            prev.map((m) =>
-              m.id < 0 && m.role === "user"
-                ? { ...m, id: frame.payload.userMessageId }
-                : m
-            )
-          );
+          if (liveRunStore.pair) {
+            const [user, assistant] = liveRunStore.pair;
+            liveRunStore.setPair([
+              { ...user, id: frame.payload.userMessageId },
+              { ...assistant, id: frame.payload.assistantMessageId },
+            ]);
+          }
           break;
         case "delta":
-          setStreamingText((prev) => prev + frame.payload.text);
+          liveRunStore.appendAssistant(frame.payload.text);
           break;
         case "citations":
           setCitationCatalog(frame.payload.items);
+          if (liveRunStore.pair) {
+            const [user, assistant] = liveRunStore.pair;
+            liveRunStore.setPair([user, { ...assistant, citations: frame.payload.items }]);
+          }
           break;
         case "completed":
-          // Texte final résolu (jetons [citation:…]) : remplace le texte accumulé.
-          setStreamingText(frame.payload.text);
+          liveRunStore.updateAssistant(frame.payload.text);
           break;
         case "error":
           console.error("Chat error:", frame.payload.message);
@@ -1624,8 +1785,10 @@ function WorkspaceScreen({
           void invoke<Message[]>("get_session_messages", { sessionId })
             .then((history) => {
               setMessages(history.length > 0 ? history : []);
+              liveRunStore.setPair(null);
             })
             .catch(() => {
+              liveRunStore.setPair(null);
               setLoading(false);
             });
           break;
@@ -1666,12 +1829,12 @@ function WorkspaceScreen({
     const trimmed = (textArg ?? question).trim();
     if (!trimmed || !isTauri() || selectedIds.length === 0 || sessionId === null || loading) return;
     setLoading(true);
-    setStreamingText("");
     setQuestion("");
     setActiveRun(null);
-    setMessages((prev) => [
-      ...prev,
-      { id: -Date.now(), sessionId, role: "user", content: trimmed, createdAt: Date.now(), citations: [] },
+    const stamp = Date.now();
+    liveRunStore.setPair([
+      { id: -stamp, sessionId, role: "user", content: trimmed, createdAt: stamp, citations: [] },
+      { id: -stamp - 1, sessionId, role: "assistant", content: "", createdAt: stamp, citations: [] },
     ]);
     // ask_document démarre un run en arrière-plan et retourne immédiatement les IDs.
     void invoke<StartRunDto>("ask_document", {
@@ -2253,69 +2416,30 @@ function WorkspaceScreen({
           </div>
 
           <div id="messages-container" className="flex-1 px-gutter-xl py-gutter-lg flex flex-col gap-gutter-xl max-w-4xl w-full mx-auto overflow-y-auto">
-            {messages.length > 0 || loading ? (
+            {displayMessages.length > 0 || loading ? (
               <>
-                {messages
+                {displayMessages
                   .filter((msg) => !(msg.role === "assistant" && msg.content.trim() === ""))
                   .map((msg) =>
-                  msg.role === "user" ? (
-                    <div key={msg.id} className="flex justify-end">
-                      <div className="max-w-md px-gutter-md py-2.5 rounded-lg bg-light-primary text-light-on-primary">
-                        <p className="font-body text-body-md text-pretty">{msg.content}</p>
-                      </div>
-                    </div>
-                  ) : (
-                    <article key={msg.id} aria-label="Réponse de Lectio" className="flex flex-col gap-gutter-md">
-                      <p className="font-body text-body-lg text-light-on-surface text-pretty whitespace-pre-wrap">
-                        <CitationAwareText
-                          content={msg.content}
-                          citations={msg.citations}
-                          onOpen={(pageNo, documentId, chunkId) =>
-                            chunkId
-                              ? void openCitationPanel(chunkId, pageNo, documentId)
-                              : void openPagePreview(pageNo, documentId)
-                          }
-                        />
-                      </p>
-                      {msg.citations.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-gutter-sm">
-                          <span className="font-label text-label-sm text-light-on-surface-variant">Pages citées :</span>
-                          {msg.citations.map((cit, i) => (
-                            <button
-                              key={cit.chunkId}
-                              type="button"
-                              onClick={() => void openPagePreview(cit.pageNo, cit.documentId)}
-                              className={
-                                i === 0
-                                  ? "inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-light-primary text-light-on-primary font-mono text-mono-xs transition-colors duration-state-change ease-state-change"
-                                  : "inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-light-surface-container border border-light-outline-variant text-light-on-surface hover:bg-light-surface-container-high font-mono text-mono-xs transition-colors duration-state-change ease-state-change"
-                              }
-                            >
-                              <span className="material-symbols-outlined text-body-md" aria-hidden="true">description</span>
-                              <span>{activeDoc?.title ?? "Document"} · p. {cit.pageNo}</span>
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </article>
-                  )
-                )}
-                {loading && (
+                    msg.role === "user" ? (
+                      <UserMessageBubble key={msg.id} msg={msg} />
+                    ) : (
+                      <AssistantMessageBubble
+                        key={msg.id}
+                        msg={msg}
+                        documentTitle={activeDoc?.title ?? "Document"}
+                        onOpen={(pageNo, documentId, chunkId) =>
+                          chunkId
+                            ? void openCitationPanel(chunkId, pageNo, documentId)
+                            : void openPagePreview(pageNo, documentId)
+                        }
+                      />
+                    )
+                  )}
+                {loading && (!livePair || livePair[1].content.trim() === "") && (
                   <article aria-label="Réponse de Lectio" className="flex flex-col gap-gutter-md">
                     <p className="font-body text-body-lg text-light-on-surface text-pretty whitespace-pre-wrap">
-                      {streamingText ? (
-                        <CitationAwareText
-                          content={streamingText}
-                          citations={citationCatalog ?? []}
-                          onOpen={(pageNo, documentId, chunkId) =>
-                            chunkId
-                              ? void openCitationPanel(chunkId, pageNo, documentId)
-                              : void openPagePreview(pageNo, documentId)
-                          }
-                        />
-                      ) : (
-                        "Recherche dans vos sources…"
-                      )}
+                      Recherche dans vos sources…
                     </p>
                   </article>
                 )}
@@ -2336,11 +2460,7 @@ function WorkspaceScreen({
                 )}
               </>
             ) : (
-              <div className="flex flex-col items-center justify-center gap-gutter-sm py-16 text-center">
-                <span className="material-symbols-outlined text-[40px] text-light-outline-variant" aria-hidden="true">chat_bubble</span>
-                <p className="font-title text-title-md text-light-on-surface">Aucun message pour le moment</p>
-                <p className="font-body text-body-md text-light-on-surface-variant max-w-md text-pretty">Pose une question sur tes sources pour démarrer la conversation.</p>
-              </div>
+              <ThreadWelcome />
             )}
           </div>
 
