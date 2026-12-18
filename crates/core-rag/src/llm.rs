@@ -20,6 +20,20 @@ pub enum StudioKind {
     MindMap,
     /// Two-voice revision dialogue meant to be read aloud.
     Podcast,
+    /// Structured Markdown summary.
+    Summary,
+    /// Flashcard deck (same payload shape as `Report`).
+    Flashcards,
+    /// Word document source (Markdown converted to `.docx` by the shell).
+    Docx,
+    /// Slide deck source (Markdown converted to `.pptx` by the shell).
+    Pptx,
+    /// Spreadsheet source (lines converted to `.xlsx` by the shell).
+    Xlsx,
+    /// Standalone HTML page.
+    Html,
+    /// PDF source (plain text converted to a simple PDF by the shell).
+    Pdf,
 }
 
 /// Configuration for the local inference server (Ollama by default).
@@ -330,6 +344,21 @@ Si les extraits ne permettent pas de répondre avec certitude, dis-le clairement
         title: &str,
         chunks: &[(PageNumber, String)],
     ) -> Result<String, CoreError> {
+        self.generate_studio_with_prompt(kind, title, chunks, None)
+    }
+
+    /// Generates a Studio artifact, optionally steered by a user prompt.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Llm`] if the local server is unreachable or returns an error.
+    pub fn generate_studio_with_prompt(
+        &self,
+        kind: StudioKind,
+        title: &str,
+        chunks: &[(PageNumber, String)],
+        prompt: Option<&str>,
+    ) -> Result<String, CoreError> {
         if chunks.is_empty() {
             return Err(CoreError::InvalidData(
                 "aucun passage exploitable pour générer dans le Studio".to_owned(),
@@ -363,12 +392,63 @@ Si les extraits ne permettent pas de répondre avec certitude, dis-le clairement
                  Réponds UNIQUEMENT avec un objet JSON valide (sans texte avant/après, sans balises markdown) au format exact : \
                  {\"title\":\"Titre du podcast\",\"lines\":[{\"speaker\":\"Léa\",\"text\":\"...\"},{\"speaker\":\"Marc\",\"text\":\"...\"}]}"
             }
+            StudioKind::Flashcards => {
+                "Génère 8 flashcards de révision en français basées uniquement sur ces extraits. \
+                 Réponds UNIQUEMENT avec un objet JSON valide (sans texte avant/après, sans balises markdown) au format exact : \
+                 {\"cards\":[{\"title\":\"...\",\"front\":\"Question ou concept clé\",\"back\":\"Explication précise\",\"page\":1}]}"
+            }
+            StudioKind::Summary => {
+                "Rédige une synthèse structurée en français (Markdown : titres ##, listes, définitions) \
+                 fondée uniquement sur ces extraits. Termine par une section « À retenir »."
+            }
+            StudioKind::Docx => {
+                "Rédige le contenu d'un document Word en français au format Markdown structuré \
+                 (titres # et ##, paragraphes, listes), fondé uniquement sur ces extraits."
+            }
+            StudioKind::Pptx => {
+                "Rédige le contenu d'une présentation en français au format Markdown : \
+                 chaque diapositive commence par un titre « ## Titre » suivi de puces courtes, fondé uniquement sur ces extraits."
+            }
+            StudioKind::Xlsx => {
+                "Produis un tableau de synthèse en français au format Markdown (tableau | Colonne | … |), \
+                 fondé uniquement sur ces extraits. Une ligne par idée clé avec sa page."
+            }
+            StudioKind::Html => {
+                "Génère une page HTML autonome et complète en français (<!doctype html>, <style> interne, \
+                 aucun script) qui présente ces extraits de façon claire et pédagogique."
+            }
+            StudioKind::Pdf => {
+                "Rédige le texte d'un document PDF en français, structuré en titres et paragraphes courts, \
+                 fondé uniquement sur ces extraits."
+            }
         };
 
-        let system_prompt = "Tu es Lectio Studio, un générateur pédagogique 100 % local et fidèle aux sources. Tu produis strictement du JSON valide.";
-        let user_prompt = format!("Document : {title}\n\nExtraits :\n{context}\nConsigne : {instruction}");
+        let json_kind = matches!(
+            kind,
+            StudioKind::Quiz
+                | StudioKind::Report
+                | StudioKind::MindMap
+                | StudioKind::Podcast
+                | StudioKind::Flashcards
+        );
+        let system_prompt = if json_kind {
+            "Tu es Lectio Studio, un générateur pédagogique 100 % local et fidèle aux sources. Tu produis strictement du JSON valide."
+        } else {
+            "Tu es Lectio Studio, un générateur pédagogique 100 % local et fidèle aux sources. Tu réponds uniquement dans le format demandé."
+        };
+        let steer = prompt
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map_or_else(String::new, |value| format!("\nOrientation demandée : {value}"));
+        let user_prompt = format!(
+            "Document : {title}\n\nExtraits :\n{context}\nConsigne : {instruction}{steer}"
+        );
         let raw = self.send_chat(system_prompt, &user_prompt)?;
-        Ok(strip_json_fences(&raw))
+        Ok(if json_kind {
+            strip_json_fences(&raw)
+        } else {
+            raw.trim().to_owned()
+        })
     }
 
     fn send_chat(&self, system_prompt: &str, user_prompt: &str) -> Result<String, CoreError> {
