@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS embedding_indexes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     spec TEXT NOT NULL,
     vector_table TEXT NOT NULL DEFAULT 'chunk_embeddings',
-    state TEXT NOT NULL DEFAULT 'active',
+    state TEXT NOT NULL DEFAULT 'ACTIVE',
     created_at INTEGER NOT NULL DEFAULT (unixepoch())
 );
 
@@ -85,7 +85,8 @@ CREATE TABLE IF NOT EXISTS chunk_embeddings (
     chunk_id INTEGER PRIMARY KEY REFERENCES chunks(id) ON DELETE CASCADE,
     model TEXT NOT NULL,
     dims INTEGER NOT NULL,
-    vector BLOB NOT NULL
+    vector BLOB NOT NULL,
+    embedding_index_id INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -314,7 +315,7 @@ pub struct EmbeddingIndexRecord {
     pub spec: String,
     /// Table holding the vectors.
     pub vector_table: String,
-    /// `active` / `building` / `retired`.
+    /// States: `ACTIVE` / `BUILDING` / `RETIRED`.
     pub state: String,
     /// Unix timestamp (seconds) of creation.
     pub created_at: i64,
@@ -678,11 +679,16 @@ impl Store {
             "ALTER TABLE documents ADD COLUMN folder_id INTEGER",
             "ALTER TABLE documents ADD COLUMN embedding_index_id INTEGER",
             "ALTER TABLE documents ADD COLUMN error_message TEXT",
+            "ALTER TABLE chunk_embeddings ADD COLUMN embedding_index_id INTEGER",
         ] {
             let _ = conn.execute(column, []);
         }
         let _ = conn.execute(
             "UPDATE documents SET content_hash = source_hash, dedup_key = source_hash WHERE content_hash IS NULL",
+            [],
+        );
+        let _ = conn.execute(
+            "UPDATE embedding_indexes SET state = UPPER(state)",
             [],
         );
         let _ = conn.execute(
@@ -847,6 +853,7 @@ impl Store {
     pub fn upsert_chunk_embeddings(
         &mut self,
         model: &str,
+        embedding_index_id: Option<i64>,
         embeddings: &[(ChunkId, Vec<f32>)],
     ) -> Result<(), CoreError> {
         let Some((_, first)) = embeddings.first() else {
@@ -860,12 +867,13 @@ impl Store {
         let tx = self.conn.transaction()?;
         {
             let mut stmt = tx.prepare(
-                "INSERT INTO chunk_embeddings (chunk_id, model, dims, vector)
-                 VALUES (?1, ?2, ?3, ?4)
+                "INSERT INTO chunk_embeddings (chunk_id, model, dims, vector, embedding_index_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
                  ON CONFLICT(chunk_id) DO UPDATE SET
                     model = excluded.model,
                     dims = excluded.dims,
-                    vector = excluded.vector",
+                    vector = excluded.vector,
+                    embedding_index_id = excluded.embedding_index_id",
             )?;
             let dims_i64 = i64::try_from(dims)
                 .map_err(|_| CoreError::InvalidData("embedding dims overflow".to_owned()))?;
@@ -879,7 +887,13 @@ impl Store {
                 }
                 let normalized = normalize_l2(vec);
                 let blob = encode_f32_slice(&normalized);
-                stmt.execute(params![chunk_id.get(), model, dims_i64, blob])?;
+                stmt.execute(params![
+                    chunk_id.get(),
+                    model,
+                    dims_i64,
+                    blob,
+                    embedding_index_id
+                ])?;
             }
         }
         tx.commit()?;
@@ -1387,13 +1401,6 @@ impl Store {
         Ok(())
     }
 
-    /// Deletes a document and all its cascaded pages, chunks, embeddings, sessions, and notes.
-    ///
-    /// Returns the managed PDF path if the document existed so the caller can remove the file.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CoreError::Database`] if deletion fails.
     /// Finds a document by its deduplication key within a workspace.
     ///
     /// # Errors
@@ -1452,11 +1459,17 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns [`CoreError::Database`] if insertion fails.
+    /// Returns [`CoreError::Database`] if insertion fails, or [`CoreError::InvalidData`] if the name is blank.
     pub fn create_workspace(&self, name: &str) -> Result<WorkspaceRecord, CoreError> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err(CoreError::InvalidData(
+                "le nom du workspace ne peut pas être vide".to_owned(),
+            ));
+        }
         self.conn.execute(
             "INSERT INTO workspaces (name) VALUES (?1)",
-            params![name.trim()],
+            params![trimmed],
         )?;
         let id = self.conn.last_insert_rowid();
         self.workspace(id)?
@@ -1481,22 +1494,34 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns [`CoreError::Database`] if the update fails.
+    /// Returns [`CoreError::Database`] if the update fails, or [`CoreError::InvalidData`] if the name is blank.
     pub fn rename_workspace(&self, id: i64, name: &str) -> Result<(), CoreError> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err(CoreError::InvalidData(
+                "le nom du workspace ne peut pas être vide".to_owned(),
+            ));
+        }
         self.conn.execute(
             "UPDATE workspaces SET name = ?1, updated_at = unixepoch() WHERE id = ?2",
-            params![name.trim(), id],
+            params![trimmed, id],
         )?;
         Ok(())
     }
 
     /// Deletes a workspace and its documents (sessions follow their documents by cascade).
     /// Returns the managed PDF paths so the caller can remove the files.
+    /// The default workspace (id 1) cannot be deleted.
     ///
     /// # Errors
     ///
-    /// Returns [`CoreError::Database`] if deletion fails.
+    /// Returns [`CoreError::Database`] if deletion fails, or [`CoreError::InvalidData`] for the default workspace.
     pub fn delete_workspace(&self, id: i64) -> Result<Vec<String>, CoreError> {
+        if id == 1 {
+            return Err(CoreError::InvalidData(
+                "le workspace par défaut ne peut pas être supprimé".to_owned(),
+            ));
+        }
         let mut stmt = self.conn.prepare(
             "SELECT managed_path FROM documents WHERE workspace_id = ?1",
         )?;
@@ -1512,7 +1537,8 @@ impl Store {
         Ok(paths)
     }
 
-    /// Records a new active embedding index spec, retiring the previous active one.
+    /// Records an active embedding index spec, retiring the previous active one when it changes.
+    /// Reuses the current active index when the spec and vector table are unchanged.
     ///
     /// # Errors
     ///
@@ -1522,21 +1548,31 @@ impl Store {
         spec_json: &str,
         vector_table: &str,
     ) -> Result<EmbeddingIndexRecord, CoreError> {
+        if let Some(active) = self.active_embedding_index()? {
+            if active.spec == spec_json && active.vector_table == vector_table {
+                return Ok(active);
+            }
+        }
         self.conn.execute(
-            "UPDATE embedding_indexes SET state = 'retired' WHERE state = 'active'",
+            "UPDATE embedding_indexes SET state = 'RETIRED' WHERE state = 'ACTIVE'",
             [],
         )?;
         self.conn.execute(
-            "INSERT INTO embedding_indexes (spec, vector_table, state) VALUES (?1, ?2, 'active')",
+            "INSERT INTO embedding_indexes (spec, vector_table, state) VALUES (?1, ?2, 'ACTIVE')",
             params![spec_json, vector_table],
         )?;
         let id = self.conn.last_insert_rowid();
+        let created_at = self.conn.query_row(
+            "SELECT created_at FROM embedding_indexes WHERE id = ?1",
+            [id],
+            |row| row.get(0),
+        )?;
         Ok(EmbeddingIndexRecord {
             id,
             spec: spec_json.to_owned(),
             vector_table: vector_table.to_owned(),
-            state: "active".to_owned(),
-            created_at: 0,
+            state: "ACTIVE".to_owned(),
+            created_at,
         })
     }
 
@@ -1547,7 +1583,7 @@ impl Store {
     /// Returns [`CoreError::Database`] if reading fails.
     pub fn active_embedding_index(&self) -> Result<Option<EmbeddingIndexRecord>, CoreError> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, spec, vector_table, state, created_at FROM embedding_indexes WHERE state = 'active' ORDER BY id DESC LIMIT 1",
+            "SELECT id, spec, vector_table, state, created_at FROM embedding_indexes WHERE state = 'ACTIVE' ORDER BY id DESC LIMIT 1",
         )?;
         stmt.query_row([], |row| {
             Ok(EmbeddingIndexRecord {
@@ -1579,7 +1615,8 @@ impl Store {
         Ok(())
     }
 
-    /// Deletes a document and its cascaded data. Refused while indexing is pending/processing.
+    /// Deletes a document and all its cascaded pages, chunks, embeddings, sessions, and notes.
+    /// Refused while indexing is pending/processing. Returns the managed PDF path so the caller can remove the file.
     ///
     /// # Errors
     ///
@@ -2055,6 +2092,7 @@ mod tests {
         // Vector embeddings + hybrid search
         store.upsert_chunk_embeddings(
             "test-model",
+            None,
             &[
                 (chunk_ids[0], vec![1.0, 0.0, 0.0]),
                 (chunk_ids[1], vec![0.0, 1.0, 0.0]),
@@ -2154,6 +2192,136 @@ mod tests {
         assert_eq!(listed.len(), 1);
         store.delete_artifact(created.id)?;
         assert!(store.artifacts(None)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn dedup_statuses_and_delete_guard_roundtrip() -> Result<(), CoreError> {
+        let mut store = Store::open_in_memory()?;
+        let p1 = PageNumber::new(1)?;
+        let pages = vec![ExtractedPage {
+            page_no: p1,
+            text: "Réseaux et routage.".to_owned(),
+        }];
+        let chunks = vec![ChunkDraft {
+            page_no: p1,
+            ordinal: 0,
+            text: "Réseaux et routage.".to_owned(),
+        }];
+
+        let (doc_id, _) = store.insert_document(&sample_doc(), &pages, &chunks, 5)?;
+        let found = store
+            .document_by_dedup_key(1, "abc123")?
+            .ok_or_else(|| CoreError::InvalidData("document attendu".to_owned()))?;
+        assert_eq!(found.id, doc_id);
+        assert_eq!(found.workspace_id, 1);
+        assert!(store.document_by_dedup_key(2, "abc123")?.is_none());
+
+        store.update_document_status(doc_id, DocumentStatus::Pending, None)?;
+        assert!(store.delete_document(doc_id).is_err());
+        store.update_document_status(doc_id, DocumentStatus::Failed, Some("extraction impossible"))?;
+        let failed = store
+            .document(doc_id)?
+            .ok_or_else(|| CoreError::InvalidData("document attendu".to_owned()))?;
+        assert_eq!(failed.status, DocumentStatus::Failed);
+        assert_eq!(failed.error_message.as_deref(), Some("extraction impossible"));
+
+        let removed = store.delete_document(doc_id)?;
+        assert_eq!(removed.as_deref(), Some("/data/reseaux.pdf"));
+        assert!(store.document(doc_id)?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn workspaces_crud_and_delete_roundtrip() -> Result<(), CoreError> {
+        let mut store = Store::open_in_memory()?;
+        let initial = store.workspaces()?;
+        assert_eq!(initial.len(), 1);
+        assert_eq!(initial[0].id, 1);
+        assert!(store.create_workspace("   ").is_err());
+
+        let created = store.create_workspace("  Révisions  ")?;
+        assert_eq!(created.name, "Révisions");
+        store.rename_workspace(created.id, "Examens")?;
+        assert_eq!(
+            store.workspace(created.id)?.map(|w| w.name),
+            Some("Examens".to_owned())
+        );
+
+        let p1 = PageNumber::new(1)?;
+        let pages = vec![ExtractedPage {
+            page_no: p1,
+            text: "Graphes.".to_owned(),
+        }];
+        let chunks = vec![ChunkDraft {
+            page_no: p1,
+            ordinal: 0,
+            text: "Graphes.".to_owned(),
+        }];
+        let mut doc = sample_doc();
+        doc.workspace_id = created.id;
+        let (doc_id, _) = store.insert_document(&doc, &pages, &chunks, 5)?;
+        let dup = store
+            .document_by_dedup_key(created.id, "abc123")?
+            .ok_or_else(|| CoreError::InvalidData("document attendu".to_owned()))?;
+        assert_eq!(dup.id, doc_id);
+
+        let removed_paths = store.delete_workspace(created.id)?;
+        assert_eq!(removed_paths, vec!["/data/reseaux.pdf".to_owned()]);
+        assert!(store.document(doc_id)?.is_none());
+        assert!(store.workspace(created.id)?.is_none());
+        assert!(store.delete_workspace(1).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn embedding_index_lifecycle_roundtrip() -> Result<(), CoreError> {
+        let mut store = Store::open_in_memory()?;
+        let first = store.set_active_embedding_spec("{\"id\":\"nomic\"}", "chunk_embeddings")?;
+        assert_eq!(first.state, "ACTIVE");
+        let reused = store.set_active_embedding_spec("{\"id\":\"nomic\"}", "chunk_embeddings")?;
+        assert_eq!(reused.id, first.id);
+
+        let second = store.set_active_embedding_spec("{\"id\":\"bge\"}", "chunk_embeddings")?;
+        assert_ne!(second.id, first.id);
+        let active = store
+            .active_embedding_index()?
+            .ok_or_else(|| CoreError::InvalidData("index actif attendu".to_owned()))?;
+        assert_eq!(active.id, second.id);
+        let retired_state: String = store.conn.query_row(
+            "SELECT state FROM embedding_indexes WHERE id = ?1",
+            [first.id],
+            |row| row.get(0),
+        )?;
+        assert_eq!(retired_state, "RETIRED");
+
+        let p1 = PageNumber::new(1)?;
+        let pages = vec![ExtractedPage {
+            page_no: p1,
+            text: "Index.".to_owned(),
+        }];
+        let chunks = vec![ChunkDraft {
+            page_no: p1,
+            ordinal: 0,
+            text: "Index.".to_owned(),
+        }];
+        let (doc_id, chunk_ids) = store.insert_document(&sample_doc(), &pages, &chunks, 5)?;
+        store.set_document_embedding_index(doc_id, second.id)?;
+        assert_eq!(
+            store.document(doc_id)?.and_then(|d| d.embedding_index_id),
+            Some(second.id)
+        );
+        store.upsert_chunk_embeddings(
+            "bge",
+            Some(second.id),
+            &[(chunk_ids[0], vec![1.0, 0.0])],
+        )?;
+        let stored_index: Option<i64> = store.conn.query_row(
+            "SELECT embedding_index_id FROM chunk_embeddings WHERE chunk_id = ?1",
+            [chunk_ids[0].get()],
+            |row| row.get(0),
+        )?;
+        assert_eq!(stored_index, Some(second.id));
         Ok(())
     }
 }
