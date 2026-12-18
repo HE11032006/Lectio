@@ -19,7 +19,8 @@ pub use pdf::{ExtractedPage, PageNumber, PdfBackend};
 pub use pdfium_backend::PdfiumBackend;
 pub use rerank::rerank_hits;
 pub use store::{
-    assess_retrieval_confidence, ChunkId, CitationRecord, DocumentId, DocumentRecord,
+    assess_retrieval_confidence, ArtifactRecord, ArtifactStatus, ChunkId, CitationRecord,
+    DocumentId, DocumentRecord,
     DocumentStatus, MessageRecord, MessageRole, NewDocument, NoteKind, NoteRecord,
     RetrievalConfidence, SearchHit, SessionId, SessionRecord, Store,
 };

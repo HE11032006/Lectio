@@ -102,6 +102,20 @@ CREATE TABLE IF NOT EXISTS notes (
     created_at INTEGER NOT NULL DEFAULT (unixepoch())
 );
 
+CREATE TABLE IF NOT EXISTS artifacts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    document_id INTEGER REFERENCES documents(id) ON DELETE SET NULL,
+    format TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    title TEXT NOT NULL,
+    content TEXT NOT NULL DEFAULT '',
+    generation INTEGER NOT NULL DEFAULT 1,
+    metadata TEXT NOT NULL DEFAULT '{}',
+    error_message TEXT,
+    created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+    updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -362,6 +376,75 @@ impl NoteKind {
             other => Err(CoreError::InvalidData(format!("unknown note kind: {other}"))),
         }
     }
+}
+
+/// Lifecycle of a Studio job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArtifactStatus {
+    /// Queued, not started yet.
+    Pending,
+    /// Generation running in the background worker.
+    Processing,
+    /// Content ready.
+    Ready,
+    /// Generation failed (see `error_message`).
+    Failed,
+    /// Cancelled by the user before completion.
+    Cancelled,
+}
+
+impl ArtifactStatus {
+    /// Stable string stored in SQLite and exposed to the UI.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Processing => "processing",
+            Self::Ready => "ready",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+
+    fn from_str(value: &str) -> Result<Self, CoreError> {
+        match value {
+            "pending" => Ok(Self::Pending),
+            "processing" => Ok(Self::Processing),
+            "ready" => Ok(Self::Ready),
+            "failed" => Ok(Self::Failed),
+            "cancelled" => Ok(Self::Cancelled),
+            other => Err(CoreError::InvalidData(format!(
+                "unknown artifact status: {other}"
+            ))),
+        }
+    }
+}
+
+/// A persisted Studio artifact (one job, possibly several generations).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtifactRecord {
+    /// Unique identifier.
+    pub id: i64,
+    /// Primary source document, if any.
+    pub document_id: Option<DocumentId>,
+    /// Studio format key (summary, docx, quiz, …).
+    pub format: String,
+    /// Current job status.
+    pub status: ArtifactStatus,
+    /// Short title.
+    pub title: String,
+    /// Generated primary content (text/JSON/HTML source).
+    pub content: String,
+    /// 1 for the first generation, incremented on regenerate.
+    pub generation: i64,
+    /// JSON metadata: sources, prompt, options, model.
+    pub metadata: String,
+    /// Failure reason when `status == Failed`.
+    pub error_message: Option<String>,
+    /// Unix timestamp (seconds) of creation.
+    pub created_at: i64,
+    /// Unix timestamp (seconds) of last update.
+    pub updated_at: i64,
 }
 
 /// A persisted note or Studio artifact linked optionally to a document.
@@ -1247,6 +1330,186 @@ impl Store {
         self.conn.execute("DELETE FROM notes WHERE id = ?1", [note_id])?;
         Ok(())
     }
+
+    /// Creates a Studio artifact in `pending` state, ready to be enqueued.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if insertion fails.
+    pub fn create_artifact(
+        &self,
+        document_id: Option<DocumentId>,
+        format: &str,
+        title: &str,
+        metadata: &str,
+    ) -> Result<ArtifactRecord, CoreError> {
+        self.conn.execute(
+            "INSERT INTO artifacts (document_id, format, status, title, content, generation, metadata)
+             VALUES (?1, ?2, 'pending', ?3, '', 1, ?4)",
+            params![document_id.map(DocumentId::get), format, title, metadata],
+        )?;
+        let id = self.conn.last_insert_rowid();
+        self.artifact(id)?
+            .ok_or_else(|| CoreError::InvalidData("created artifact could not be read back".to_owned()))
+    }
+
+    /// Fetches one artifact by ID.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if reading fails.
+    pub fn artifact(&self, id: i64) -> Result<Option<ArtifactRecord>, CoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, document_id, format, status, title, content, generation, metadata, error_message, created_at, updated_at
+             FROM artifacts WHERE id = ?1",
+        )?;
+        stmt.query_row([id], map_artifact_row)
+            .optional()
+            .map_err(CoreError::from)
+    }
+
+    /// Lists artifacts, newest first, optionally scoped to one document.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if reading fails.
+    pub fn artifacts(&self, document_id: Option<DocumentId>) -> Result<Vec<ArtifactRecord>, CoreError> {
+        let mut out = Vec::new();
+        if let Some(doc_id) = document_id {
+            let mut stmt = self.conn.prepare(
+                "SELECT id, document_id, format, status, title, content, generation, metadata, error_message, created_at, updated_at
+                 FROM artifacts WHERE document_id = ?1 ORDER BY id DESC",
+            )?;
+            let rows = stmt.query_map([doc_id.get()], map_artifact_row)?;
+            for row in rows {
+                out.push(row?);
+            }
+        } else {
+            let mut stmt = self.conn.prepare(
+                "SELECT id, document_id, format, status, title, content, generation, metadata, error_message, created_at, updated_at
+                 FROM artifacts ORDER BY id DESC",
+            )?;
+            let rows = stmt.query_map([], map_artifact_row)?;
+            for row in rows {
+                out.push(row?);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Updates status/content/error of an artifact after a job step.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if the update fails.
+    pub fn update_artifact(
+        &self,
+        id: i64,
+        status: ArtifactStatus,
+        content: Option<&str>,
+        error_message: Option<&str>,
+    ) -> Result<(), CoreError> {
+        self.conn.execute(
+            "UPDATE artifacts SET status = ?1,
+                content = COALESCE(?2, content),
+                error_message = ?3,
+                updated_at = unixepoch()
+             WHERE id = ?4",
+            params![status.as_str(), content, error_message, id],
+        )?;
+        Ok(())
+    }
+
+    /// Resets an artifact for a new generation (status pending, generation + 1).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if the update fails, or
+    /// [`CoreError::InvalidData`] if the artifact does not exist.
+    pub fn regenerate_artifact(&self, id: i64) -> Result<ArtifactRecord, CoreError> {
+        let changed = self.conn.execute(
+            "UPDATE artifacts SET status = 'pending', generation = generation + 1,
+                error_message = NULL, updated_at = unixepoch()
+             WHERE id = ?1",
+            [id],
+        )?;
+        if changed == 0 {
+            return Err(CoreError::InvalidData(format!(
+                "artifact introuvable: {id}"
+            )));
+        }
+        self.artifact(id)?
+            .ok_or_else(|| CoreError::InvalidData("artifact could not be read back".to_owned()))
+    }
+
+    /// Deletes an artifact row.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if deletion fails.
+    pub fn delete_artifact(&self, id: i64) -> Result<(), CoreError> {
+        self.conn.execute("DELETE FROM artifacts WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Fetches one chunk with its document and page (citation panel).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if reading fails.
+    pub fn chunk(
+        &self,
+        chunk_id: ChunkId,
+    ) -> Result<Option<(ChunkId, DocumentId, PageNumber, String)>, CoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, document_id, page_no, text FROM chunks WHERE id = ?1",
+        )?;
+        stmt.query_row([chunk_id.get()], |row| {
+            let page_no = PageNumber::new(row.get(2)?).map_err(|err| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    2,
+                    rusqlite::types::Type::Integer,
+                    Box::new(err),
+                )
+            })?;
+            Ok((
+                ChunkId::new(row.get(0)?),
+                DocumentId::new(row.get(1)?),
+                page_no,
+                row.get(3)?,
+            ))
+        })
+        .optional()
+        .map_err(CoreError::from)
+    }
+
+    /// Deletes a message and, if it is an assistant reply, the user question right before it.
+    /// Used by retry of the latest failed turn.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if deletion fails.
+    pub fn delete_turn(&self, assistant_message_id: i64) -> Result<(), CoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT session_id FROM messages WHERE id = ?1 AND role = 'assistant'",
+        )?;
+        let session_id: Option<i64> = stmt
+            .query_row([assistant_message_id], |row| row.get(0))
+            .optional()?;
+        let Some(session_id) = session_id else {
+            return Err(CoreError::InvalidData(format!(
+                "message assistant introuvable: {assistant_message_id}"
+            )));
+        };
+        self.conn.execute(
+            "DELETE FROM messages WHERE id = ?1 OR id = (
+                SELECT id FROM messages WHERE session_id = ?2 AND role = 'user' AND id < ?1
+                ORDER BY id DESC LIMIT 1
+            )",
+            params![assistant_message_id, session_id],
+        )?;
+        Ok(())
+    }
 }
 
 fn map_document_row(row: &Row<'_>) -> rusqlite::Result<DocumentRecord> {
@@ -1290,6 +1553,26 @@ fn map_note_row(row: &Row<'_>) -> rusqlite::Result<NoteRecord> {
         title: row.get(3)?,
         content: row.get(4)?,
         created_at: row.get(5)?,
+    })
+}
+
+fn map_artifact_row(row: &Row<'_>) -> rusqlite::Result<ArtifactRecord> {
+    let status_str: String = row.get(3)?;
+    let status = ArtifactStatus::from_str(&status_str).map_err(|err| {
+        rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(err))
+    })?;
+    Ok(ArtifactRecord {
+        id: row.get(0)?,
+        document_id: row.get::<_, Option<i64>>(1)?.map(DocumentId::new),
+        format: row.get(2)?,
+        status,
+        title: row.get(4)?,
+        content: row.get(5)?,
+        generation: row.get(6)?,
+        metadata: row.get(7)?,
+        error_message: row.get(8)?,
+        created_at: row.get(9)?,
+        updated_at: row.get(10)?,
     })
 }
 
@@ -1487,6 +1770,30 @@ mod tests {
         assert_eq!(messages.len(), 2);
         assert_eq!(messages[1].id, assistant_id);
         assert_eq!(messages[1].content, "Réponse finale.");
+        Ok(())
+    }
+
+    #[test]
+    fn artifact_lifecycle_roundtrip() -> Result<(), CoreError> {
+        let store = Store::open_in_memory()?;
+        let created = store.create_artifact(None, "quiz", "Quiz", "{}")?;
+        assert_eq!(created.status, ArtifactStatus::Pending);
+        assert_eq!(created.generation, 1);
+
+        store.update_artifact(
+            created.id,
+            ArtifactStatus::Ready,
+            Some("{\"questions\":[]}"),
+            None,
+        )?;
+        let regenerated = store.regenerate_artifact(created.id)?;
+        assert_eq!(regenerated.status, ArtifactStatus::Pending);
+        assert_eq!(regenerated.generation, 2);
+
+        let listed = store.artifacts(None)?;
+        assert_eq!(listed.len(), 1);
+        store.delete_artifact(created.id)?;
+        assert!(store.artifacts(None)?.is_empty());
         Ok(())
     }
 }
