@@ -211,7 +211,7 @@ pub enum DocumentStatus {
     Unsearchable,
     /// Managed PDF copy or library root is temporarily inaccessible.
     Unavailable,
-    /// Queued for indexing (job lifecycle, SurfSense-style).
+    /// Queued for indexing (job lifecycle).
     Pending,
     /// Indexation running.
     Processing,
