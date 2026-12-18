@@ -69,7 +69,28 @@ pub fn ingest_pdf_with_ocr(
         )));
     }
 
+    validate_pdf_signature(source_path)?;
     let source_hash = hash_file_blake3(source_path)?;
+
+    // Déduplication : le même contenu dans le même workspace ne crée pas de doublon.
+    if let Some(existing) = store.document_by_dedup_key(1, &source_hash)? {
+        if !matches!(
+            existing.status,
+            DocumentStatus::Failed | DocumentStatus::Cancelled
+        ) {
+            let chunk_count = store
+                .document_chunks(existing.id, 1_000_000)?
+                .len();
+            return Ok(IngestReport {
+                document_id: existing.id,
+                title: existing.title,
+                page_count: existing.page_count,
+                chunk_count,
+                status: existing.status,
+            });
+        }
+    }
+
     let pdfs_dir = library_dir.join("pdfs");
     fs::create_dir_all(&pdfs_dir)
         .map_err(|err| CoreError::PdfBackend(format!("impossible de créer {pdfs_dir:?} : {err}")))?;
@@ -78,7 +99,7 @@ pub fn ingest_pdf_with_ocr(
     let temp_path = pdfs_dir.join(format!("{source_hash}.pdf.tmp"));
 
     if !managed_path.exists() {
-        if let Err(err) = fs::copy(source_path, &temp_path) {
+        if let Err(err) = copy_streaming(source_path, &temp_path) {
             let _ = fs::remove_file(&temp_path);
             return Err(CoreError::PdfBackend(format!(
                 "échec de copie du PDF : {err}"
@@ -122,14 +143,18 @@ pub fn ingest_pdf_with_ocr(
     };
 
     let title = derive_title(source_path);
-    let new_doc = NewDocument {
-        title: title.clone(),
-        source_path: path_to_string(source_path),
-        managed_path: path_to_string(&managed_path),
+    let size_bytes = fs::metadata(source_path).map_or(0, |meta| meta.len());
+    let mut new_doc = NewDocument::file(
+        title.clone(),
+        path_to_string(source_path),
+        path_to_string(&managed_path),
         source_hash,
         page_count,
         status,
-    };
+    );
+    new_doc.document_metadata = format!(
+        "{{\"mime_type\":\"application/pdf\",\"size_bytes\":{size_bytes},\"suffix\":\".pdf\"}}"
+    );
 
     let (document_id, chunk_ids) = store.insert_document(
         &new_doc,
@@ -145,6 +170,45 @@ pub fn ingest_pdf_with_ocr(
         chunk_count: chunk_ids.len(),
         status,
     })
+}
+
+/// Rejects files whose first bytes are not the PDF signature (`%PDF-`).
+fn validate_pdf_signature(path: &Path) -> Result<(), CoreError> {
+    use std::io::Read as _;
+    let mut file = fs::File::open(path)
+        .map_err(|err| CoreError::PdfBackend(format!("impossible d'ouvrir le PDF : {err}")))?;
+    let mut header = [0_u8; 5];
+    file.read_exact(&mut header).map_err(|err| {
+        CoreError::PdfBackend(format!("fichier trop court pour un PDF : {err}"))
+    })?;
+    if &header != b"%PDF-" {
+        return Err(CoreError::PdfBackend(
+            "signature PDF invalide (en-tête %PDF- absent)".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// Copies a file in 64 KiB chunks instead of loading it fully in memory.
+fn copy_streaming(source: &Path, destination: &Path) -> Result<(), CoreError> {
+    use std::io::Write as _;
+    let mut reader = fs::File::open(source)
+        .map_err(|err| CoreError::PdfBackend(format!("impossible d'ouvrir le PDF : {err}")))?;
+    let mut writer = fs::File::create(destination)
+        .map_err(|err| CoreError::PdfBackend(format!("impossible de créer la copie gérée : {err}")))?;
+    let mut buffer = [0_u8; 65_536];
+    loop {
+        let read = reader
+            .read(&mut buffer)
+            .map_err(|err| CoreError::PdfBackend(format!("erreur de lecture PDF : {err}")))?;
+        if read == 0 {
+            break;
+        }
+        writer
+            .write_all(&buffer[..read])
+            .map_err(|err| CoreError::PdfBackend(format!("erreur d'écriture de la copie : {err}")))?;
+    }
+    Ok(())
 }
 
 fn hash_file_blake3(path: &Path) -> Result<String, CoreError> {

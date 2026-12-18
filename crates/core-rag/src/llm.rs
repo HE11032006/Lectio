@@ -57,6 +57,41 @@ impl Default for LocalLlmConfig {
     }
 }
 
+/// Versioned description of the embedding model that built an index.
+/// Stored as JSON in `embedding_indexes.spec` so later config edits cannot
+/// silently change the meaning of existing vectors.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmbedderSpec {
+    /// Model identifier (Ollama tag for the current provider).
+    pub id: String,
+    /// Execution provider (`ollama` today; ONNX would be a new provider value).
+    pub provider: String,
+    /// Optional asymmetric prefixes for questions vs passages.
+    pub query_prefix: String,
+    /// Prefix prepended to document passages.
+    pub document_prefix: String,
+    /// Texts embedded per request.
+    pub batch: usize,
+    /// Whether vectors are L2-normalized before storage.
+    pub normalize: bool,
+}
+
+impl EmbedderSpec {
+    /// Spec matching a plain Ollama embedding model.
+    #[must_use]
+    pub fn ollama(model: impl Into<String>) -> Self {
+        Self {
+            id: model.into(),
+            provider: "ollama".to_owned(),
+            query_prefix: String::new(),
+            document_prefix: String::new(),
+            batch: 32,
+            normalize: true,
+        }
+    }
+}
+
 /// Metadata for a local model installed on the inference server.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -209,7 +244,49 @@ impl LocalLlmClient {
             .into_json()
             .map_err(|err| CoreError::Llm(format!("réponse embedding invalide : {err}")))?;
 
-        Ok(resp.embeddings)
+        Ok(resp
+            .embeddings
+            .into_iter()
+            .map(|vector| {
+                let norm = vector.iter().map(|value| value * value).sum::<f32>().sqrt();
+                if norm > 0.0 {
+                    vector.iter().map(|value| value / norm).collect()
+                } else {
+                    vector
+                }
+            })
+            .collect())
+    }
+
+    /// Embeds a single question (query prefix applied for asymmetric models).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Llm`] if the local server is unreachable.
+    pub fn embed_query(&self, text: &str) -> Result<Vec<f32>, CoreError> {
+        let spec = EmbedderSpec::ollama(self.config.embed_model.clone());
+        let prefixed = format!("{}{text}", spec.query_prefix);
+        let mut vectors = self.embed_texts(&[prefixed.as_str()])?;
+        Ok(vectors.pop().unwrap_or_default())
+    }
+
+    /// Embeds document passages in spec-sized batches (document prefix applied).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Llm`] if the local server is unreachable.
+    pub fn embed_documents(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, CoreError> {
+        let spec = EmbedderSpec::ollama(self.config.embed_model.clone());
+        let prefixed: Vec<String> = texts
+            .iter()
+            .map(|text| format!("{}{text}", spec.document_prefix))
+            .collect();
+        let mut out = Vec::with_capacity(prefixed.len());
+        for batch in prefixed.chunks(spec.batch.max(1)) {
+            let refs: Vec<&str> = batch.iter().map(String::as_str).collect();
+            out.extend(self.embed_texts(&refs)?);
+        }
+        Ok(out)
     }
 
     /// Synthesizes a source-grounded answer in French from retrieved passages via `/api/chat`.

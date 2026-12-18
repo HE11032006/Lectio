@@ -13,7 +13,7 @@ pub mod store;
 pub use chunk::{chunk_page, ChunkConfig, ChunkDraft};
 pub use error::CoreError;
 pub use ingest::{ingest_pdf, ingest_pdf_with_ocr, IngestReport};
-pub use llm::{LocalLlmClient, LocalLlmConfig, LocalModelInfo, StudioKind};
+pub use llm::{EmbedderSpec, LocalLlmClient, LocalLlmConfig, LocalModelInfo, StudioKind};
 pub use ocr::{OcrBackend, TesseractOcr};
 pub use pdf::{ExtractedPage, PageNumber, PdfBackend};
 pub use pdfium_backend::PdfiumBackend;
@@ -21,6 +21,6 @@ pub use rerank::rerank_hits;
 pub use store::{
     assess_retrieval_confidence, ArtifactRecord, ArtifactStatus, ChunkId, CitationRecord,
     DocumentId, DocumentRecord,
-    DocumentStatus, MessageRecord, MessageRole, NewDocument, NoteKind, NoteRecord,
-    RetrievalConfidence, SearchHit, SessionId, SessionRecord, Store,
+    DocumentStatus, EmbeddingIndexRecord, MessageRecord, MessageRole, NewDocument, NoteKind,
+    NoteRecord, RetrievalConfidence, SearchHit, SessionId, SessionRecord, Store, WorkspaceRecord,
 };
