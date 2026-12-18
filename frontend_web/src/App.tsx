@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { AnimatePresence, motion } from "framer-motion";
 import { MessageSquareText } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { SageShaderBg } from "./components/SageShaderBg";
 import { StudioArtifactView } from "./components/StudioGraphics";
 import { PromptInputBox, type ReasoningEffort } from "./components/ui/ai-prompt-box";
@@ -55,7 +55,7 @@ function CitationAwareText({
 }: {
   content: string;
   citations: Citation[];
-  onOpen: (pageNo: number, documentId?: number | null) => void;
+  onOpen: (pageNo: number, documentId?: number | null, chunkId?: number) => void;
 }) {
   const parts = content.split(/\[citation:(\d+)\]/g);
   return (
@@ -68,7 +68,7 @@ function CitationAwareText({
           <button
             key={i}
             type="button"
-            onClick={() => onOpen(cit.pageNo, cit.documentId)}
+            onClick={() => onOpen(cit.pageNo, cit.documentId, cit.chunkId)}
             className="inline-flex items-center gap-1 mx-0.5 px-1.5 py-0.5 rounded-full bg-light-primary/10 border border-light-primary/40 text-light-primary font-mono text-mono-xs align-baseline hover:bg-light-primary hover:text-light-on-primary transition-colors"
           >
             p. {cit.pageNo}
@@ -88,6 +88,36 @@ type Session = {
   createdAt: number;
   updatedAt: number;
 };
+type StudioFormat = {
+  key: string;
+  label: string;
+  requiresModelTypes: string[];
+  available: boolean;
+  unavailableReason: string | null;
+};
+
+type ArtifactFile = {
+  role: "primary" | "preview";
+  mimeType: string;
+  sizeBytes: number;
+  filename: string;
+};
+
+type Artifact = {
+  id: number;
+  documentId: number | null;
+  format: string;
+  status: "pending" | "processing" | "ready" | "failed" | "cancelled";
+  title: string;
+  content: string;
+  generation: number;
+  metadata: string;
+  errorMessage: string | null;
+  createdAt: number;
+  updatedAt: number;
+  files: ArtifactFile[];
+};
+
 type NoteItem = {
   id: number;
   documentId: number | null;
@@ -189,6 +219,13 @@ function App() {
   useEffect(() => {
     refreshDocuments();
     if (!isTauri()) return;
+    // Gate d'onboarding persisté côté backend : tant que la configuration
+    // n'est pas terminée, on repart de l'écran d'accueil.
+    void invoke<{ completed: boolean }>("get_onboarding_status")
+      .then((status) => {
+        if (!status.completed) setView("welcome");
+      })
+      .catch(() => undefined);
     void invoke<{ ocrAvailable: boolean; audioStudioAvailable: boolean }>("check_capabilities")
       .then(setCapabilities)
       .catch(() => undefined);
@@ -297,7 +334,10 @@ function App() {
             updateUsername(cfg.username);
             updateTheme(cfg.theme);
             updateChatModel(cfg.chatModel);
-            persistSetting("embed_model", cfg.embedModel);
+            if (cfg.embedModel) persistSetting("embed_model", cfg.embedModel);
+            if (isTauri()) {
+              void invoke("complete_onboarding", { embeddingModel: cfg.embedModel || null }).catch(() => undefined);
+            }
             persistSetting("library_dir", cfg.libraryDir);
             persistSetting("models_dir", cfg.modelsDir);
             persistSetting("check_updates", String(cfg.checkUpdates));
@@ -489,7 +529,7 @@ function InitialSetupScreen({ onFinish }: { onFinish: (cfg: SetupResult) => void
     setPullStatus(`Téléchargement de ${chatModel} et ${embedModel}…`);
     try {
       await invoke("pull_local_model", { model: chatModel });
-      await invoke("pull_local_model", { model: embedModel });
+      if (embedModel) await invoke("pull_local_model", { model: embedModel });
       setPullStatus("Modèles téléchargés et prêts.");
     } catch (err) {
       setPullStatus(`Erreur : ${String(err)}`);
@@ -785,7 +825,7 @@ function InitialSetupScreen({ onFinish }: { onFinish: (cfg: SetupResult) => void
 
                   <div className="flex flex-col gap-1">
                     <label htmlFor="embed-model-select" className="font-label text-label-sm text-light-on-surface">
-                      Modèle d’embedding (obligatoire)
+                      Modèle d’embedding (optionnel)
                     </label>
                     <select
                       id="embed-model-select"
@@ -793,6 +833,7 @@ function InitialSetupScreen({ onFinish }: { onFinish: (cfg: SetupResult) => void
                       onChange={(e) => setEmbedModel(e.target.value)}
                       className="setup-field w-full font-mono text-mono-xs"
                     >
+                      <option value="">Par défaut Lectio (aucun choix)</option>
                       <option value="nomic-embed-text">nomic-embed-text (~274 Mo)</option>
                       <option value="bge-m3">bge-m3 (Multilingue FR · ~1.2 Go)</option>
                     </select>
@@ -1438,7 +1479,7 @@ function WorkspaceScreen({
   chatModel,
   availableModels,
   onModelChange,
-  audioStudioAvailable,
+  audioStudioAvailable: _audioStudioAvailable,
   onImportPdf,
   goHome,
   openSettings,
@@ -1478,10 +1519,23 @@ function WorkspaceScreen({
   const [notes, setNotes] = useState<NoteItem[]>([]);
   const [studioLoading, setStudioLoading] = useState(false);
   const [studioAlert, setStudioAlert] = useState<{ label: string; tab: SettingsTabKey } | null>(null);
+  const [artifacts, setArtifacts] = useState<Artifact[]>([]);
+  const [studioFormats, setStudioFormats] = useState<StudioFormat[]>([]);
+  const [studioComposer, setStudioComposer] = useState<StudioFormat | null>(null);
+  const [studioPrompt, setStudioPrompt] = useState("");
+  const [studioOption, setStudioOption] = useState("");
+  const [studioToast, setStudioToast] = useState<string | null>(null);
+  const artifactStatusSeen = useRef<Record<number, string>>({});
   const [noteModalOpen, setNoteModalOpen] = useState(false);
   const [noteTitle, setNoteTitle] = useState("");
   const [noteBody, setNoteBody] = useState("");
   const [previewPage, setPreviewPage] = useState<{ pageNo: number; src: string | null } | null>(null);
+  const [citationPanel, setCitationPanel] = useState<{
+    chunkId: number;
+    text: string | null;
+    pageNo: number;
+    documentId: number | null;
+  } | null>(null);
   const [selectedIds, setSelectedIds] = useState<number[]>(() =>
     activeDoc ? [activeDoc.id] : documents.map((d) => d.id)
   );
@@ -1525,6 +1579,8 @@ function WorkspaceScreen({
       if (!cancelled) setMessages(history);
       const savedNotes = await invoke<NoteItem[]>("list_notes", { documentId: activeDoc.id });
       if (!cancelled) setNotes(savedNotes);
+      void refreshStudioFormats();
+      void refreshArtifacts();
     }
 
     void initWorkspace();
@@ -1604,7 +1660,8 @@ function WorkspaceScreen({
 
   const handleSend = async (
     textArg?: string,
-    opts?: { webSearch: boolean; effort: ReasoningEffort }
+    opts?: { webSearch: boolean; effort: ReasoningEffort },
+    retryOf?: number | null
   ) => {
     const trimmed = (textArg ?? question).trim();
     if (!trimmed || !isTauri() || selectedIds.length === 0 || sessionId === null || loading) return;
@@ -1623,6 +1680,7 @@ function WorkspaceScreen({
       question: trimmed,
       chatModel,
       effort: opts?.effort ?? effort,
+      retryOf: retryOf ?? null,
     })
       .then((dto) => {
         setActiveRun({ sessionId: dto.sessionId, lastSeq: 0 });
@@ -1631,6 +1689,11 @@ function WorkspaceScreen({
         console.error(err);
         setLoading(false);
       });
+  };
+
+  const handleStop = async () => {
+    if (!isTauri() || sessionId === null) return;
+    await invoke("stop_run", { sessionId }).catch(() => undefined);
   };
 
   const selectSession = async (s: Session) => {
@@ -1698,25 +1761,153 @@ function WorkspaceScreen({
     setNotes((prev) => prev.filter((n) => n.id !== noteId));
   };
 
-  const runStudio = async (kind: "quiz" | "report" | "mindmap") => {
-    if (!isTauri() || selectedIds.length === 0 || studioLoading) return;
+  const refreshArtifacts = async () => {
+    if (!isTauri()) return;
+    try {
+      const list = await invoke<Artifact[]>("list_artifacts", { documentId: null });
+      setArtifacts(list);
+    } catch {
+      // Le panneau Studio reste utilisable hors Tauri (aperçu navigateur).
+    }
+  };
+
+  const refreshStudioFormats = async () => {
+    if (!isTauri()) return;
+    try {
+      setStudioFormats(await invoke<StudioFormat[]>("list_studio_formats"));
+    } catch {
+      setStudioFormats([]);
+    }
+  };
+
+  // Toast quand un job passe de pending/processing à ready/failed.
+  useEffect(() => {
+    for (const artifact of artifacts) {
+      const previous = artifactStatusSeen.current[artifact.id];
+      if (
+        previous &&
+        (previous === "pending" || previous === "processing") &&
+        artifact.status !== previous
+      ) {
+        setStudioToast(
+          artifact.status === "ready"
+            ? `« ${artifact.title} » est prêt`
+            : artifact.status === "failed"
+              ? `« ${artifact.title} » a échoué`
+              : null
+        );
+      }
+      artifactStatusSeen.current[artifact.id] = artifact.status;
+    }
+    if (studioToast) {
+      const timer = window.setTimeout(() => setStudioToast(null), 4000);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [artifacts]);
+
+  // Polling de secours tant qu'un job tourne (l'événement Tauri fait foi en plus).
+  useEffect(() => {
+    if (!artifacts.some((a) => a.status === "pending" || a.status === "processing")) return;
+    const timer = window.setInterval(() => void refreshArtifacts(), 2000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [artifacts]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let unlisten: (() => void) | undefined;
+    void listen("studio-artifact-updated", () => void refreshArtifacts())
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => undefined);
+    return () => unlisten?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const createStudioJob = async () => {
+    if (!isTauri() || !studioComposer || selectedIds.length === 0 || studioLoading) return;
     setStudioLoading(true);
     try {
-      await invoke<NoteItem>("generate_studio_artifact", {
+      await invoke<Artifact>("create_studio_job", {
         documentIds: selectedIds,
-        kind,
+        format: studioComposer.key,
+        prompt: studioPrompt.trim() || null,
+        options: studioOption.trim() ? { note: studioOption.trim() } : null,
         chatModel,
       });
-      const savedNotes = await invoke<NoteItem[]>("list_notes", {
-        documentId: activeDoc ? activeDoc.id : null,
-      });
-      setNotes(savedNotes);
+      setStudioComposer(null);
+      setStudioPrompt("");
+      setStudioOption("");
+      await refreshArtifacts();
+    } catch (err) {
+      setStudioAlert({ label: studioComposer.label, tab: "studio" });
+      setStudioToast(String(err));
     } finally {
       setStudioLoading(false);
     }
   };
 
+  const regenerateArtifact = async (id: number) => {
+    if (!isTauri()) return;
+    await invoke<Artifact>("regenerate_artifact", { artifactId: id }).catch(() => undefined);
+    await refreshArtifacts();
+  };
+
+  const cancelArtifact = async (id: number) => {
+    if (!isTauri()) return;
+    await invoke<Artifact>("cancel_artifact", { artifactId: id }).catch(() => undefined);
+    await refreshArtifacts();
+  };
+
+  const deleteArtifact = async (id: number) => {
+    if (!isTauri()) return;
+    await invoke("delete_artifact", { artifactId: id }).catch(() => undefined);
+    setArtifacts((prev) => prev.filter((a) => a.id !== id));
+  };
+
+  const downloadArtifact = async (id: number, role: string) => {
+    if (!isTauri()) return;
+    try {
+      const file = await invoke<{ mimeType: string; filename: string; base64: string }>(
+        "read_artifact_file",
+        { artifactId: id, role }
+      );
+      const bytes = Uint8Array.from(atob(file.base64), (c) => c.charCodeAt(0));
+      const url = URL.createObjectURL(new Blob([bytes], { type: file.mimeType }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = file.filename;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      setStudioToast("Fichier introuvable pour cet artefact.");
+    }
+  };
+
+  const openCitationPanel = async (chunkId: number, pageNo: number, documentId?: number | null) => {
+    setCitationPanel({ chunkId, text: null, pageNo, documentId: documentId ?? null });
+    if (!isTauri()) return;
+    try {
+      const chunk = await invoke<{ chunkId: number; documentId: number; pageNo: number; text: string }>(
+        "get_citation_chunk",
+        { chunkId }
+      );
+      setCitationPanel({
+        chunkId: chunk.chunkId,
+        text: chunk.text,
+        pageNo: chunk.pageNo,
+        documentId: chunk.documentId,
+      });
+    } catch {
+      // Le panneau garde la référence minimale (page) si le texte échoue.
+    }
+  };
+
   const openPagePreview = async (pageNo: number, docId?: number | null) => {
+    setRightOpen(true);
     const targetDocId = docId ?? activeDoc?.id ?? selectedIds[0];
     if (!isTauri() || !targetDocId) {
       setPreviewPage({ pageNo, src: null });
@@ -1734,22 +1925,57 @@ function WorkspaceScreen({
     }
   };
 
-  const studioTiles: {
-    icon: string;
-    label: string;
-    action?: "quiz" | "report" | "mindmap";
-    configTab?: SettingsTabKey;
-    configured?: boolean;
-  }[] = [
-    { icon: "description", label: "Word", configTab: "office", configured: false },
-    { icon: "picture_as_pdf", label: "PDF", configTab: "studio", configured: false },
-    { icon: "account_tree", label: "Carte mentale", action: "mindmap", configured: true },
-    { icon: "style", label: "Fiches", action: "report", configured: true },
-    { icon: "quiz", label: "Quiz", action: "quiz", configured: true },
-    { icon: "podcasts", label: "Podcast", configTab: "studio", configured: audioStudioAvailable },
-  ];
+  const studioFormatIcons: Record<string, string> = {
+    summary: "article",
+    docx: "description",
+    pptx: "slideshow",
+    xlsx: "table_chart",
+    html: "language",
+    pdf: "picture_as_pdf",
+    mindmap: "account_tree",
+    flashcards: "style",
+    quiz: "quiz",
+    podcast: "podcasts",
+    image: "image",
+    infographic: "insights",
+    comic: "comic",
+  };
+  const fallbackStudioFormats: StudioFormat[] = [
+    "summary",
+    "docx",
+    "pptx",
+    "xlsx",
+    "html",
+    "pdf",
+    "mindmap",
+    "flashcards",
+    "quiz",
+    "podcast",
+    "image",
+    "infographic",
+    "comic",
+  ].map((key) => ({
+    key,
+    label: key,
+    requiresModelTypes: key === "image" || key === "infographic" || key === "comic" ? ["text_gen", "image_gen"] : ["text_gen"],
+    available: true,
+    unavailableReason: null,
+  }));
+  const studioTiles = (studioFormats.length > 0 ? studioFormats : fallbackStudioFormats).map((format) => ({
+    icon: studioFormatIcons[format.key] ?? "description",
+    label: format.label,
+    format,
+    configured: format.available,
+  }));
 
   const sourceCount = documents.length > 0 ? selectedIds.length : 3;
+
+  // Dernier tour assistant resté vide = génération interrompue/échouée : retry possible.
+  const lastAssistantMessage = [...messages].reverse().find((m) => m.role === "assistant");
+  const retryQuestion =
+    lastAssistantMessage && lastAssistantMessage.content.trim() === "" && !loading
+      ? messages[messages.indexOf(lastAssistantMessage) - 1]?.content
+      : undefined;
 
   return (
     <div className="relative min-h-screen w-full overflow-hidden flex flex-col shader-fallback-sage-subtle">
@@ -2044,7 +2270,11 @@ function WorkspaceScreen({
                         <CitationAwareText
                           content={msg.content}
                           citations={msg.citations}
-                          onOpen={(pageNo, documentId) => void openPagePreview(pageNo, documentId)}
+                          onOpen={(pageNo, documentId, chunkId) =>
+                            chunkId
+                              ? void openCitationPanel(chunkId, pageNo, documentId)
+                              : void openPagePreview(pageNo, documentId)
+                          }
                         />
                       </p>
                       {msg.citations.length > 0 && (
@@ -2077,13 +2307,32 @@ function WorkspaceScreen({
                         <CitationAwareText
                           content={streamingText}
                           citations={citationCatalog ?? []}
-                          onOpen={(pageNo, documentId) => void openPagePreview(pageNo, documentId)}
+                          onOpen={(pageNo, documentId, chunkId) =>
+                            chunkId
+                              ? void openCitationPanel(chunkId, pageNo, documentId)
+                              : void openPagePreview(pageNo, documentId)
+                          }
                         />
                       ) : (
                         "Recherche dans vos sources…"
                       )}
                     </p>
                   </article>
+                )}
+                {retryQuestion && lastAssistantMessage && (
+                  <div className="flex items-center gap-gutter-sm">
+                    <span className="font-body text-body-md text-light-on-surface-variant">
+                      Réponse interrompue.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleSend(retryQuestion, undefined, lastAssistantMessage.id)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm hover:bg-light-primary-container transition-colors"
+                    >
+                      <span className="material-symbols-outlined text-[16px]">refresh</span>
+                      Réessayer
+                    </button>
+                  </div>
                 )}
               </>
             ) : (
@@ -2101,6 +2350,7 @@ function WorkspaceScreen({
               value={question}
               onValueChange={setQuestion}
               onSend={(msg, opts) => void handleSend(msg, opts)}
+              onStop={() => void handleStop()}
               isLoading={loading}
               chatModel={chatModel}
               availableModels={availableModels}
@@ -2171,13 +2421,18 @@ function WorkspaceScreen({
                         key={tile.label}
                         type="button"
                         onClick={() => {
-                          if (!tile.configured && tile.configTab) {
-                            setStudioAlert({ label: tile.label, tab: tile.configTab });
+                          if (!tile.configured) {
+                            setStudioAlert({ label: tile.label, tab: "studio" });
                             return;
                           }
                           setStudioAlert(null);
-                          if (tile.action) void runStudio(tile.action);
+                          setStudioPrompt("");
+                          setStudioOption("");
+                          setStudioComposer(tile.format);
                         }}
+                        title={tile.format.unavailableReason ?? tile.label}
+                        aria-disabled={!tile.configured || undefined}
+                        style={!tile.configured ? { opacity: 0.5 } : undefined}
                         className="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-DEFAULT bg-light-surface-container-lowest border border-light-outline-variant hover:bg-light-surface-container transition-colors duration-state-change ease-state-change"
                       >
                         <span className="material-symbols-outlined text-body-lg text-light-on-surface" aria-hidden="true">{tile.icon}</span>
@@ -2212,10 +2467,165 @@ function WorkspaceScreen({
                     )}
                   </AnimatePresence>
 
+                  {studioComposer && (
+                    <div className="mx-gutter-md mt-gutter-sm p-gutter-sm rounded-DEFAULT border border-light-primary/40 bg-light-surface-container-lowest flex flex-col gap-gutter-sm">
+                      <div className="flex items-center justify-between">
+                        <span className="font-label text-label-lg text-light-on-surface">
+                          {studioComposer.label}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label="Fermer le compositeur Studio"
+                          onClick={() => setStudioComposer(null)}
+                          className="text-light-on-surface-variant hover:text-light-on-surface"
+                        >
+                          <span className="material-symbols-outlined text-[16px]">close</span>
+                        </button>
+                      </div>
+                      <div>
+                        <p className="font-label text-label-sm text-light-on-surface mb-1">
+                          Sources ({selectedIds.length} sélectionnée{selectedIds.length > 1 ? "s" : ""})
+                        </p>
+                        <div className="flex flex-col gap-1 max-h-32 overflow-y-auto">
+                          {documents.map((doc) => (
+                            <label key={doc.id} className="flex items-center gap-2 text-body-md text-light-on-surface cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={selectedIds.includes(doc.id)}
+                                onChange={() =>
+                                  setSelectedIds((prev) =>
+                                    prev.includes(doc.id) ? prev.filter((x) => x !== doc.id) : [...prev, doc.id]
+                                  )
+                                }
+                                className="rounded-sm border-light-outline text-light-primary focus:ring-light-primary"
+                              />
+                              <span className="truncate">{doc.title}</span>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                      <input
+                        type="text"
+                        value={studioPrompt}
+                        onChange={(e) => setStudioPrompt(e.target.value)}
+                        placeholder="Prompt (optionnel) — ex. insister sur les risques"
+                        className="w-full px-3 py-2 rounded-DEFAULT bg-light-surface-container-low border border-light-outline-variant font-body text-body-md text-light-on-surface focus:border-light-primary focus:ring-0 focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        value={studioOption}
+                        onChange={(e) => setStudioOption(e.target.value)}
+                        placeholder="Option du format (optionnel)"
+                        className="w-full px-3 py-2 rounded-DEFAULT bg-light-surface-container-low border border-light-outline-variant font-body text-body-md text-light-on-surface focus:border-light-primary focus:ring-0 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={selectedIds.length === 0 || studioLoading}
+                        onClick={() => void createStudioJob()}
+                        className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm disabled:opacity-50 hover:bg-light-primary-container transition-colors"
+                      >
+                        <span className="material-symbols-outlined text-body-md">auto_awesome</span>
+                        {studioLoading ? "Mise en file…" : "Générer"}
+                      </button>
+                    </div>
+                  )}
+
+                  {studioToast && (
+                    <div className="mx-gutter-md mt-gutter-sm px-3 py-2 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm text-center">
+                      {studioToast}
+                    </div>
+                  )}
+
                   {/* Séparateur visuel net entre les outils Studio et les Artefacts */}
                   <div className="mt-gutter-lg mx-gutter-md pt-gutter-md border-t border-dashed border-light-outline-variant pb-gutter-sm">
                     <h3 className="font-label text-label-lg text-light-on-surface">Artefacts</h3>
                   </div>
+
+                  {artifacts.length > 0 && (
+                    <div className="px-gutter-md pb-gutter-md flex flex-col gap-gutter-sm">
+                      {artifacts.map((artifact) => (
+                        <div key={artifact.id} className="p-gutter-sm rounded-DEFAULT bg-light-surface-container-lowest border border-light-outline-variant">
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <span className="font-label text-label-sm text-light-on-surface font-semibold truncate">
+                              {artifact.title}
+                              {artifact.generation > 1 ? ` · v${artifact.generation}` : ""}
+                            </span>
+                            <span className="font-mono text-mono-xs text-light-on-surface-variant shrink-0">
+                              {artifact.status}
+                            </span>
+                          </div>
+                          {artifact.status === "failed" && artifact.errorMessage && (
+                            <p className="text-label-sm text-light-error mb-2">{artifact.errorMessage}</p>
+                          )}
+                          {(artifact.status === "pending" || artifact.status === "processing") && (
+                            <p className="text-body-md text-light-on-surface-variant mb-2">
+                              Génération locale en cours…
+                            </p>
+                          )}
+                          {artifact.status === "ready" &&
+                            (artifact.format === "html" ? (
+                              <iframe
+                                title={artifact.title}
+                                sandbox=""
+                                srcDoc={artifact.content}
+                                className="w-full h-64 rounded-DEFAULT border border-light-outline-variant bg-white"
+                              />
+                            ) : (
+                              <StudioArtifactView
+                                kind={
+                                  artifact.format === "flashcards"
+                                    ? "report"
+                                    : artifact.format === "quiz"
+                                      ? "quiz"
+                                      : artifact.format === "mindmap"
+                                        ? "mindmap"
+                                        : "note"
+                                }
+                                content={artifact.content}
+                                onJumpPage={(p) => void openPagePreview(p)}
+                              />
+                            ))}
+                          <div className="flex flex-wrap items-center gap-2 mt-2">
+                            {artifact.files.some((f) => f.role === "primary") && (
+                              <button
+                                type="button"
+                                onClick={() => void downloadArtifact(artifact.id, "primary")}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm"
+                              >
+                                <span className="material-symbols-outlined text-[14px]">download</span>
+                                Télécharger
+                              </button>
+                            )}
+                            {(artifact.status === "pending" || artifact.status === "processing") ? (
+                              <button
+                                type="button"
+                                onClick={() => void cancelArtifact(artifact.id)}
+                                className="px-2.5 py-1 rounded-full border border-light-outline-variant font-label text-label-sm text-light-on-surface hover:bg-light-surface-container"
+                              >
+                                Annuler
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => void regenerateArtifact(artifact.id)}
+                                className="px-2.5 py-1 rounded-full border border-light-outline-variant font-label text-label-sm text-light-on-surface hover:bg-light-surface-container"
+                              >
+                                Régénérer
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              aria-label="Supprimer l’artefact"
+                              onClick={() => void deleteArtifact(artifact.id)}
+                              className="text-light-on-surface-variant hover:text-light-error transition-colors"
+                            >
+                              <span className="material-symbols-outlined text-[16px]">delete</span>
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
 
                   {studioLoading ? (
                     <div className="px-gutter-md py-gutter-lg text-center text-body-md text-light-on-surface-variant">
@@ -2265,6 +2675,65 @@ function WorkspaceScreen({
           )}
         </AnimatePresence>
       </div>
+
+      {/* Panneau de citation : texte du chunk cité + ouverture de la page */}
+      <AnimatePresence>
+        {citationPanel && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center p-gutter-lg bg-light-on-surface/20 backdrop-blur-sm"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              transition={{ duration: 0.16 }}
+              className="w-full max-w-lg rounded-xl border border-light-outline-variant bg-light-surface-container-lowest p-gutter-lg shadow-xl flex flex-col gap-gutter-md max-h-[80vh]"
+            >
+              <div className="flex items-center justify-between">
+                <h2 className="font-headline text-title-md text-light-on-surface">
+                  Passage cité · page {citationPanel.pageNo}
+                </h2>
+                <button
+                  type="button"
+                  aria-label="Fermer le panneau de citation"
+                  onClick={() => setCitationPanel(null)}
+                  className="text-light-on-surface-variant hover:text-light-on-surface"
+                >
+                  <span className="material-symbols-outlined text-body-lg">close</span>
+                </button>
+              </div>
+              <div className="overflow-y-auto rounded-DEFAULT border-2 border-light-primary bg-light-surface-container-low p-gutter-md">
+                <p className="font-body text-body-md text-light-on-surface whitespace-pre-wrap">
+                  {citationPanel.text ?? "Chargement du passage…"}
+                </p>
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCitationPanel(null)}
+                  className="px-4 py-1.5 rounded-full border border-light-outline-variant text-label-sm text-light-on-surface hover:bg-light-surface-container"
+                >
+                  Fermer
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const panel = citationPanel;
+                    setCitationPanel(null);
+                    void openPagePreview(panel.pageNo, panel.documentId);
+                  }}
+                  className="px-4 py-1.5 rounded-full bg-light-primary text-light-on-primary text-label-sm hover:bg-light-primary-container"
+                >
+                  Ouvrir la page {citationPanel.pageNo}
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Modale Nouvelle Note */}
       <AnimatePresence>
@@ -2334,12 +2803,19 @@ type SettingsTabKey =
   | "general"
   | "appearance"
   | "profile"
-  | "text-gen"
+  | "chat-models"
+  | "image-models"
+  | "audio-models"
+  | "embedding-model"
   | "studio"
   | "resources"
   | "storage"
-  | "office"
-  | "bug"
+  | "office-support"
+  | "network"
+  | "plugins"
+  | "license"
+  | "report-issue"
+  | "access"
   | "about";
 
 function SettingsDialog({
@@ -2416,7 +2892,7 @@ function SettingsDialog({
       desc: "Définissez votre nom d’affichage local. Aucune donnée n’est synchronisée en ligne.",
       rows: [],
     },
-    "text-gen": {
+    "chat-models": {
       title: "Génération de texte",
       desc: "Choisissez le modèle local utilisé par Lectio pour répondre à vos questions et citer les pages de vos cours.",
       rows: [
@@ -2448,6 +2924,60 @@ function SettingsDialog({
         },
       ],
     },
+    "image-models": {
+      title: "Modèles d’image",
+      desc: "Génération d’images et d’infographies en local. Aucun modèle d’image n’est configuré pour l’instant : ces formats restent indisponibles dans le catalogue Studio.",
+      rows: [
+        { title: "Modèle d’image local", desc: "Non configuré — les formats Image, Infographic et Comic sont désactivés", options: ["Configurer"], primary: true },
+      ],
+    },
+    "audio-models": {
+      title: "Modèles audio",
+      desc: "Synthèse vocale et transcription locales pour le Podcast Studio.",
+      rows: [
+        {
+          title: "Whisper + FFmpeg",
+          desc: capabilities.audioStudioAvailable ? "Outils détectés et prêts" : "Non détectés sur cet appareil",
+          options: [capabilities.audioStudioAvailable ? "Actif" : "Configurer"],
+          primary: true,
+        },
+      ],
+    },
+    "embedding-model": {
+      title: "Modèle d’embedding",
+      desc: "Modèle utilisé pour indexer vos PDF et rechercher sémantiquement. Modifiable ici ou lors de la configuration initiale.",
+      rows: [
+        { title: "Modèle d’embedding actif", desc: "Choisi lors de l’onboarding, persiste côté backend", options: ["nomic-embed-text", "bge-m3", "Par défaut Lectio"], primary: true },
+      ],
+    },
+    network: {
+      title: "Réseau",
+      desc: "Lectio fonctionne hors ligne par défaut. La recherche de sources web reste désactivée tant qu’aucun serveur n’est configuré.",
+      rows: [
+        { title: "Serveur de recherche web", desc: "Aucun serveur configuré — mode hors ligne strict", options: ["Désactivé", "Activé"], primary: true },
+      ],
+    },
+    plugins: {
+      title: "Plugins",
+      desc: "Aucun plugin installé. Les plugins externes ne sont pas encore pris en charge par cette version.",
+      rows: [
+        { title: "Plugins installés", desc: "0 plugin", options: ["Aucun"] },
+      ],
+    },
+    license: {
+      title: "Licence",
+      desc: "Lectio Desktop fonctionne avec une licence locale, sans compte ni télémétrie.",
+      rows: [
+        { title: "Licence locale", desc: "Active sur cet appareil", options: ["Active"], primary: true },
+      ],
+    },
+    access: {
+      title: "Accès",
+      desc: "Un seul utilisateur local : aucune donnée ne quitte cet appareil.",
+      rows: [
+        { title: "Utilisateur local", desc: username || "Profil local sans compte", options: ["Cet appareil uniquement"], primary: true },
+      ],
+    },
     resources: {
       title: "Ressources",
       desc: "Contrôlez la mémoire vive et l’accélération GPU allouées à Lectio sur votre ordinateur.",
@@ -2471,14 +3001,14 @@ function SettingsDialog({
         { title: "Cache des miniatures de pages", desc: "Accélère l’affichage des pages citées", options: ["Vider", "Vidé (0 Mo)"] },
       ],
     },
-    office: {
+    "office-support": {
       title: "Prise en charge d’Office",
       desc: "LibreOffice permet à Lectio d’afficher les pages Word et PowerPoint telles qu’Office les met en page, de mettre de vrais totaux dans les classeurs qu’il crée et de convertir des documents en PDF. C’est facultatif et gratuit, et rien n’est téléchargé avant que vous l’activiez.",
       rows: [
         { title: "Module LibreOffice local", desc: "Non installé — environ 340 Mo hors-ligne", options: ["Activer", "Activé"], primary: true },
       ],
     },
-    bug: {
+    "report-issue": {
       title: "Signaler un bug",
       desc: "Exportez un journal technique anonymisé (sans aucun contenu de vos PDF) pour nous aider à corriger un souci.",
       rows: [
@@ -2504,9 +3034,12 @@ function SettingsDialog({
       ],
     },
     {
-      group: "Modèles & Studio",
+      group: "Modèles",
       items: [
-        { id: "text-gen", icon: "chat", label: "Gén. de texte" },
+        { id: "chat-models", icon: "chat", label: "Modèles de chat" },
+        { id: "image-models", icon: "image", label: "Modèles d’image" },
+        { id: "audio-models", icon: "audio_file", label: "Modèles audio" },
+        { id: "embedding-model", icon: "memory", label: "Embedding" },
         { id: "studio", icon: "tune", label: "Studio" },
       ],
     },
@@ -2515,13 +3048,17 @@ function SettingsDialog({
       items: [
         { id: "resources", icon: "memory", label: "Ressources" },
         { id: "storage", icon: "hard_drive", label: "Stockage" },
-        { id: "office", icon: "description", label: "Office" },
+        { id: "office-support", icon: "description", label: "Office" },
+        { id: "network", icon: "language", label: "Réseau" },
+        { id: "plugins", icon: "extension", label: "Plugins" },
       ],
     },
     {
       group: "Application",
       items: [
-        { id: "bug", icon: "bug_report", label: "Signaler un bug" },
+        { id: "license", icon: "verified", label: "Licence" },
+        { id: "access", icon: "lock", label: "Accès" },
+        { id: "report-issue", icon: "bug_report", label: "Signaler un bug" },
         { id: "about", icon: "info", label: "À propos" },
       ],
     },
@@ -2645,6 +3182,11 @@ function SettingsDialog({
                         onPersistSetting(`pref_${key}`, row.options[next]);
                         if (row.isModel) {
                           setChatModel(row.options[next]);
+                        } else if (tab === "embedding-model" && idx === 0) {
+                          onPersistSetting(
+                            "embed_model",
+                            row.options[next] === "Par défaut Lectio" ? "" : row.options[next]
+                          );
                         } else if (tab === "appearance" && idx === 0) {
                           setTheme(theme === "light" ? "dark" : "light");
                         }
