@@ -51,7 +51,18 @@ export function StudioArtifactView({
   content,
   onJumpPage,
 }: {
-  kind: "note" | "quiz" | "report" | "mindmap";
+  kind:
+    | "note"
+    | "quiz"
+    | "report"
+    | "mindmap"
+    | "podcast"
+    | "summary"
+    | "html"
+    | "docx"
+    | "pdf"
+    | "xlsx"
+    | "flashcards";
   content: string;
   onJumpPage?: (pageNo: number) => void;
 }) {
@@ -62,7 +73,7 @@ export function StudioArtifactView({
     }
   }
 
-  if (kind === "report") {
+  if (kind === "report" || kind === "flashcards") {
     const parsed = tryParseJson<FlashcardsData>(content);
     if (parsed?.cards?.length) {
       return <InteractiveFlashcards data={parsed} onJumpPage={onJumpPage} />;

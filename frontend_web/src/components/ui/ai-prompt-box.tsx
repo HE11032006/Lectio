@@ -30,6 +30,7 @@ export interface PromptInputBoxProps {
   value: string;
   onValueChange: (value: string) => void;
   onSend: (message: string, options: { webSearch: boolean; effort: ReasoningEffort }) => void;
+  onStop?: () => void;
   isLoading?: boolean;
   disabled?: boolean;
   placeholder?: string;
@@ -53,6 +54,7 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
       value,
       onValueChange,
       onSend,
+      onStop,
       isLoading = false,
       disabled = false,
       placeholder = "Posez une question sur vos cours PDF, ou tapez / pour une commande…",
@@ -359,10 +361,12 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
                 <TooltipTrigger asChild>
                   <button
                     type="button"
-                    aria-label={isLoading ? "Génération en cours" : hasContent ? "Envoyer la question" : "Dicter"}
+                    aria-label={isLoading ? "Arrêter la génération" : hasContent ? "Envoyer la question" : "Dicter"}
                     disabled={disabled}
                     onClick={() => {
-                      if (isRecording) {
+                      if (isLoading && onStop) {
+                        onStop();
+                      } else if (isRecording) {
                         setIsRecording(false);
                       } else if (hasContent) {
                         handleSubmit();
@@ -391,7 +395,7 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
                   </button>
                 </TooltipTrigger>
                 <TooltipContent>
-                  {isLoading ? "Génération en cours" : isRecording ? "Arrêter" : hasContent ? "Envoyer (Entrée)" : "Message vocal"}
+                  {isLoading ? "Arrêter la génération" : isRecording ? "Arrêter" : hasContent ? "Envoyer (Entrée)" : "Message vocal"}
                 </TooltipContent>
               </Tooltip>
             </div>

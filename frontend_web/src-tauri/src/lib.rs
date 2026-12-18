@@ -1,13 +1,18 @@
 //! Desktop shell for the local, source-first PDF revision application.
 
-use std::{collections::HashMap, fs, path::PathBuf};
+use std::{
+    collections::HashMap,
+    fs,
+    path::PathBuf,
+    sync::{Mutex, OnceLock},
+};
 
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use core_rag::{
-    assess_retrieval_confidence, ingest_pdf, rerank_hits, CitationRecord, DocumentId,
-    LocalLlmClient, LocalLlmConfig, LocalModelInfo, MessageRecord, MessageRole, NoteKind,
-    NoteRecord, PageNumber, PdfBackend, PdfiumBackend, RetrievalConfidence, SearchHit, SessionId,
-    SessionRecord, Store, StudioKind, TesseractOcr,
+    assess_retrieval_confidence, ingest_pdf_in_workspace, rerank_hits, CitationRecord,
+    DocumentId, LocalLlmClient, LocalLlmConfig, LocalModelInfo, MessageRecord, MessageRole,
+    NoteKind, NoteRecord, PageNumber, PdfBackend, PdfiumBackend, RetrievalConfidence, SearchHit,
+    SessionId, SessionRecord, Store, StudioKind, TesseractOcr,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -200,6 +205,11 @@ fn llm_config_from_store(store: &Store, chat_override: Option<String>) -> LocalL
 fn index_document_embeddings(store: &mut Store, doc_id: DocumentId) -> Result<usize, String> {
     let config = llm_config_from_store(store, None);
     let llm = LocalLlmClient::new(config.clone());
+    let spec = core_rag::EmbedderSpec::ollama(config.embed_model.clone());
+    let spec_json = serde_json::to_string(&spec).unwrap_or_else(|_| "{}".to_owned());
+    let index_record = store
+        .set_active_embedding_spec(&spec_json, "chunk_embeddings")
+        .map_err(|error| error.to_string())?;
     let chunks = store
         .document_chunks(doc_id, 500)
         .map_err(|error| error.to_string())?;
@@ -207,7 +217,7 @@ fn index_document_embeddings(store: &mut Store, doc_id: DocumentId) -> Result<us
 
     for batch in chunks.chunks(32) {
         let texts: Vec<&str> = batch.iter().map(|(_, _, text)| text.as_str()).collect();
-        let vectors = llm.embed_texts(&texts).map_err(|error| error.to_string())?;
+        let vectors = llm.embed_documents(&texts).map_err(|error| error.to_string())?;
         let pairs: Vec<_> = batch
             .iter()
             .zip(vectors)
@@ -215,9 +225,13 @@ fn index_document_embeddings(store: &mut Store, doc_id: DocumentId) -> Result<us
             .collect();
         total += pairs.len();
         store
-            .upsert_chunk_embeddings(&config.embed_model, &pairs)
+            .upsert_chunk_embeddings(&config.embed_model, Some(index_record.id), &pairs)
             .map_err(|error| error.to_string())?;
     }
+
+    store
+        .set_document_embedding_index(doc_id, index_record.id)
+        .map_err(|error| error.to_string())?;
 
     Ok(total)
 }
@@ -242,14 +256,25 @@ fn list_library_documents(app: AppHandle) -> Result<Vec<LibraryDocument>, String
         })
 }
 
-/// Imports a PDF atomically into the local library and indexes its text (and vectors if Ollama is running).
+/// Imports a PDF atomically into the selected workspace (default 1) and indexes its text
+/// (and vectors if Ollama is running).
 #[tauri::command]
-fn import_pdf(app: AppHandle, path: String) -> Result<LibraryDocument, String> {
+fn import_pdf(
+    app: AppHandle,
+    path: String,
+    workspace_id: Option<i64>,
+) -> Result<LibraryDocument, String> {
     let lib_dir = data_dir(&app)?;
     let mut store = Store::open(lib_dir.join("textocr.db")).map_err(|error| error.to_string())?;
     let backend = PdfiumBackend::new();
-    let report = ingest_pdf(&mut store, &backend, &PathBuf::from(path), &lib_dir)
-        .map_err(|error| error.to_string())?;
+    let report = ingest_pdf_in_workspace(
+        &mut store,
+        &backend,
+        &PathBuf::from(path),
+        &lib_dir,
+        workspace_id.unwrap_or(1),
+    )
+    .map_err(|error| error.to_string())?;
 
     let _ = index_document_embeddings(&mut store, report.document_id);
 
@@ -295,6 +320,65 @@ fn delete_document(app: AppHandle, document_id: i64) -> Result<(), String> {
         .map_err(|error| error.to_string())?
     {
         let _ = fs::remove_file(managed_path);
+    }
+    Ok(())
+}
+
+/// Workspace exposed to the React interface.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkspaceDto {
+    id: i64,
+    name: String,
+    created_at: i64,
+    updated_at: i64,
+}
+
+impl From<core_rag::WorkspaceRecord> for WorkspaceDto {
+    fn from(record: core_rag::WorkspaceRecord) -> Self {
+        Self {
+            id: record.id,
+            name: record.name,
+            created_at: record.created_at,
+            updated_at: record.updated_at,
+        }
+    }
+}
+
+/// Lists library workspaces.
+#[tauri::command]
+fn list_workspaces(app: AppHandle) -> Result<Vec<WorkspaceDto>, String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    let workspaces = store.workspaces().map_err(|error| error.to_string())?;
+    Ok(workspaces.into_iter().map(WorkspaceDto::from).collect())
+}
+
+/// Creates a workspace.
+#[tauri::command]
+fn create_workspace(app: AppHandle, name: String) -> Result<WorkspaceDto, String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    let record = store.create_workspace(&name).map_err(|error| error.to_string())?;
+    Ok(WorkspaceDto::from(record))
+}
+
+/// Renames a workspace.
+#[tauri::command]
+fn rename_workspace(app: AppHandle, workspace_id: i64, name: String) -> Result<(), String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    store.rename_workspace(workspace_id, &name).map_err(|error| error.to_string())
+}
+
+/// Deletes a workspace, its documents, their managed files, and the workspace managed folder.
+#[tauri::command]
+fn delete_workspace(app: AppHandle, workspace_id: i64) -> Result<(), String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    let paths = store.delete_workspace(workspace_id).map_err(|error| error.to_string())?;
+    for path in paths {
+        let _ = fs::remove_file(path);
+    }
+    let workspace_root = data_dir(&app)?.join("workspaces").join(workspace_id.to_string());
+    if workspace_root.exists() {
+        let _ = fs::remove_dir_all(workspace_root);
     }
     Ok(())
 }
@@ -367,34 +451,138 @@ fn get_session_messages(app: AppHandle, session_id: i64) -> Result<Vec<MessageDt
     Ok(messages.into_iter().map(MessageDto::from).collect())
 }
 
-/// Streaming token payload emitted during `ask_document`.
+/// Structured frame emitted during `ask_document` so the frontend can render
+/// streaming tokens, citations, and terminal states without waiting for the
+/// whole answer to be computed.
 #[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", content = "payload")]
 #[serde(rename_all = "camelCase")]
-struct ChatStreamPayload {
-    session_id: i64,
-    token: String,
-    done: bool,
+enum ChatStreamEvent {
+    /// First frame: stable IDs of the user and assistant messages.
+    Accepted {
+        user_message_id: i64,
+        assistant_message_id: i64,
+    },
+    /// One streamed token of the assistant's answer.
+    Delta { text: String },
+    /// Catalogue of sources that can be cited, sent before the first delta.
+    Citations { items: serde_json::Value },
+    /// Final answer text (replaces the accumulated deltas).
+    Completed { text: String },
+    /// Classified error (model unavailable, empty retrieval, etc.).
+    Error { kind: String, message: String },
+    /// No more frames will follow.
+    Done,
 }
 
-/// Asks a question across one or more selected documents, applies confidence gating, and persists the turn.
+/// Chaque frame émise porte sa session et son numéro de séquence (1-indexé).
+/// `after = 0` rejoue donc toutes les frames d'un run.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ChatStreamEnvelope {
+    session_id: i64,
+    seq: u64,
+    event: ChatStreamEvent,
+}
+
+/// État d'un run de génération.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RunState {
+    Running,
+    Finished,
+    Stopped,
+}
+
+/// Un run de génération conservé en mémoire tant qu'il est actif.
+/// Les frames sont stockées et numérotées pour permettre la reprise après recharge.
+struct Run {
+    frames: Vec<(u64, ChatStreamEvent)>,
+    state: RunState,
+}
+
+/// Registre global des runs en cours (un par session).
+static CHAT_RUNS: OnceLock<Mutex<HashMap<i64, Run>>> = OnceLock::new();
+
+/// DTO retourné dès le démarrage d'un run (pas besoin d'attendre la fin).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StartRunDto {
+    session_id: i64,
+    user_message_id: i64,
+    assistant_message_id: i64,
+}
+
+/// Starts a document-QA run and returns immediately. The stream continues in
+/// the background; frames are emitted via the `chat-stream` event and can be
+/// replayed with `follow_run`.
 #[tauri::command]
-fn ask_document(
+async fn ask_document(
     app: AppHandle,
     session_id: i64,
     document_ids: Vec<i64>,
     question: String,
     chat_model: Option<String>,
     effort: Option<String>,
-) -> Result<MessageDto, String> {
+    retry_of: Option<i64>,
+) -> Result<StartRunDto, String> {
     let mut store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
     let sess_id = SessionId::new(session_id);
     let doc_ids: Vec<DocumentId> = document_ids.into_iter().map(DocumentId::new).collect();
 
+    // Refuse si un run est déjà actif pour cette session.
+    {
+        let registry = CHAT_RUNS
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .map_err(|e| format!("registry poisoned: {e}"))?;
+        if registry.contains_key(&session_id) {
+            return Err("une génération est déjà en cours pour cette session".to_owned());
+        }
+    }
+
+    // Retry : seul le dernier tour assistant peut être remplacé.
+    if let Some(assistant_id) = retry_of {
+        let existing = store.messages(sess_id).map_err(|error| error.to_string())?;
+        let last_assistant_id = existing.iter().rev().find(|m| m.role == MessageRole::Assistant).map(|m| m.id);
+        if last_assistant_id != Some(assistant_id) {
+            return Err("seul le dernier tour échoué peut être réessayé".to_owned());
+        }
+        store.delete_turn(assistant_id).map_err(|error| error.to_string())?;
+    }
+
+    // Historique borné par le budget de contexte, avant d'ajouter le tour courant.
+    let (prompt_history, new_history_start) =
+        build_prompt_history(&store, sess_id).map_err(|error| error.to_string())?;
     store
+        .set_history_start(sess_id, new_history_start)
+        .map_err(|error| error.to_string())?;
+
+    // Message utilisateur (persistant).
+    let user_message_id = store
         .add_message(sess_id, MessageRole::User, &question, &[])
         .map_err(|error| error.to_string())?;
 
-    let config = llm_config_from_store(&store, chat_model);
+    // Message assistant vide (optimiste, rempli pendant le stream).
+    let assistant_message_id = store
+        .add_message(sess_id, MessageRole::Assistant, "", &[])
+        .map_err(|error| error.to_string())?;
+
+    // Enregistre le run dans le registre.
+    {
+        let mut registry = CHAT_RUNS
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .map_err(|e| format!("registry poisoned: {e}"))?;
+        registry.insert(
+            session_id,
+            Run {
+                frames: Vec::new(),
+                state: RunState::Running,
+            },
+        );
+    }
+
+    let config = llm_config_from_store(&store, chat_model.clone());
     let llm = LocalLlmClient::new(config);
 
     let top_k = match effort.as_deref() {
@@ -403,47 +591,172 @@ fn ask_document(
         _ => 5,
     };
 
-    let candidates = match llm.embed_texts(&[question.as_str()]) {
-        Ok(embeds) if !embeds.is_empty() => store
-            .search_hybrid(&doc_ids, &question, &embeds[0], 24)
+    let candidates = match llm.embed_query(&question) {
+        Ok(embedding) if !embedding.is_empty() => store
+            .search_hybrid(&doc_ids, &question, &embedding, 24)
             .map_err(|error| error.to_string())?,
         _ => store
             .search_bm25(&doc_ids, &question, 24)
             .map_err(|error| error.to_string())?,
     };
     let hits = rerank_hits(&question, candidates, top_k);
-
     let confidence = assess_retrieval_confidence(&question, &hits);
-    let (answer, citations) = match confidence {
-        RetrievalConfidence::Insufficient => (
-            "Aucun passage suffisamment pertinent n'a été trouvé dans les sources sélectionnées pour répondre avec fiabilité."
-                .to_owned(),
-            Vec::new(),
-        ),
+
+    let app_clone = app.clone();
+    let question_clone = question.clone();
+    let hits_clone = hits.clone();
+    let confidence_clone = confidence;
+    tauri::async_runtime::spawn(async move {
+        let app_err = app_clone.clone();
+        if let Err(err) = run_chat_stream(
+            app_clone,
+            session_id,
+            user_message_id,
+            assistant_message_id,
+            prompt_history,
+            question_clone,
+            hits_clone,
+            confidence_clone,
+            chat_model,
+            effort,
+        )
+        .await
+        {
+            add_frame(
+                &app_err,
+                session_id,
+                ChatStreamEvent::Error {
+                    kind: "run_failed".to_owned(),
+                    message: err.to_string(),
+                },
+            );
+            add_frame(&app_err, session_id, ChatStreamEvent::Done);
+        }
+        CHAT_RUNS
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .ok()
+            .map(|mut r| r.remove(&session_id));
+    });
+
+    Ok(StartRunDto {
+        session_id,
+        user_message_id,
+        assistant_message_id,
+    })
+}
+
+/// Corps asynchrone d'un run : recherche, rerank, synthèse en stream.
+async fn run_chat_stream(
+    app: AppHandle,
+    session_id: i64,
+    user_message_id: i64,
+    assistant_message_id: i64,
+    prompt_history: Vec<(String, String)>,
+    question: String,
+    hits: Vec<SearchHit>,
+    confidence: RetrievalConfidence,
+    chat_model: Option<String>,
+    _effort: Option<String>,
+) -> Result<(), String> {
+    let mut store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+
+    let config = llm_config_from_store(&store, chat_model);
+    let llm = LocalLlmClient::new(config);
+
+    add_frame(
+        &app,
+        session_id,
+        ChatStreamEvent::Accepted {
+            user_message_id,
+            assistant_message_id,
+        },
+    );
+
+    match confidence {
+        RetrievalConfidence::Insufficient => {
+            let text = "Aucun passage suffisamment pertinent n'a été trouvé dans les sources sélectionnées pour répondre avec fiabilité."
+                .to_owned();
+            store
+                .update_message(assistant_message_id, &text, &[])
+                .map_err(|error| error.to_string())?;
+            add_frame(
+                &app,
+                session_id,
+                ChatStreamEvent::Completed { text },
+            );
+            add_frame(&app, session_id, ChatStreamEvent::Done);
+            return Ok(());
+        }
         RetrievalConfidence::Confident | RetrievalConfidence::Uncertain => {
-            let mut cits = Vec::with_capacity(hits.len());
-            for (idx, hit) in hits.iter().enumerate() {
-                cits.push(CitationRecord {
+            // Build citation catalogue.
+            let items: Vec<serde_json::Value> = hits
+                .iter()
+                .enumerate()
+                .map(|(idx, hit)| {
+                    serde_json::json!({
+                        "chunkId": hit.chunk_id.get(),
+                        "documentId": Some(hit.document_id.get()),
+                        "pageNo": hit.page_no.get(),
+                        "rank": idx + 1,
+                        "score": hit.score,
+                    })
+                })
+                .collect();
+            add_frame(
+                &app,
+                session_id,
+                ChatStreamEvent::Citations {
+                    items: serde_json::json!(items),
+                },
+            );
+
+            let citations: Vec<CitationRecord> = hits
+                .iter()
+                .enumerate()
+                .map(|(idx, hit)| CitationRecord {
                     chunk_id: hit.chunk_id,
                     document_id: Some(hit.document_id),
                     page_no: hit.page_no,
                     rank: u32::try_from(idx + 1).unwrap_or(u32::MAX),
                     score: hit.score,
-                });
-            }
+                })
+                .collect();
 
-            let raw_answer = match llm.synthesize_answer_stream(&question, &hits, |token| {
-                let _ = app.emit(
-                    "chat-stream",
-                    ChatStreamPayload {
+            let mut raw_answer = String::new();
+            let app_for_stream = app.clone();
+            let result = llm.synthesize_answer_stream(
+                &question,
+                &hits,
+                &prompt_history,
+                |token| {
+                    if is_run_stopped(session_id) {
+                        return false;
+                    }
+                    add_frame(
+                        &app_for_stream,
                         session_id,
-                        token: token.to_owned(),
-                        done: false,
-                    },
-                );
-            }) {
+                        ChatStreamEvent::Delta {
+                            text: token.to_owned(),
+                        },
+                    );
+                    raw_answer.push_str(token);
+                    true
+                },
+            );
+
+            let final_answer = match result {
                 Ok(synthesized) => synthesized,
                 Err(_) => {
+                    add_frame(
+                        &app,
+                        session_id,
+                        ChatStreamEvent::Error {
+                            kind: "model_unavailable".to_owned(),
+                            message: "Modèle local non détecté sur localhost:11434 — passages bruts retrouvés :"
+                                .to_owned(),
+                        },
+                    );
                     let mut lines = vec![
                         "(Modèle local non détecté sur localhost:11434 — passages bruts retrouvés :)"
                             .to_owned(),
@@ -454,37 +767,171 @@ fn ask_document(
                     lines.join("\n")
                 }
             };
-            let _ = app.emit(
-                "chat-stream",
-                ChatStreamPayload {
-                    session_id,
-                    token: String::new(),
-                    done: true,
-                },
-            );
 
             let final_answer = if confidence == RetrievalConfidence::Uncertain {
                 format!(
-                    "⚠️ Résultats incertains (correspondance lexicale faible) :\n\n{raw_answer}"
+                    "⚠️ Résultats incertains (correspondance lexicale faible) :\n\n{final_answer}"
                 )
             } else {
-                raw_answer
+                final_answer
             };
 
-            (final_answer, cits)
+            // [n] (numéro d'extrait) -> [citation:<chunk_id>] cliquable côté UI.
+            let final_answer = resolve_citations(&final_answer, &hits);
+            store
+                .update_message(assistant_message_id, &final_answer, &citations)
+                .map_err(|error| error.to_string())?;
+
+            add_frame(
+                &app,
+                session_id,
+                ChatStreamEvent::Completed {
+                    text: final_answer.clone(),
+                },
+            );
+            add_frame(&app, session_id, ChatStreamEvent::Done);
+
+            Ok(())
         }
+    }
+}
+
+/// Ajoute une frame au registre et l'émet via l'event Tauri.
+fn add_frame(app: &AppHandle, session_id: i64, event: ChatStreamEvent) {
+    let mut seq = 0_u64;
+    if let Ok(mut registry) = CHAT_RUNS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+    {
+        if let Some(run) = registry.get_mut(&session_id) {
+            seq = run.frames.len() as u64 + 1;
+            run.frames.push((seq, event.clone()));
+            if matches!(event, ChatStreamEvent::Done) {
+                run.state = RunState::Finished;
+            }
+        }
+    }
+    let _ = app.emit(
+        "chat-stream",
+        ChatStreamEnvelope {
+            session_id,
+            seq,
+            event,
+        },
+    );
+}
+
+fn is_run_stopped(session_id: i64) -> bool {
+    CHAT_RUNS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .map(|registry| {
+            registry
+                .get(&session_id)
+                .is_some_and(|run| run.state == RunState::Stopped)
+        })
+        .unwrap_or(false)
+}
+
+/// Remplace les références `[n]` (numéros d'extraits, 1-indexés) du texte généré
+/// par des jetons `[citation:<chunk_id>]` exploitables par l'UI.
+/// Les références hors catalogue sont supprimées.
+fn resolve_citations(text: &str, hits: &[SearchHit]) -> String {
+    let mut out = String::with_capacity(text.len());
+    let bytes = text.as_bytes();
+    let mut i = 0_usize;
+    while i < bytes.len() {
+        if bytes[i] == b'[' {
+            let mut j = i + 1;
+            while j < bytes.len() && bytes[j].is_ascii_digit() {
+                j += 1;
+            }
+            if j > i + 1 && j < bytes.len() && bytes[j] == b']' {
+                if let Ok(n) = text[i + 1..j].parse::<usize>() {
+                    if n >= 1 && n <= hits.len() {
+                        out.push_str(&format!("[citation:{}]", hits[n - 1].chunk_id.get()));
+                    }
+                    i = j + 1;
+                    continue;
+                }
+            }
+        }
+        let ch_len = text[i..].chars().next().map_or(1, char::len_utf8);
+        out.push_str(&text[i..i + ch_len]);
+        i += ch_len;
+    }
+    out
+}
+
+/// Historique à joindre au prompt : depuis `history_start_message_id` si défini,
+/// sans les tours restés sans réponse, coupé par échanges entiers au budget de contexte.
+/// Retourne aussi le nouveau point de départ à persister.
+fn build_prompt_history(
+    store: &Store,
+    sess_id: SessionId,
+) -> Result<(Vec<(String, String)>, Option<i64>), core_rag::CoreError> {
+    const HISTORY_BUDGET_TOKENS: usize = 2_000;
+    let session = store.session(sess_id)?;
+    let start_id = session.and_then(|s| s.history_start_message_id);
+    let all = store.messages(sess_id)?;
+
+    // Tours répondus uniquement : un assistant vide retire aussi sa question.
+    let mut answered: Vec<core_rag::MessageRecord> = Vec::new();
+    for msg in all {
+        if start_id.is_some_and(|start| msg.id < start) {
+            continue;
+        }
+        if msg.role == MessageRole::Assistant && msg.content.trim().is_empty() {
+            if matches!(answered.last().map(|m| &m.role), Some(MessageRole::User)) {
+                answered.pop();
+            }
+            continue;
+        }
+        answered.push(msg);
+    }
+
+    let cost = |content: &str| content.len().div_ceil(4);
+    let total: usize = answered.iter().map(|m| cost(&m.content)).sum();
+    let kept: Vec<core_rag::MessageRecord> = if total <= HISTORY_BUDGET_TOKENS {
+        answered
+    } else {
+        let room = HISTORY_BUDGET_TOKENS * 9 / 10;
+        let mut acc = 0_usize;
+        let mut keep = 0_usize;
+        for msg in answered.iter().rev() {
+            let c = cost(&msg.content);
+            if acc + c > room {
+                break;
+            }
+            acc += c;
+            keep += 1;
+        }
+        let mut suffix: Vec<core_rag::MessageRecord> =
+            answered.split_off(answered.len().saturating_sub(keep));
+        // Un échange commence toujours par une question.
+        while matches!(suffix.first().map(|m| &m.role), Some(MessageRole::Assistant)) {
+            suffix.remove(0);
+        }
+        suffix
     };
 
-    store
-        .add_message(sess_id, MessageRole::Assistant, &answer, &citations)
-        .map_err(|error| error.to_string())?;
-
-    let messages = store.messages(sess_id).map_err(|error| error.to_string())?;
-    messages
+    let new_start = if total > HISTORY_BUDGET_TOKENS {
+        kept.first().map(|m| m.id).or(start_id)
+    } else {
+        start_id
+    };
+    let history = kept
         .into_iter()
-        .last()
-        .map(MessageDto::from)
-        .ok_or_else(|| "impossible de relire le message enregistré".to_owned())
+        .map(|m| {
+            let role = match m.role {
+                MessageRole::User => "user",
+                MessageRole::Assistant => "assistant",
+            }
+            .to_owned();
+            (role, m.content)
+        })
+        .collect();
+    Ok((history, new_start))
 }
 
 /// Renders a PDF page as a base64 PNG data URL for source preview.
@@ -507,6 +954,834 @@ fn render_document_page(
         .map_err(|error| error.to_string())?;
 
     Ok(format!("data:image/png;base64,{}", BASE64_STANDARD.encode(png)))
+}
+
+/// Onboarding status exposed to the React interface.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OnboardingStatus {
+    completed: bool,
+}
+
+/// Whether first-run setup already finished (persisted in the settings table).
+#[tauri::command]
+fn get_onboarding_status(app: AppHandle) -> Result<OnboardingStatus, String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    let settings = store.get_settings().map_err(|error| error.to_string())?;
+    Ok(OnboardingStatus {
+        completed: settings.get("onboarding_completed").is_some_and(|v| v == "true"),
+    })
+}
+
+/// Marks onboarding complete and fixes the embedding model chosen there (if any).
+#[tauri::command]
+fn complete_onboarding(
+    app: AppHandle,
+    embedding_model: Option<String>,
+) -> Result<OnboardingStatus, String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    store
+        .set_setting("onboarding_completed", "true")
+        .map_err(|error| error.to_string())?;
+    if let Some(model) = embedding_model.filter(|value| !value.trim().is_empty()) {
+        store
+            .set_setting("embed_model", model.trim())
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(OnboardingStatus { completed: true })
+}
+
+/// One Studio format in the catalogue, with its local availability.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StudioFormatDto {
+    key: String,
+    label: String,
+    requires_model_types: Vec<String>,
+    available: bool,
+    unavailable_reason: Option<String>,
+}
+
+fn text_format(key: &str, label: &str) -> StudioFormatDto {
+    StudioFormatDto {
+        key: key.to_owned(),
+        label: label.to_owned(),
+        requires_model_types: vec!["text_gen".to_owned()],
+        available: true,
+        unavailable_reason: None,
+    }
+}
+
+/// The Studio catalogue. Formats needing a local image model, or the Slides
+/// converter, are listed but marked unavailable instead of being simulated.
+fn studio_catalog() -> Vec<StudioFormatDto> {
+    let audio = check_capabilities().audio_studio_available;
+    vec![
+        text_format("summary", "Markdown"),
+        text_format("docx", "Word"),
+        StudioFormatDto {
+            key: "pptx".to_owned(),
+            label: "Slides".to_owned(),
+            requires_model_types: vec!["text_gen".to_owned()],
+            available: false,
+            unavailable_reason: Some("Générateur Slides non installé".to_owned()),
+        },
+        text_format("xlsx", "Spreadsheet"),
+        text_format("html", "Web page"),
+        text_format("pdf", "PDF"),
+        text_format("mindmap", "Mind map"),
+        text_format("flashcards", "Flashcards"),
+        text_format("quiz", "Quiz"),
+        StudioFormatDto {
+            key: "podcast".to_owned(),
+            label: "Podcast".to_owned(),
+            requires_model_types: vec!["text_gen".to_owned(), "audio_gen".to_owned()],
+            available: audio,
+            unavailable_reason: if audio {
+                None
+            } else {
+                Some("Whisper + FFmpeg non détectés".to_owned())
+            },
+        },
+        StudioFormatDto {
+            key: "image".to_owned(),
+            label: "Image".to_owned(),
+            requires_model_types: vec!["text_gen".to_owned(), "image_gen".to_owned()],
+            available: false,
+            unavailable_reason: Some("Modèle d'image local non configuré".to_owned()),
+        },
+        StudioFormatDto {
+            key: "infographic".to_owned(),
+            label: "Infographic".to_owned(),
+            requires_model_types: vec!["text_gen".to_owned(), "image_gen".to_owned()],
+            available: false,
+            unavailable_reason: Some("Modèle d'image local non configuré".to_owned()),
+        },
+        StudioFormatDto {
+            key: "comic".to_owned(),
+            label: "Comic".to_owned(),
+            requires_model_types: vec!["text_gen".to_owned(), "image_gen".to_owned()],
+            available: false,
+            unavailable_reason: Some("Modèle d'image local non configuré".to_owned()),
+        },
+    ]
+}
+
+/// Lists the Studio format catalogue for the current local setup.
+#[tauri::command]
+fn list_studio_formats() -> Vec<StudioFormatDto> {
+    studio_catalog()
+}
+
+fn primary_spec(format: &str) -> (&'static str, &'static str) {
+    match format {
+        "docx" => ("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+        "xlsx" => ("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+        "pptx" => ("pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
+        "pdf" => ("pdf", "application/pdf"),
+        "html" => ("html", "text/html"),
+        "summary" => ("md", "text/markdown"),
+        _ => ("json", "application/json"),
+    }
+}
+
+fn artifacts_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = data_dir(app)?.join("artifacts");
+    fs::create_dir_all(&dir)
+        .map_err(|error| format!("impossible de créer le dossier des artefacts : {error}"))?;
+    Ok(dir)
+}
+
+/// One stored file belonging to an artifact.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ArtifactFileDto {
+    role: String,
+    mime_type: String,
+    size_bytes: u64,
+    filename: String,
+}
+
+/// Artifact exposed to the React interface, with its on-disk files.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ArtifactDto {
+    id: i64,
+    document_id: Option<i64>,
+    format: String,
+    status: String,
+    title: String,
+    content: String,
+    generation: i64,
+    metadata: String,
+    error_message: Option<String>,
+    created_at: i64,
+    updated_at: i64,
+    files: Vec<ArtifactFileDto>,
+}
+
+fn artifact_dto(app: &AppHandle, record: &core_rag::ArtifactRecord) -> ArtifactDto {
+    let (ext, mime) = primary_spec(&record.format);
+    let dir = artifacts_dir(app).unwrap_or_else(|_| PathBuf::from("artifacts"));
+    let mut files = Vec::new();
+    let primary_path = dir.join(record.id.to_string()).join(format!("primary.{ext}"));
+    if let Ok(meta) = fs::metadata(&primary_path) {
+        files.push(ArtifactFileDto {
+            role: "primary".to_owned(),
+            mime_type: mime.to_owned(),
+            size_bytes: meta.len(),
+            filename: format!("primary.{ext}"),
+        });
+    }
+    let preview_path = dir.join(record.id.to_string()).join("preview.html");
+    if let Ok(meta) = fs::metadata(&preview_path) {
+        files.push(ArtifactFileDto {
+            role: "preview".to_owned(),
+            mime_type: "text/html".to_owned(),
+            size_bytes: meta.len(),
+            filename: "preview.html".to_owned(),
+        });
+    }
+    ArtifactDto {
+        id: record.id,
+        document_id: record.document_id.map(DocumentId::get),
+        format: record.format.clone(),
+        status: record.status.as_str().to_owned(),
+        title: record.title.clone(),
+        content: record.content.clone(),
+        generation: record.generation,
+        metadata: record.metadata.clone(),
+        error_message: record.error_message.clone(),
+        created_at: record.created_at,
+        updated_at: record.updated_at,
+        files,
+    }
+}
+
+/// Creates a Studio job in `pending` state and starts its generation in background.
+#[tauri::command]
+async fn create_studio_job(
+    app: AppHandle,
+    document_ids: Vec<i64>,
+    format: String,
+    prompt: Option<String>,
+    options: Option<serde_json::Value>,
+    chat_model: Option<String>,
+) -> Result<ArtifactDto, String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    if document_ids.is_empty() {
+        return Err("sélectionnez au moins une source".to_owned());
+    }
+    let entry = studio_catalog()
+        .into_iter()
+        .find(|entry| entry.key == format)
+        .ok_or_else(|| format!("format Studio inconnu : {format}"))?;
+    if !entry.available {
+        return Err(entry
+            .unavailable_reason
+            .unwrap_or_else(|| "format indisponible".to_owned()));
+    }
+    let metadata = serde_json::json!({
+        "sourceDocumentIds": document_ids,
+        "prompt": prompt.clone().unwrap_or_default(),
+        "options": options.unwrap_or(serde_json::Value::Null),
+        "model": chat_model.clone().unwrap_or_default(),
+    })
+    .to_string();
+    let record = store
+        .create_artifact(
+            document_ids.first().copied().map(DocumentId::new),
+            &entry.key,
+            &entry.label,
+            &metadata,
+        )
+        .map_err(|error| error.to_string())?;
+    let dto = artifact_dto(&app, &record);
+    spawn_studio_job(app, record.id, document_ids, format, prompt, chat_model);
+    Ok(dto)
+}
+
+/// Lists Studio artifacts, newest first.
+#[tauri::command]
+fn list_artifacts(
+    app: AppHandle,
+    document_id: Option<i64>,
+) -> Result<Vec<ArtifactDto>, String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    let records = store
+        .artifacts(document_id.map(DocumentId::new))
+        .map_err(|error| error.to_string())?;
+    Ok(records.iter().map(|r| artifact_dto(&app, r)).collect())
+}
+
+/// Deletes an artifact and its stored files.
+#[tauri::command]
+fn delete_artifact(app: AppHandle, artifact_id: i64) -> Result<(), String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    store
+        .delete_artifact(artifact_id)
+        .map_err(|error| error.to_string())?;
+    let dir = artifacts_dir(&app)?.join(artifact_id.to_string());
+    let _ = fs::remove_dir_all(dir);
+    Ok(())
+}
+
+/// Marks an artifact cancelled; a running job stops before writing its result.
+#[tauri::command]
+fn cancel_artifact(app: AppHandle, artifact_id: i64) -> Result<ArtifactDto, String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    let record = store
+        .artifact(artifact_id)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "artefact introuvable".to_owned())?;
+    if !matches!(
+        record.status,
+        core_rag::ArtifactStatus::Pending | core_rag::ArtifactStatus::Processing
+    ) {
+        return Err("rien n'est en cours pour cet artefact".to_owned());
+    }
+    store
+        .update_artifact(
+            artifact_id,
+            core_rag::ArtifactStatus::Cancelled,
+            None,
+            None,
+        )
+        .map_err(|error| error.to_string())?;
+    let record = store
+        .artifact(artifact_id)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "artefact introuvable".to_owned())?;
+    Ok(artifact_dto(&app, &record))
+}
+
+/// Re-runs an artifact's job (new generation) from its stored sources/prompt.
+#[tauri::command]
+async fn regenerate_artifact(app: AppHandle, artifact_id: i64) -> Result<ArtifactDto, String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    let record = store
+        .artifact(artifact_id)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "artefact introuvable".to_owned())?;
+    if matches!(
+        record.status,
+        core_rag::ArtifactStatus::Pending | core_rag::ArtifactStatus::Processing
+    ) {
+        return Err("artefact déjà en cours de génération".to_owned());
+    }
+    let meta: serde_json::Value = serde_json::from_str(&record.metadata).unwrap_or_default();
+    let document_ids: Vec<i64> = meta
+        .get("sourceDocumentIds")
+        .and_then(serde_json::Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(serde_json::Value::as_i64)
+                .collect()
+        })
+        .unwrap_or_default();
+    let prompt = meta
+        .get("prompt")
+        .and_then(serde_json::Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .map(str::to_owned);
+    let chat_model = meta
+        .get("model")
+        .and_then(serde_json::Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .map(str::to_owned);
+    let format = record.format.clone();
+    let record = store
+        .regenerate_artifact(artifact_id)
+        .map_err(|error| error.to_string())?;
+    let dto = artifact_dto(&app, &record);
+    spawn_studio_job(app, artifact_id, document_ids, format, prompt, chat_model);
+    Ok(dto)
+}
+
+/// File content (base64) of an artifact's primary or preview role.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ArtifactFileContentDto {
+    mime_type: String,
+    filename: String,
+    base64: String,
+}
+
+/// Reads an artifact file for download in the UI.
+#[tauri::command]
+fn read_artifact_file(
+    app: AppHandle,
+    artifact_id: i64,
+    role: String,
+) -> Result<ArtifactFileContentDto, String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    let record = store
+        .artifact(artifact_id)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "artefact introuvable".to_owned())?;
+    let (ext, mime) = primary_spec(&record.format);
+    let (path, filename, mime_type) = if role == "preview" {
+        (
+            artifacts_dir(&app)?.join(artifact_id.to_string()).join("preview.html"),
+            "preview.html".to_owned(),
+            "text/html".to_owned(),
+        )
+    } else {
+        (
+            artifacts_dir(&app)?
+                .join(artifact_id.to_string())
+                .join(format!("primary.{ext}")),
+            format!("{}-v{}.{}", record.format, record.generation, ext),
+            mime.to_owned(),
+        )
+    };
+    let bytes = fs::read(&path).map_err(|error| format!("fichier introuvable : {error}"))?;
+    Ok(ArtifactFileContentDto {
+        mime_type,
+        filename,
+        base64: BASE64_STANDARD.encode(bytes),
+    })
+}
+
+/// One chunk with its document/page, for the citation panel.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CitationChunkDto {
+    chunk_id: i64,
+    document_id: i64,
+    page_no: u32,
+    text: String,
+}
+
+/// Fetches a cited chunk's text and page.
+#[tauri::command]
+fn get_citation_chunk(app: AppHandle, chunk_id: i64) -> Result<CitationChunkDto, String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    let (id, doc_id, page_no, text) = store
+        .chunk(core_rag::ChunkId::new(chunk_id))
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "chunk introuvable".to_owned())?;
+    Ok(CitationChunkDto {
+        chunk_id: id.get(),
+        document_id: doc_id.get(),
+        page_no: page_no.get(),
+        text,
+    })
+}
+
+fn spawn_studio_job(
+    app: AppHandle,
+    artifact_id: i64,
+    document_ids: Vec<i64>,
+    format: String,
+    prompt: Option<String>,
+    chat_model: Option<String>,
+) {
+    tauri::async_runtime::spawn(async move {
+        let _ = run_studio_job(app.clone(), artifact_id, document_ids, format, prompt, chat_model).await;
+        let _ = app.emit(
+            "studio-artifact-updated",
+            serde_json::json!({ "artifactId": artifact_id }),
+        );
+    });
+}
+
+/// Background generation for one Studio job: collect chunks, call the LLM,
+/// write primary/preview files, then settle the artifact status.
+async fn run_studio_job(
+    app: AppHandle,
+    artifact_id: i64,
+    document_ids: Vec<i64>,
+    format: String,
+    prompt: Option<String>,
+    chat_model: Option<String>,
+) -> Result<(), String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    let record = store
+        .artifact(artifact_id)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "artefact introuvable".to_owned())?;
+    if record.status == core_rag::ArtifactStatus::Cancelled {
+        return Ok(());
+    }
+    store
+        .update_artifact(
+            artifact_id,
+            core_rag::ArtifactStatus::Processing,
+            None,
+            None,
+        )
+        .map_err(|error| error.to_string())?;
+
+    let result = generate_artifact_content(&store, &app, &document_ids, &format, prompt.as_deref(), chat_model.clone());
+    match result {
+        Ok((content, title)) => {
+            let current = store
+                .artifact(artifact_id)
+                .map_err(|error| error.to_string())?;
+            if current.is_some_and(|r| r.status == core_rag::ArtifactStatus::Cancelled) {
+                return Ok(());
+            }
+            write_artifact_files(&app, artifact_id, &format, &content)?;
+            store
+                .update_artifact(
+                    artifact_id,
+                    core_rag::ArtifactStatus::Ready,
+                    Some(&content),
+                    None,
+                )
+                .map_err(|error| error.to_string())?;
+            let _ = title;
+            Ok(())
+        }
+        Err(message) => {
+            let current = store
+                .artifact(artifact_id)
+                .map_err(|error| error.to_string())?;
+            if current.is_some_and(|r| r.status == core_rag::ArtifactStatus::Cancelled) {
+                return Ok(());
+            }
+            store
+                .update_artifact(
+                    artifact_id,
+                    core_rag::ArtifactStatus::Failed,
+                    None,
+                    Some(&message),
+                )
+                .map_err(|error| error.to_string())?;
+            Ok(())
+        }
+    }
+}
+
+/// Collects source chunks and asks the local model for the artifact content.
+fn generate_artifact_content(
+    store: &Store,
+    app: &AppHandle,
+    document_ids: &[i64],
+    format: &str,
+    prompt: Option<&str>,
+    chat_model: Option<String>,
+) -> Result<(String, String), String> {
+    let kind = match format {
+        "summary" => StudioKind::Summary,
+        "docx" => StudioKind::Docx,
+        "xlsx" => StudioKind::Xlsx,
+        "html" => StudioKind::Html,
+        "pdf" => StudioKind::Pdf,
+        "mindmap" => StudioKind::MindMap,
+        "flashcards" => StudioKind::Flashcards,
+        "quiz" => StudioKind::Quiz,
+        "podcast" => StudioKind::Podcast,
+        other => return Err(format!("format Studio inconnu : {other}")),
+    };
+    let mut page_chunks: Vec<(PageNumber, String)> = Vec::new();
+    let mut titles = Vec::new();
+    let per_doc = (16 / document_ids.len().max(1)).max(2);
+    for raw_id in document_ids {
+        let doc_id = DocumentId::new(*raw_id);
+        if let Some(doc) = store.document(doc_id).map_err(|error| error.to_string())? {
+            titles.push(doc.title.clone());
+        }
+        let chunks = store
+            .document_chunks(doc_id, per_doc)
+            .map_err(|error| error.to_string())?;
+        page_chunks.extend(chunks.into_iter().map(|(_, page_no, text)| (page_no, text)));
+    }
+    if page_chunks.is_empty() {
+        return Err("aucun passage exploitable dans les sources sélectionnées".to_owned());
+    }
+    let combined_title = if titles.is_empty() {
+        "Sources sélectionnées".to_owned()
+    } else {
+        titles.join(" + ")
+    };
+    let config = llm_config_from_store(store, chat_model);
+    let content = LocalLlmClient::new(config)
+        .generate_studio_with_prompt(kind, &combined_title, &page_chunks, prompt)
+        .map_err(|error| error.to_string())?;
+    let _ = app;
+    Ok((content, combined_title))
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc: u32 = 0xFFFF_FFFF;
+    for &byte in data {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+        }
+    }
+    !crc
+}
+
+/// Minimal ZIP writer (stored entries, no compression) for OOXML packages.
+fn zip_store(parts: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for (name, data) in parts {
+        let crc = crc32(data);
+        let offset = out.len() as u32;
+        out.extend_from_slice(b"PK\x03\x04");
+        out.extend_from_slice(&16_u16.to_le_bytes()); // version needed
+        out.extend_from_slice(&0_u16.to_le_bytes()); // flags
+        out.extend_from_slice(&0_u16.to_le_bytes()); // method = stored
+        out.extend_from_slice(&0_u16.to_le_bytes()); // time
+        out.extend_from_slice(&0_u16.to_le_bytes()); // date
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0_u16.to_le_bytes()); // extra
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(data);
+
+        central.extend_from_slice(b"PK\x01\x02");
+        central.extend_from_slice(&20_u16.to_le_bytes()); // version made by
+        central.extend_from_slice(&16_u16.to_le_bytes()); // version needed
+        central.extend_from_slice(&0_u16.to_le_bytes());
+        central.extend_from_slice(&0_u16.to_le_bytes());
+        central.extend_from_slice(&0_u16.to_le_bytes());
+        central.extend_from_slice(&0_u16.to_le_bytes());
+        central.extend_from_slice(&crc.to_le_bytes());
+        central.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        central.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        central.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        central.extend_from_slice(&0_u16.to_le_bytes()); // extra
+        central.extend_from_slice(&0_u16.to_le_bytes()); // comment
+        central.extend_from_slice(&0_u16.to_le_bytes()); // disk
+        central.extend_from_slice(&0_u16.to_le_bytes()); // internal attrs
+        central.extend_from_slice(&0_u32.to_le_bytes()); // external attrs
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(name.as_bytes());
+    }
+    let central_offset = out.len() as u32;
+    out.extend_from_slice(&central);
+    out.extend_from_slice(b"PK\x05\x06");
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&(parts.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(parts.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(central.len() as u32).to_le_bytes());
+    out.extend_from_slice(&central_offset.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out
+}
+
+fn plain_lines(content: &str) -> Vec<String> {
+    content
+        .lines()
+        .map(|line| {
+            let trimmed = line.trim();
+            trimmed
+                .trim_start_matches('#')
+                .trim_start_matches("- ")
+                .trim_start_matches("* ")
+                .trim()
+                .to_owned()
+        })
+        .filter(|line| !line.is_empty())
+        .collect()
+}
+
+/// Builds a minimal valid `.docx` from Markdown-ish lines.
+fn make_docx(content: &str) -> Vec<u8> {
+    let mut paragraphs = String::new();
+    for line in plain_lines(content) {
+        paragraphs.push_str(&format!(
+            "<w:p><w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>",
+            xml_escape(&line)
+        ));
+    }
+    let document = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\
+         <w:body>{paragraphs}</w:body></w:document>"
+    );
+    let content_types = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+        <Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
+        <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
+        <Default Extension=\"xml\" ContentType=\"application/xml\"/>\
+        <Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>\
+        </Types>";
+    let rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+        <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+        <Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/>\
+        </Relationships>";
+    zip_store(&[
+        ("[Content_Types].xml", content_types.as_bytes().to_vec()),
+        ("_rels/.rels", rels.as_bytes().to_vec()),
+        ("word/document.xml", document.into_bytes()),
+    ])
+}
+
+/// Builds a minimal valid `.xlsx` (one inline-string column per table cell) from lines.
+fn make_xlsx(content: &str) -> Vec<u8> {
+    let mut rows = String::new();
+    for (index, line) in plain_lines(content).iter().enumerate() {
+        let cells: Vec<String> = if line.contains('|') {
+            line.split('|')
+                .map(str::trim)
+                .filter(|cell| !cell.is_empty() && !cell.chars().all(|c| c == '-'))
+                .map(ToOwned::to_owned)
+                .collect()
+        } else {
+            vec![line.clone()]
+        };
+        let mut row = format!("<row r=\"{}\">", index + 1);
+        for (col, cell) in cells.iter().enumerate() {
+            let col_name = (b'A' + (col as u8).min(25)) as char;
+            row.push_str(&format!(
+                "<c r=\"{col_name}{}\" t=\"inlineStr\"><is><t>{}</t></is></c>",
+                index + 1,
+                xml_escape(cell)
+            ));
+        }
+        row.push_str("</row>");
+        rows.push_str(&row);
+    }
+    let sheet = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\
+         <sheetData>{rows}</sheetData></worksheet>"
+    );
+    let workbook = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+        <workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" \
+        xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">\
+        <sheets><sheet name=\"Synthèse\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>";
+    let content_types = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+        <Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
+        <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
+        <Default Extension=\"xml\" ContentType=\"application/xml\"/>\
+        <Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>\
+        <Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>\
+        </Types>";
+    let rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+        <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+        <Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/>\
+        </Relationships>";
+    let workbook_rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+        <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+        <Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/>\
+        </Relationships>";
+    zip_store(&[
+        ("[Content_Types].xml", content_types.as_bytes().to_vec()),
+        ("_rels/.rels", rels.as_bytes().to_vec()),
+        ("xl/workbook.xml", workbook.as_bytes().to_vec()),
+        ("xl/_rels/workbook.xml.rels", workbook_rels.as_bytes().to_vec()),
+        ("xl/worksheets/sheet1.xml", sheet.into_bytes()),
+    ])
+}
+
+fn pdf_escape(text: &str) -> String {
+    text.replace('\\', "\\\\")
+        .replace('(', "\\(")
+        .replace(')', "\\)")
+}
+
+/// Builds a simple text PDF (Helvetica, 45 lines per page) from generated text.
+fn make_pdf(content: &str) -> Vec<u8> {
+    let mut lines: Vec<String> = Vec::new();
+    for line in plain_lines(content) {
+        let mut rest = line.as_str();
+        while !rest.is_empty() {
+            let take = rest.char_indices().nth(95).map_or(rest.len(), |(idx, _)| idx);
+            let (head, tail) = rest.split_at(take.max(1).min(rest.len()));
+            lines.push(head.to_owned());
+            rest = tail;
+        }
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    let pages: Vec<&[String]> = lines.chunks(45).collect();
+    let mut objects: Vec<String> = Vec::new();
+    // 1: catalog, 2: pages, 3: font, then per page: page object + content stream.
+    let kids: Vec<String> = pages
+        .iter()
+        .enumerate()
+        .map(|(index, _)| format!("{} 0 R", 4 + index * 2))
+        .collect();
+    objects.push("<< /Type /Catalog /Pages 2 0 R >>".to_owned());
+    objects.push(format!(
+        "<< /Type /Pages /Kids [{}] /Count {} >>",
+        kids.join(" "),
+        pages.len()
+    ));
+    objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned());
+    for (index, page_lines) in pages.iter().enumerate() {
+        let content_id = 5 + index * 2;
+        objects.push(format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents {content_id} 0 R /Resources << /Font << /F1 3 0 R >> >> >>"
+        ));
+        let mut stream = String::from("BT /F1 11 Tf 48 800 Td 14 TL\n");
+        for line in *page_lines {
+            stream.push_str(&format!("({}) Tj T*\n", pdf_escape(line)));
+        }
+        stream.push_str("ET");
+        objects.push(format!(
+            "<< /Length {} >>\nstream\n{stream}\nendstream",
+            stream.len()
+        ));
+    }
+    let mut pdf = String::from("%PDF-1.4\n");
+    let mut offsets = Vec::new();
+    for (index, object) in objects.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.push_str(&format!("{} 0 obj\n{object}\nendobj\n", index + 1));
+    }
+    let xref_offset = pdf.len();
+    pdf.push_str(&format!("xref\n0 {}\n", objects.len() + 1));
+    pdf.push_str("0000000000 65535 f \n");
+    for offset in offsets {
+        pdf.push_str(&format!("{offset:010} 00000 n \n"));
+    }
+    pdf.push_str(&format!(
+        "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n",
+        objects.len() + 1
+    ));
+    pdf.into_bytes()
+}
+
+/// Writes `primary.<ext>` (converted per format) and `preview.html` on disk.
+fn write_artifact_files(
+    app: &AppHandle,
+    artifact_id: i64,
+    format: &str,
+    content: &str,
+) -> Result<(), String> {
+    let dir = artifacts_dir(app)?.join(artifact_id.to_string());
+    fs::create_dir_all(&dir)
+        .map_err(|error| format!("impossible de créer le dossier de l'artefact : {error}"))?;
+    let (ext, _) = primary_spec(format);
+    let primary: Vec<u8> = match format {
+        "docx" => make_docx(content),
+        "xlsx" => make_xlsx(content),
+        "pdf" => make_pdf(content),
+        _ => content.as_bytes().to_vec(),
+    };
+    fs::write(dir.join(format!("primary.{ext}")), primary)
+        .map_err(|error| format!("écriture de l'artefact impossible : {error}"))?;
+    let preview = if format == "html" {
+        content.to_owned()
+    } else {
+        format!(
+            "<!doctype html><html><head><meta charset=\"utf-8\"><style>body{{font-family:sans-serif;padding:24px;line-height:1.5}}pre{{white-space:pre-wrap}}</style></head><body><pre>{}</pre></body></html>",
+            xml_escape(content)
+        )
+    };
+    fs::write(dir.join("preview.html"), preview)
+        .map_err(|error| format!("écriture de l'aperçu impossible : {error}"))?;
+    Ok(())
+}
+
+fn xml_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 /// Generates a local Studio artifact (quiz, report, or mindmap) across selected documents and persists it.
@@ -545,7 +1820,7 @@ fn generate_studio_artifact(
         other => return Err(format!("type Studio inconnu : {other}")),
     };
 
-    let config = llm_config_from_store(&store, chat_model);
+    let config = llm_config_from_store(&store, chat_model.clone());
 
     let combined_title = if titles.is_empty() {
         "Sources sélectionnées".to_owned()
@@ -701,6 +1976,41 @@ fn dir_size_bytes(path: &PathBuf) -> u64 {
     sum
 }
 
+/// Rejoue les frames d'un run en cours à partir du numéro de séquence `after`.
+/// Permet à une fenêtre qui se recharge de récupérer ce qu'elle a manqué.
+#[tauri::command]
+fn follow_run(session_id: i64, after: u64) -> Result<Vec<(u64, ChatStreamEvent)>, String> {
+    let registry = CHAT_RUNS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .map_err(|e| format!("registry poisoned: {e}"))?;
+    let run = registry
+        .get(&session_id)
+        .ok_or_else(|| "run introuvable".to_owned())?;
+    let frames: Vec<(u64, ChatStreamEvent)> = run
+        .frames
+        .iter()
+        .filter(|(seq, _)| *seq > after)
+        .cloned()
+        .collect();
+    Ok(frames)
+}
+
+/// Arrête un run en cours.
+#[tauri::command]
+fn stop_run(session_id: i64) -> Result<(), String> {
+    let mut registry = CHAT_RUNS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .map_err(|e| format!("registry poisoned: {e}"))?;
+    if let Some(run) = registry.get_mut(&session_id) {
+        run.state = RunState::Stopped;
+        Ok(())
+    } else {
+        Err("run introuvable".to_owned())
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -708,6 +2018,10 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             list_library_documents,
+            list_workspaces,
+            create_workspace,
+            rename_workspace,
+            delete_workspace,
             import_pdf,
             set_document_icon,
             reindex_document_vectors,
@@ -720,8 +2034,20 @@ pub fn run() {
             rename_session,
             get_session_messages,
             ask_document,
+            follow_run,
+            stop_run,
             render_document_page,
             generate_studio_artifact,
+            get_onboarding_status,
+            complete_onboarding,
+            list_studio_formats,
+            create_studio_job,
+            list_artifacts,
+            delete_artifact,
+            cancel_artifact,
+            regenerate_artifact,
+            read_artifact_file,
+            get_citation_chunk,
             create_note,
             list_notes,
             delete_note,

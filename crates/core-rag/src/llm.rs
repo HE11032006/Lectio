@@ -20,6 +20,20 @@ pub enum StudioKind {
     MindMap,
     /// Two-voice revision dialogue meant to be read aloud.
     Podcast,
+    /// Structured Markdown summary.
+    Summary,
+    /// Flashcard deck (same payload shape as `Report`).
+    Flashcards,
+    /// Word document source (Markdown converted to `.docx` by the shell).
+    Docx,
+    /// Slide deck source (Markdown converted to `.pptx` by the shell).
+    Pptx,
+    /// Spreadsheet source (lines converted to `.xlsx` by the shell).
+    Xlsx,
+    /// Standalone HTML page.
+    Html,
+    /// PDF source (plain text converted to a simple PDF by the shell).
+    Pdf,
 }
 
 /// Configuration for the local inference server (Ollama by default).
@@ -39,6 +53,44 @@ impl Default for LocalLlmConfig {
             base_url: "http://127.0.0.1:11434".to_owned(),
             chat_model: "qwen2.5:3b".to_owned(),
             embed_model: "nomic-embed-text".to_owned(),
+        }
+    }
+}
+
+/// Versioned description of the embedding model that built an index.
+/// Stored as JSON in `embedding_indexes.spec` so later config edits cannot
+/// silently change the meaning of existing vectors.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmbedderSpec {
+    /// Model identifier (Ollama tag for the current provider).
+    pub id: String,
+    /// Execution provider (`ollama` today; ONNX would be a new provider value).
+    pub provider: String,
+    /// Vector dimensions when known (Ollama reports them with the vectors).
+    pub dimensions: Option<u32>,
+    /// Optional asymmetric prefixes for questions vs passages.
+    pub query_prefix: String,
+    /// Prefix prepended to document passages.
+    pub document_prefix: String,
+    /// Texts embedded per request.
+    pub batch: usize,
+    /// Whether vectors are L2-normalized before storage.
+    pub normalize: bool,
+}
+
+impl EmbedderSpec {
+    /// Spec matching a plain Ollama embedding model.
+    #[must_use]
+    pub fn ollama(model: impl Into<String>) -> Self {
+        Self {
+            id: model.into(),
+            provider: "ollama".to_owned(),
+            dimensions: None,
+            query_prefix: String::new(),
+            document_prefix: String::new(),
+            batch: 32,
+            normalize: true,
         }
     }
 }
@@ -195,7 +247,49 @@ impl LocalLlmClient {
             .into_json()
             .map_err(|err| CoreError::Llm(format!("réponse embedding invalide : {err}")))?;
 
-        Ok(resp.embeddings)
+        Ok(resp
+            .embeddings
+            .into_iter()
+            .map(|vector| {
+                let norm = vector.iter().map(|value| value * value).sum::<f32>().sqrt();
+                if norm > 0.0 {
+                    vector.iter().map(|value| value / norm).collect()
+                } else {
+                    vector
+                }
+            })
+            .collect())
+    }
+
+    /// Embeds a single question (query prefix applied for asymmetric models).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Llm`] if the local server is unreachable.
+    pub fn embed_query(&self, text: &str) -> Result<Vec<f32>, CoreError> {
+        let spec = EmbedderSpec::ollama(self.config.embed_model.clone());
+        let prefixed = format!("{}{text}", spec.query_prefix);
+        let mut vectors = self.embed_texts(&[prefixed.as_str()])?;
+        Ok(vectors.pop().unwrap_or_default())
+    }
+
+    /// Embeds document passages in spec-sized batches (document prefix applied).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Llm`] if the local server is unreachable.
+    pub fn embed_documents(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, CoreError> {
+        let spec = EmbedderSpec::ollama(self.config.embed_model.clone());
+        let prefixed: Vec<String> = texts
+            .iter()
+            .map(|text| format!("{}{text}", spec.document_prefix))
+            .collect();
+        let mut out = Vec::with_capacity(prefixed.len());
+        for batch in prefixed.chunks(spec.batch.max(1)) {
+            let refs: Vec<&str> = batch.iter().map(String::as_str).collect();
+            out.extend(self.embed_texts(&refs)?);
+        }
+        Ok(out)
     }
 
     /// Synthesizes a source-grounded answer in French from retrieved passages via `/api/chat`.
@@ -212,13 +306,18 @@ impl LocalLlmClient {
         }
 
         let mut context = String::new();
-        for hit in hits {
-            context.push_str(&format!("[Page {}]\n{}\n\n", hit.page_no.get(), hit.text));
+        for (idx, hit) in hits.iter().enumerate() {
+            context.push_str(&format!(
+                "[{}] [Page {}]\n{}\n\n",
+                idx + 1,
+                hit.page_no.get(),
+                hit.text
+            ));
         }
 
         let system_prompt = "Tu es Lectio, un assistant local de révision strictement fondé sur les sources fournies. \
 Réponds en français de manière claire et précise, uniquement à partir des extraits ci-dessous. \
-Cite toujours les pages utilisées au format [Page X]. \
+Cite les passages uniquement sous la forme [1], [2], … correspondant à la numérotation des extraits. \
 Si les extraits ne permettent pas de répondre avec certitude, dis-le clairement sans rien inventer.";
 
         let user_prompt = format!("Extraits du document :\n\n{context}Question : {question}");
@@ -234,10 +333,11 @@ Si les extraits ne permettent pas de répondre avec certitude, dis-le clairement
         &self,
         question: &str,
         hits: &[SearchHit],
+        history: &[(String, String)],
         mut on_token: F,
     ) -> Result<String, CoreError>
     where
-        F: FnMut(&str),
+        F: FnMut(&str) -> bool,
     {
         if hits.is_empty() {
             let msg = "Aucun passage pertinent n'a été trouvé dans ce document pour répondre à cette question.";
@@ -246,33 +346,44 @@ Si les extraits ne permettent pas de répondre avec certitude, dis-le clairement
         }
 
         let mut context = String::new();
-        for hit in hits {
-            context.push_str(&format!("[Page {}]\n{}\n\n", hit.page_no.get(), hit.text));
+        for (idx, hit) in hits.iter().enumerate() {
+            context.push_str(&format!(
+                "[{}] [Page {}]\n{}\n\n",
+                idx + 1,
+                hit.page_no.get(),
+                hit.text
+            ));
         }
 
         let system_prompt = "Tu es Lectio, un assistant local de révision strictement fondé sur les sources fournies. \
 Réponds en français de manière claire et précise, uniquement à partir des extraits ci-dessous. \
-Cite toujours les pages utilisées au format [Page X]. \
+Cite les passages uniquement sous la forme [1], [2], … correspondant à la numérotation des extraits. \
 Si les extraits ne permettent pas de répondre avec certitude, dis-le clairement sans rien inventer.";
 
         let user_prompt = format!("Extraits du document :\n\n{context}Question : {question}");
         let url = format!("{}/api/chat", self.config.base_url.trim_end_matches('/'));
+
+        let mut messages = vec![ChatMessage {
+            role: "system",
+            content: system_prompt,
+        }];
+        for (role, content) in history {
+            messages.push(ChatMessage {
+                role,
+                content,
+            });
+        }
+        messages.push(ChatMessage {
+            role: "user",
+            content: &user_prompt,
+        });
 
         let resp = self
             .agent
             .post(&url)
             .send_json(ChatRequest {
                 model: &self.config.chat_model,
-                messages: vec![
-                    ChatMessage {
-                        role: "system",
-                        content: system_prompt,
-                    },
-                    ChatMessage {
-                        role: "user",
-                        content: &user_prompt,
-                    },
-                ],
+                messages,
                 stream: true,
             })
             .map_err(|err| CoreError::Llm(format!("modèle local indisponible : {err}")))?;
@@ -288,8 +399,10 @@ Si les extraits ne permettent pas de répondre avec certitude, dis-le clairement
                 .map_err(|err| CoreError::Llm(format!("chunk JSON invalide : {err}")))?;
             if let Some(msg) = chunk.message {
                 if !msg.content.is_empty() {
-                    on_token(&msg.content);
                     full.push_str(&msg.content);
+                    if !on_token(&msg.content) {
+                        break;
+                    }
                 }
             }
             if chunk.done {
@@ -310,6 +423,21 @@ Si les extraits ne permettent pas de répondre avec certitude, dis-le clairement
         kind: StudioKind,
         title: &str,
         chunks: &[(PageNumber, String)],
+    ) -> Result<String, CoreError> {
+        self.generate_studio_with_prompt(kind, title, chunks, None)
+    }
+
+    /// Generates a Studio artifact, optionally steered by a user prompt.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Llm`] if the local server is unreachable or returns an error.
+    pub fn generate_studio_with_prompt(
+        &self,
+        kind: StudioKind,
+        title: &str,
+        chunks: &[(PageNumber, String)],
+        prompt: Option<&str>,
     ) -> Result<String, CoreError> {
         if chunks.is_empty() {
             return Err(CoreError::InvalidData(
@@ -344,12 +472,63 @@ Si les extraits ne permettent pas de répondre avec certitude, dis-le clairement
                  Réponds UNIQUEMENT avec un objet JSON valide (sans texte avant/après, sans balises markdown) au format exact : \
                  {\"title\":\"Titre du podcast\",\"lines\":[{\"speaker\":\"Léa\",\"text\":\"...\"},{\"speaker\":\"Marc\",\"text\":\"...\"}]}"
             }
+            StudioKind::Flashcards => {
+                "Génère 8 flashcards de révision en français basées uniquement sur ces extraits. \
+                 Réponds UNIQUEMENT avec un objet JSON valide (sans texte avant/après, sans balises markdown) au format exact : \
+                 {\"cards\":[{\"title\":\"...\",\"front\":\"Question ou concept clé\",\"back\":\"Explication précise\",\"page\":1}]}"
+            }
+            StudioKind::Summary => {
+                "Rédige une synthèse structurée en français (Markdown : titres ##, listes, définitions) \
+                 fondée uniquement sur ces extraits. Termine par une section « À retenir »."
+            }
+            StudioKind::Docx => {
+                "Rédige le contenu d'un document Word en français au format Markdown structuré \
+                 (titres # et ##, paragraphes, listes), fondé uniquement sur ces extraits."
+            }
+            StudioKind::Pptx => {
+                "Rédige le contenu d'une présentation en français au format Markdown : \
+                 chaque diapositive commence par un titre « ## Titre » suivi de puces courtes, fondé uniquement sur ces extraits."
+            }
+            StudioKind::Xlsx => {
+                "Produis un tableau de synthèse en français au format Markdown (tableau | Colonne | … |), \
+                 fondé uniquement sur ces extraits. Une ligne par idée clé avec sa page."
+            }
+            StudioKind::Html => {
+                "Génère une page HTML autonome et complète en français (<!doctype html>, <style> interne, \
+                 aucun script) qui présente ces extraits de façon claire et pédagogique."
+            }
+            StudioKind::Pdf => {
+                "Rédige le texte d'un document PDF en français, structuré en titres et paragraphes courts, \
+                 fondé uniquement sur ces extraits."
+            }
         };
 
-        let system_prompt = "Tu es Lectio Studio, un générateur pédagogique 100 % local et fidèle aux sources. Tu produis strictement du JSON valide.";
-        let user_prompt = format!("Document : {title}\n\nExtraits :\n{context}\nConsigne : {instruction}");
+        let json_kind = matches!(
+            kind,
+            StudioKind::Quiz
+                | StudioKind::Report
+                | StudioKind::MindMap
+                | StudioKind::Podcast
+                | StudioKind::Flashcards
+        );
+        let system_prompt = if json_kind {
+            "Tu es Lectio Studio, un générateur pédagogique 100 % local et fidèle aux sources. Tu produis strictement du JSON valide."
+        } else {
+            "Tu es Lectio Studio, un générateur pédagogique 100 % local et fidèle aux sources. Tu réponds uniquement dans le format demandé."
+        };
+        let steer = prompt
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map_or_else(String::new, |value| format!("\nOrientation demandée : {value}"));
+        let user_prompt = format!(
+            "Document : {title}\n\nExtraits :\n{context}\nConsigne : {instruction}{steer}"
+        );
         let raw = self.send_chat(system_prompt, &user_prompt)?;
-        Ok(strip_json_fences(&raw))
+        Ok(if json_kind {
+            strip_json_fences(&raw)
+        } else {
+            raw.trim().to_owned()
+        })
     }
 
     fn send_chat(&self, system_prompt: &str, user_prompt: &str) -> Result<String, CoreError> {
