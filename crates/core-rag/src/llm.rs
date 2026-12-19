@@ -52,7 +52,7 @@ impl Default for LocalLlmConfig {
         Self {
             base_url: "http://127.0.0.1:11434".to_owned(),
             chat_model: "qwen2.5:3b".to_owned(),
-            embed_model: "nomic-embed-text".to_owned(),
+            embed_model: "bge-m3".to_owned(),
         }
     }
 }
@@ -103,6 +103,9 @@ pub struct LocalModelInfo {
     pub name: String,
     /// Size on disk in bytes.
     pub size: u64,
+    /// Capabilities reported by Ollama (`completion`, `vision`, `tools`, `thinking`, `embedding`).
+    #[serde(default)]
+    pub capabilities: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -121,6 +124,17 @@ struct TagModel {
 struct PullRequest<'a> {
     model: &'a str,
     stream: bool,
+}
+
+#[derive(Serialize)]
+struct ShowRequest<'a> {
+    model: &'a str,
+}
+
+#[derive(Deserialize)]
+struct ShowResponse {
+    #[serde(default)]
+    capabilities: Vec<String>,
 }
 
 /// Client for local embedding generation and grounded response synthesis.
@@ -199,10 +213,28 @@ impl LocalLlmClient {
             .models
             .into_iter()
             .map(|m| LocalModelInfo {
+                capabilities: self.model_capabilities(&m.name),
                 name: m.name,
                 size: m.size,
             })
             .collect())
+    }
+
+    /// Reads the capabilities Ollama declares for an installed model (`POST /api/show`).
+    /// Older Ollama versions may not report capabilities; an empty list is then returned.
+    fn model_capabilities(&self, model: &str) -> Vec<String> {
+        let url = format!("{}/api/show", self.config.base_url.trim_end_matches('/'));
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(2))
+            .timeout_read(Duration::from_secs(5))
+            .build();
+        agent
+            .post(&url)
+            .send_json(ShowRequest { model })
+            .ok()
+            .and_then(|response| response.into_json::<ShowResponse>().ok())
+            .map(|show| show.capabilities)
+            .unwrap_or_default()
     }
 
     /// Downloads a model onto the local Ollama server (`POST /api/pull`).

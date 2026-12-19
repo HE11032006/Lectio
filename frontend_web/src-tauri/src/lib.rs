@@ -5,6 +5,7 @@ use std::{
     fs,
     path::PathBuf,
     sync::{Mutex, OnceLock},
+    time::Duration,
 };
 
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
@@ -1903,20 +1904,123 @@ fn check_capabilities() -> LocalCapabilities {
     }
 }
 
-/// Lists models installed on the local Ollama server.
+/// Lists models installed on the local Ollama server, with their capabilities.
 #[tauri::command]
-fn list_local_models() -> Result<Vec<LocalModelInfo>, String> {
-    LocalLlmClient::new(LocalLlmConfig::default())
+fn list_local_models(app: AppHandle) -> Result<Vec<LocalModelInfo>, String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    let config = llm_config_from_store(&store, None);
+    LocalLlmClient::new(config)
         .list_local_models()
         .map_err(|error| error.to_string())
 }
 
 /// Downloads a model onto the local Ollama server.
 #[tauri::command]
-fn pull_local_model(model: String) -> Result<(), String> {
-    LocalLlmClient::new(LocalLlmConfig::default())
+fn pull_local_model(app: AppHandle, model: String) -> Result<(), String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    let config = llm_config_from_store(&store, None);
+    LocalLlmClient::new(config)
         .pull_local_model(&model)
         .map_err(|error| error.to_string())
+}
+
+/// Returns the application version declared in `tauri.conf.json`.
+#[tauri::command]
+fn app_version(app: AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
+/// Result of a manual update check against the project's GitHub releases.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateCheckResult {
+    current_version: String,
+    latest_version: Option<String>,
+    update_available: bool,
+    release_url: Option<String>,
+}
+
+fn parse_version(version: &str) -> Option<(u64, u64, u64)> {
+    let cleaned = version.trim().trim_start_matches(|c| c == 'v' || c == 'V');
+    let core = cleaned
+        .split(|c| c == '-' || c == '+')
+        .next()
+        .unwrap_or(cleaned);
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next().unwrap_or("0").parse().ok()?;
+    let patch = parts.next().unwrap_or("0").parse().ok()?;
+    Some((major, minor, patch))
+}
+
+/// Checks the latest published release on GitHub. Only runs when the user asks for it.
+#[tauri::command]
+fn check_for_updates(app: AppHandle) -> Result<UpdateCheckResult, String> {
+    let current = app.package_info().version.to_string();
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(4))
+        .timeout_read(Duration::from_secs(8))
+        .build();
+    let url = "https://api.github.com/repos/HE11032006/RAG-IA/releases/latest";
+    let response = match agent
+        .get(url)
+        .set("User-Agent", "Lectio")
+        .set("Accept", "application/vnd.github+json")
+        .call()
+    {
+        Ok(response) => response,
+        Err(ureq::Error::Status(404, _)) => {
+            return Ok(UpdateCheckResult {
+                current_version: current,
+                latest_version: None,
+                update_available: false,
+                release_url: None,
+            });
+        }
+        Err(error) => return Err(format!("vérification impossible : {error}")),
+    };
+    let payload: serde_json::Value = response
+        .into_json()
+        .map_err(|error| format!("réponse de mise à jour invalide : {error}"))?;
+    let tag = payload
+        .get("tag_name")
+        .and_then(serde_json::Value::as_str)
+        .map(|value| {
+            value
+                .trim()
+                .trim_start_matches(|c| c == 'v' || c == 'V')
+                .to_owned()
+        })
+        .filter(|value| !value.is_empty());
+    let release_url = payload
+        .get("html_url")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    let update_available = match (
+        parse_version(&current),
+        tag.as_deref().and_then(parse_version),
+    ) {
+        (Some(current_version), Some(latest_version)) => latest_version > current_version,
+        _ => false,
+    };
+    Ok(UpdateCheckResult {
+        current_version: current,
+        latest_version: tag,
+        update_available,
+        release_url,
+    })
+}
+
+/// Re-embeds all chunks of all documents with the currently configured embedding model.
+#[tauri::command]
+fn reindex_all_documents_vectors(app: AppHandle) -> Result<usize, String> {
+    let mut store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    let documents = store.documents().map_err(|error| error.to_string())?;
+    let mut total = 0_usize;
+    for document in documents {
+        total += index_document_embeddings(&mut store, document.id)?;
+    }
+    Ok(total)
 }
 
 /// Reads all persisted application settings from SQLite.
@@ -2054,6 +2158,9 @@ pub fn run() {
             check_capabilities,
             list_local_models,
             pull_local_model,
+            app_version,
+            check_for_updates,
+            reindex_all_documents_vectors,
             get_app_settings,
             save_app_settings,
             get_storage_stats

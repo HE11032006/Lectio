@@ -25,6 +25,7 @@ base64 = "0.22"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 core-rag = { path = "../../crates/core-rag" }
+ureq = { version = "2", features = ["json"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

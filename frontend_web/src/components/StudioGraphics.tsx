@@ -110,7 +110,7 @@ function InteractiveQuiz({
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-center justify-between px-2.5 py-1.5 rounded-DEFAULT bg-light-surface-container-low border border-light-outline-variant/60">
+      <div className="flex items-center justify-between px-2.5 py-1.5 rounded-sm soft-field bg-light-surface-container-low">
         <span className="font-label text-label-sm text-light-on-surface">
           Progression : {answeredCount}/{data.questions.length}
         </span>
@@ -125,7 +125,7 @@ function InteractiveQuiz({
         return (
           <div
             key={qIdx}
-            className="p-2.5 rounded-DEFAULT bg-light-surface-container-low/70 border border-light-outline-variant/70 flex flex-col gap-2"
+            className="p-2.5 rounded-sm soft-field bg-light-surface-container-low/70 flex flex-col gap-2"
           >
             <div className="flex items-start justify-between gap-2">
               <p className="font-label text-label-sm text-light-on-surface">
@@ -135,7 +135,7 @@ function InteractiveQuiz({
                 <button
                   type="button"
                   onClick={() => onJumpPage(q.page!)}
-                  className="px-2 py-0.5 rounded-full bg-light-surface-container border border-light-outline-variant font-mono text-mono-xs text-light-on-surface shrink-0 hover:border-light-primary"
+                  className="px-2 py-0.5 rounded-sm soft-field bg-light-surface-container-lowest font-mono text-mono-xs text-light-on-surface shrink-0 hover:border-light-primary"
                 >
                   p. {q.page}
                 </button>
@@ -147,7 +147,7 @@ function InteractiveQuiz({
                 const isPicked = picked === oIdx;
                 const isRight = q.answerIndex === oIdx;
                 let style =
-                  "bg-light-surface-container-lowest border-light-outline-variant text-light-on-surface hover:bg-light-surface-container";
+                  "soft-field bg-light-surface-container-lowest text-light-on-surface hover:border-light-primary/35 hover:bg-[#F3E9DF]";
                 if (isAnswered) {
                   if (isRight) {
                     style = "bg-emerald-50 border-emerald-500 text-emerald-900";
@@ -198,7 +198,7 @@ function InteractiveFlashcards({
       <button
         type="button"
         onClick={() => setFlipped((v) => !v)}
-        className="w-full min-h-[130px] p-3.5 rounded-md border border-light-outline-variant bg-light-surface-container-low hover:bg-light-surface-container transition-colors text-left flex flex-col justify-between gap-3"
+        className="w-full min-h-[130px] p-3.5 rounded-sm soft-card hover:bg-light-surface-container-low transition-colors text-left flex flex-col justify-between gap-3"
       >
         <div className="flex items-center justify-between w-full">
           <span className="font-mono text-mono-xs text-light-primary uppercase">
@@ -217,7 +217,7 @@ function InteractiveFlashcards({
                 e.stopPropagation();
                 onJumpPage(card.page!);
               }}
-              className="px-2 py-0.5 rounded-full bg-light-surface-container-lowest border border-light-outline-variant font-mono hover:border-light-primary"
+              className="px-2 py-0.5 rounded-sm soft-field bg-light-surface-container-lowest font-mono hover:border-light-primary"
             >
               p. {card.page}
             </span>
@@ -233,7 +233,7 @@ function InteractiveFlashcards({
             setIndex((i) => Math.max(0, i - 1));
             setFlipped(false);
           }}
-          className="px-2.5 py-1 rounded-DEFAULT border border-light-outline-variant text-label-sm disabled:opacity-40"
+          className="px-2.5 py-1 rounded-sm soft-field bg-light-surface-container-lowest text-label-sm disabled:opacity-40"
         >
           Précédente
         </button>
@@ -247,7 +247,7 @@ function InteractiveFlashcards({
             setIndex((i) => Math.min(data.cards.length - 1, i + 1));
             setFlipped(false);
           }}
-          className="px-2.5 py-1 rounded-DEFAULT border border-light-outline-variant text-label-sm disabled:opacity-40"
+          className="px-2.5 py-1 rounded-sm soft-field bg-light-surface-container-lowest text-label-sm disabled:opacity-40"
         >
           Suivante
         </button>
@@ -266,7 +266,7 @@ function GraphicalMindMap({
   return (
     <div className="flex flex-col gap-3">
       {/* Central Root Node */}
-      <div className="px-3 py-2 rounded-lg bg-light-primary text-light-on-primary font-label text-label-lg text-center shadow-sm">
+      <div className="px-3 py-2 rounded-sm bg-light-primary text-light-on-primary font-label text-label-lg text-center shadow-[0_2px_6px_-2px_rgba(59,82,73,0.35)]">
         {data.root}
       </div>
 
@@ -275,7 +275,7 @@ function GraphicalMindMap({
         {data.branches.map((branch, idx) => (
           <div key={idx} className="relative pl-3">
             <span className="absolute -left-[14px] top-3 w-3 h-0.5 bg-light-primary/40" />
-            <div className="p-2.5 rounded-DEFAULT bg-light-surface-container-low border border-light-outline-variant flex flex-col gap-1.5">
+            <div className="p-2.5 rounded-sm soft-field bg-light-surface-container-low flex flex-col gap-1.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-label text-label-sm text-light-on-surface font-semibold">
                   {branch.title}
@@ -284,7 +284,7 @@ function GraphicalMindMap({
                   <button
                     type="button"
                     onClick={() => onJumpPage(branch.page!)}
-                    className="px-1.5 py-0.5 rounded-full bg-light-surface-container-lowest border border-light-outline-variant font-mono text-mono-xs hover:border-light-primary shrink-0"
+                    className="px-1.5 py-0.5 rounded-sm soft-field bg-light-surface-container-lowest font-mono text-mono-xs hover:border-light-primary shrink-0"
                   >
                     p. {branch.page}
                   </button>

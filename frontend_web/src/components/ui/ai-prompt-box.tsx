@@ -16,7 +16,7 @@ const TooltipContent = React.forwardRef<
     ref={ref}
     sideOffset={sideOffset}
     className={cn(
-      "z-50 overflow-hidden rounded-DEFAULT border border-light-outline-variant bg-light-inverse-surface px-2.5 py-1 text-label-sm text-light-inverse-on-surface shadow-md",
+      "z-50 overflow-hidden rounded-sm border border-light-outline-variant bg-light-inverse-surface px-2.5 py-1 text-label-sm text-light-inverse-on-surface shadow-md",
       className
     )}
     {...props}
@@ -116,7 +116,7 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: 4, scale: 0.98 }}
                 transition={{ duration: 0.16, ease: "easeOut" }}
-                className="absolute bottom-full left-0 right-0 mb-2 rounded-lg border border-light-outline-variant bg-light-surface-container-lowest shadow-lg p-1.5 z-30"
+                className="absolute bottom-full left-0 right-0 mb-2 rounded-sm soft-menu p-1.5 z-30"
                 role="menu"
                 aria-label="Commandes rapides"
               >
@@ -134,7 +134,7 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
                       setSlashOpen(false);
                       textareaRef.current?.focus();
                     }}
-                    className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-DEFAULT hover:bg-light-surface-container text-left transition-colors duration-state-change"
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-sm hover:bg-light-surface-container text-left transition-colors duration-state-change"
                   >
                     <span className="flex items-center gap-2.5">
                       <span className="font-mono text-mono-xs text-light-primary font-semibold">{item.cmd}</span>
@@ -149,7 +149,7 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
 
           <div
             className={cn(
-              "rounded-2xl border border-light-outline-variant bg-light-surface-container-lowest/95 backdrop-blur-md p-2.5 shadow-sm transition-all duration-200 focus-within:border-light-primary focus-within:shadow-md",
+              "rounded-sm soft-field bg-light-surface-container-lowest/95 p-2.5 transition-all duration-200 focus-within:border-light-primary focus-within:shadow-[0_10px_24px_-18px_rgba(59,82,73,0.35)]",
               isLoading && "border-light-primary/60",
               isRecording && "border-light-error/70"
             )}
@@ -157,8 +157,8 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
             {/* Top Context Strip */}
             <div className="px-2 pb-1 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-light-surface-container-low border border-light-outline-variant/80 font-label text-label-sm text-light-on-surface">
-                  <span className="w-1.5 h-1.5 rounded-full bg-light-primary" />
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-sm bg-light-surface-container-low border border-light-outline-variant/80 font-label text-label-sm text-light-on-surface">
+                  <span className="w-1.5 h-1.5 rounded-sm bg-light-primary" />
                   <span>{activeSourcesCount} {activeSourcesCount > 1 ? "sources" : "source"}</span>
                 </span>
                 <span className="font-mono text-mono-xs text-light-on-surface-variant">
@@ -171,14 +171,14 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
             {isRecording ? (
               <div className="flex flex-col items-center justify-center py-3">
                 <div className="flex items-center gap-2 mb-2">
-                  <span className="h-2 w-2 rounded-full bg-light-error animate-pulse" />
+                  <span className="h-2 w-2 rounded-sm bg-light-error animate-pulse" />
                   <span className="font-mono text-body-md text-light-on-surface">{formatTime(recordTime)}</span>
                 </div>
                 <div className="w-full h-8 flex items-center justify-center gap-1 px-4">
                   {Array.from({ length: 28 }).map((_, i) => (
                     <span
                       key={i}
-                      className="w-0.5 rounded-full bg-light-primary/60 animate-pulse"
+                      className="w-0.5 rounded-sm bg-light-primary/60 animate-pulse"
                       style={{
                         height: `${25 + ((i * 19) % 70)}%`,
                         animationDelay: `${i * 0.04}s`,
@@ -226,7 +226,7 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
                       onClick={() => setSlashOpen((v) => !v)}
                       aria-label="Commandes rapides"
                       className={cn(
-                        "inline-flex items-center justify-center w-8 h-8 rounded-full font-mono text-mono-xs font-medium transition-colors duration-state-change",
+                        "inline-flex items-center justify-center w-8 h-8 rounded-sm font-mono text-mono-xs font-medium transition-colors duration-state-change",
                         slashOpen
                           ? "bg-light-primary text-light-on-primary"
                           : "text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface"
@@ -243,7 +243,7 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
                   type="button"
                   onClick={() => setShowWeb((v) => !v)}
                   className={cn(
-                    "rounded-full transition-all flex items-center gap-1.5 px-2.5 py-1 border h-8 font-label text-label-sm",
+                    "rounded-sm transition-all flex items-center gap-1.5 px-2.5 py-1 border h-8 font-label text-label-sm",
                     showWeb
                       ? "bg-light-primary/10 border-light-primary text-light-primary"
                       : "bg-transparent border-transparent text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface"
@@ -269,7 +269,7 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
                       setModelOpen((v) => !v);
                       setEffortOpen(false);
                     }}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-light-surface-container-low hover:bg-light-surface-container border border-light-outline-variant/60 font-mono text-mono-xs text-light-on-surface transition-colors duration-state-change"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm bg-light-surface-container-low hover:bg-light-surface-container border border-light-outline-variant/60 font-mono text-mono-xs text-light-on-surface transition-colors duration-state-change"
                   >
                     <Cpu className="w-3.5 h-3.5 text-light-primary" />
                     <span>{chatModel}</span>
@@ -283,7 +283,7 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
                         animate={{ opacity: 1, y: 0, scale: 1 }}
                         exit={{ opacity: 0, y: 4, scale: 0.96 }}
                         transition={{ duration: 0.14 }}
-                        className="absolute bottom-full left-0 mb-2 w-56 rounded-lg border border-light-outline-variant bg-light-surface-container-lowest shadow-lg p-1.5 z-30"
+                        className="absolute bottom-full left-0 mb-2 w-56 rounded-sm soft-menu p-1.5 z-30"
                       >
                         <div className="px-2 py-1 font-mono text-mono-xs text-light-on-surface-variant">
                           Modèles disponibles
@@ -297,7 +297,7 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
                               setModelOpen(false);
                             }}
                             className={cn(
-                              "w-full text-left px-2.5 py-1.5 rounded-DEFAULT font-mono text-mono-xs transition-colors",
+                              "w-full text-left px-2.5 py-1.5 rounded-sm font-mono text-mono-xs transition-colors",
                               chatModel === model
                                 ? "bg-light-primary text-light-on-primary"
                                 : "text-light-on-surface hover:bg-light-surface-container"
@@ -316,7 +316,7 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
                   <button
                     type="button"
                     onClick={() => setEffortOpen((v) => !v)}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-light-surface-container-low hover:bg-light-surface-container border border-light-outline-variant/60 font-label text-label-sm text-light-on-surface transition-colors duration-state-change"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm bg-light-surface-container-low hover:bg-light-surface-container border border-light-outline-variant/60 font-label text-label-sm text-light-on-surface transition-colors duration-state-change"
                   >
                     <Sparkles className="w-3.5 h-3.5 text-light-primary" />
                     <span>Effort : {effort}</span>
@@ -330,7 +330,7 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
                         animate={{ opacity: 1, y: 0, scale: 1 }}
                         exit={{ opacity: 0, y: 4, scale: 0.96 }}
                         transition={{ duration: 0.14 }}
-                        className="absolute bottom-full left-0 mb-2 w-44 rounded-lg border border-light-outline-variant bg-light-surface-container-lowest shadow-lg p-1 z-30"
+                        className="absolute bottom-full left-0 mb-2 w-44 rounded-sm soft-menu p-1 z-30"
                       >
                         {(["Rapide", "Équilibré", "Approfondi"] as ReasoningEffort[]).map((level) => (
                           <button
@@ -341,7 +341,7 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
                               setEffortOpen(false);
                             }}
                             className={cn(
-                              "w-full text-left px-2.5 py-1.5 rounded-DEFAULT font-label text-label-sm transition-colors",
+                              "w-full text-left px-2.5 py-1.5 rounded-sm font-label text-label-sm transition-colors",
                               effort === level
                                 ? "bg-light-primary text-light-on-primary"
                                 : "text-light-on-surface hover:bg-light-surface-container"
@@ -375,7 +375,7 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
                       }
                     }}
                     className={cn(
-                      "inline-flex items-center justify-center w-9 h-9 rounded-full transition-all duration-150 shrink-0",
+                      "inline-flex items-center justify-center w-9 h-9 rounded-sm transition-all duration-150 shrink-0",
                       isRecording
                         ? "bg-light-error/15 text-light-error hover:bg-light-error/25"
                         : hasContent
