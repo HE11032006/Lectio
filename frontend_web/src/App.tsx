@@ -237,6 +237,11 @@ function HighlightedText({
 
 function MessageActions({ content, createdAt }: { content: string; createdAt: number }) {
   const [copied, setCopied] = useState(false);
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => setTick((t) => t + 1), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const date = createdAt > 0 ? new Date(createdAt) : null;
   return (
     <span className="flex items-center gap-gutter-sm text-light-on-surface-variant">
@@ -244,7 +249,7 @@ function MessageActions({ content, createdAt }: { content: string; createdAt: nu
         type="button"
         aria-label="Copier le message"
         onClick={() => {
-          void navigator.clipboard?.writeText(content).catch(() => undefined);
+          void navigator.clipboard?.writeText(content)?.catch(() => undefined);
           setCopied(true);
           window.setTimeout(() => setCopied(false), 2000);
         }}
@@ -390,6 +395,21 @@ function ChatViewport({
   );
   const mapKey = mapEntries.map((entry) => entry.id).join("|");
 
+  // Mémorise qu'une citation a déjà été reçue pendant ce run (évite le flash
+  // « Recherche… » → « Rédaction… » si les citations arrivent par lots).
+  const citationsSeenRef = useRef<{ assistantId: number; seen: boolean }>({
+    assistantId: 0,
+    seen: false,
+  });
+  const liveAssistantId = livePair?.[1].id ?? 0;
+  if (citationsSeenRef.current.assistantId !== liveAssistantId) {
+    citationsSeenRef.current = { assistantId: liveAssistantId, seen: false };
+  }
+  if (livePair && livePair[1].citations.length > 0) {
+    citationsSeenRef.current.seen = true;
+  }
+  const hasAnyCitations = Boolean(livePair && citationsSeenRef.current.seen);
+
   useEffect(() => {
     const node = containerRef.current;
     if (!node) return;
@@ -439,7 +459,7 @@ function ChatViewport({
       observer.disconnect();
       root.removeEventListener("scroll", updateActive);
     };
-  }, [mapKey]);
+  }, [mapKey, visibleMessages.length]);
 
   const scrollToEntry = (id: string) => {
     setActiveMapId(id);
@@ -454,7 +474,7 @@ function ChatViewport({
       <div
         id="messages-container"
         ref={containerRef}
-        className="flex-1 min-w-0 px-gutter-xl py-gutter-lg flex flex-col gap-gutter-xl max-w-4xl w-full mx-auto overflow-y-auto"
+        className="flex-1 min-w-0 px-gutter-xl py-gutter-lg flex flex-col gap-gutter-xl max-w-4xl w-full mx-auto overflow-y-auto workspace-scroll"
       >
         {visibleMessages.map((msg) => (
           <div key={msg.id} id={`chat-msg-${msg.id}`} data-message-id={String(msg.id)}>
@@ -476,7 +496,7 @@ function ChatViewport({
         ))}
         {loading && (!livePair || livePair[1].content.trim() === "") && (
           <article aria-label="Réflexion de Lectio" className="flex flex-col gap-gutter-sm">
-            <ChatThinking hasSources={(livePair?.[1].citations.length ?? 0) > 0} />
+            <ChatThinking hasSources={hasAnyCitations} />
           </article>
         )}
         {error && (
@@ -1481,15 +1501,21 @@ function NotebooksScreen({
   };
 
   const cards = useMemo(() => {
-    const base = documents.map((doc) => ({
-      key: String(doc.id),
-      docId: doc.id as number | null,
-      title: doc.title,
-      meta: `${doc.pageCount} pages · document local`,
-      pageCount: doc.pageCount,
-      icon: doc.icon || iconOverrides[String(doc.id)] || "picture_as_pdf",
-      doc,
-    }));
+    const base = documents
+      .map((doc) => {
+        const override = demoOverrides[String(doc.id)];
+        if (override?.deleted) return null;
+        return {
+          key: String(doc.id),
+          docId: doc.id as number | null,
+          title: override?.title ?? doc.title,
+          meta: `${doc.pageCount} pages · document local`,
+          pageCount: doc.pageCount,
+          icon: iconOverrides[String(doc.id)] || doc.icon || "picture_as_pdf",
+          doc,
+        };
+      })
+      .filter((c): c is NonNullable<typeof c> => c !== null);
 
     const filtered = base.filter((c) => c.title.toLocaleLowerCase().includes(filter.toLocaleLowerCase()));
     if (sortBy === "alpha-asc") {
@@ -1779,6 +1805,12 @@ function NotebooksScreen({
                           setCardMenuKey(null);
                           if (card.docId !== null) {
                             if (window.confirm(`Supprimer définitivement « ${card.title} » ?`)) {
+                              setDemoOverrides((prev) => {
+                                if (!(card.key in prev)) return prev;
+                                const next = { ...prev };
+                                delete next[card.key];
+                                return next;
+                              });
                               onDeleteDoc(card.docId);
                             }
                           } else {
@@ -1970,8 +2002,18 @@ function WorkspaceScreen({
 }) {
   const [question, setQuestion] = useState("");
   const [effort, setEffort] = useState<ReasoningEffort>("Équilibré");
-  const [leftOpen, setLeftOpen] = useState(true);
-  const [rightOpen, setRightOpen] = useState(true);
+  const [leftOpen, setLeftOpen] = useState(
+    () => window.localStorage.getItem("lectio_left_open") !== "0"
+  );
+  const [rightOpen, setRightOpen] = useState(
+    () => window.localStorage.getItem("lectio_right_open") !== "0"
+  );
+  useEffect(() => {
+    window.localStorage.setItem("lectio_left_open", leftOpen ? "1" : "0");
+  }, [leftOpen]);
+  useEffect(() => {
+    window.localStorage.setItem("lectio_right_open", rightOpen ? "1" : "0");
+  }, [rightOpen]);
   const [creatingWorkspace, setCreatingWorkspace] = useState(false);
   const [workspaceName, setWorkspaceName] = useState("");
   const [sessions, setSessions] = useState<Session[]>([]);
@@ -2071,20 +2113,23 @@ function WorkspaceScreen({
       setSearchQuery("");
       setSearchOpen(false);
       let list = await invoke<Session[]>("list_sessions", { documentId: activeDoc.id });
+      if (cancelled) return;
       if (list.length === 0) {
         const created = await invoke<Session>("create_session", {
           documentId: activeDoc.id,
           title: `Session · ${activeDoc.title}`,
         });
+        if (cancelled) return;
         list = [created];
       }
-      if (cancelled) return;
       setSessions(list);
       setSessionId(list[0].id);
       const history = await invoke<Message[]>("get_session_messages", { sessionId: list[0].id });
-      if (!cancelled) setMessages(history);
+      if (cancelled) return;
+      setMessages(history);
       const savedNotes = await invoke<NoteItem[]>("list_notes", { documentId: activeDoc.id });
-      if (!cancelled) setNotes(savedNotes);
+      if (cancelled) return;
+      setNotes(savedNotes);
       void refreshStudioFormats();
       void refreshArtifacts();
     }
@@ -2097,6 +2142,7 @@ function WorkspaceScreen({
 
   useEffect(() => {
     if (!isTauri() || sessionId === null) return;
+    let cancelled = false;
 
     const applyFrame = (seq: number, frame: ChatStreamEvent) => {
       setActiveRun((prev) => (prev ? { ...prev, lastSeq: seq } : prev));
@@ -2157,18 +2203,25 @@ function WorkspaceScreen({
       }
     );
 
-    // Rejoue les frames manquées si un run est en cours pour cette session (rechargement).
+    // Rejoue les frames manquées uniquement si un run est réellement en cours.
+    // Le registre backend conserve les frames après `done` : un run terminé
+    // ne doit jamais être rejoué (risque de duplication du dernier message).
     void invoke<[number, ChatStreamEvent][]>("follow_run", {
       sessionId,
       after: 0,
     })
       .then(async (frames) => {
-        if (frames.length === 0) return;
+        if (cancelled) return;
+        const isRunning =
+          frames.some(([, f]) => f.type === "accepted" || f.type === "delta") &&
+          !frames.some(([, f]) => f.type === "done" || f.type === "error");
+        if (!isRunning) return;
         // Après rechargement le pair optimiste est vide : on le reconstruit depuis
         // l'historique persisté avant d'appliquer les frames rejouées.
         if (!liveRunStore.pair) {
           try {
             const history = await invoke<Message[]>("get_session_messages", { sessionId });
+            if (cancelled) return;
             const lastUser = [...history].reverse().find((m) => m.role === "user");
             const lastAssistant = [...history].reverse().find((m) => m.role === "assistant");
             if (lastUser && lastAssistant && !liveRunStore.pair) {
@@ -2178,11 +2231,15 @@ function WorkspaceScreen({
             // Les frames rejouées s'appliquent quand même à l'historique persisté.
           }
         }
-        for (const [seq, frame] of frames) applyFrame(seq, frame);
+        for (const [seq, frame] of frames) {
+          if (cancelled) return;
+          applyFrame(seq, frame);
+        }
       })
       .catch(() => undefined);
 
     return () => {
+      cancelled = true;
       void unlistenPromise.then((unlisten) => unlisten());
     };
   }, [sessionId]);
@@ -2193,7 +2250,14 @@ function WorkspaceScreen({
     retryOf?: number | null
   ) => {
     const trimmed = (textArg ?? question).trim();
-    if (!trimmed || !isTauri() || selectedIds.length === 0 || sessionId === null || busy) return;
+    if (!trimmed || !isTauri() || sessionId === null || busy) return;
+    if (selectedIds.length === 0) {
+      setStreamError({
+        title: "Aucune source sélectionnée",
+        detail: "Sélectionnez au moins un document dans le panneau Sources.",
+      });
+      return;
+    }
     lastAttemptRef.current = {
       question: trimmed,
       opts: { webSearch: opts?.webSearch ?? false, effort: opts?.effort ?? effort },
@@ -2203,6 +2267,17 @@ function WorkspaceScreen({
     setLoading(true);
     setQuestion("");
     setActiveRun(null);
+    // Le backend supprime le tour retryé (assistant + question précédente) puis
+    // crée deux nouveaux IDs : retirer l'ancien tour de l'état local évite un
+    // affichage en double pendant que le pair optimiste est actif.
+    if (retryOf) {
+      const idx = messages.findIndex((m) => m.id === retryOf);
+      const prevUser =
+        idx > 0
+          ? [...messages.slice(0, idx)].reverse().find((m) => m.role === "user")
+          : undefined;
+      setMessages((prev) => prev.filter((m) => m.id !== retryOf && m.id !== prevUser?.id));
+    }
     const stamp = Date.now();
     liveRunStore.setPair([
       { id: -stamp, sessionId, role: "user", content: trimmed, createdAt: stamp, citations: [] },
@@ -2234,7 +2309,11 @@ function WorkspaceScreen({
 
   const handleStop = async () => {
     if (!isTauri() || sessionId === null) return;
-    await invoke("stop_run", { sessionId }).catch(() => undefined);
+    try {
+      await invoke("stop_run", { sessionId });
+    } catch (err) {
+      setStreamError({ title: "Arrêt impossible", detail: String(err) });
+    }
   };
 
   const selectSession = async (s: Session) => {
@@ -2246,8 +2325,12 @@ function WorkspaceScreen({
     setSessionId(s.id);
     setChatTitle(s.title);
     if (!isTauri()) return;
-    const history = await invoke<Message[]>("get_session_messages", { sessionId: s.id });
-    setMessages(history);
+    try {
+      const history = await invoke<Message[]>("get_session_messages", { sessionId: s.id });
+      setMessages(history);
+    } catch (err) {
+      setStreamError({ title: "Historique indisponible", detail: String(err) });
+    }
   };
 
   const handleNewSession = async () => {
@@ -2257,28 +2340,41 @@ function WorkspaceScreen({
     setIsRetrying(false);
     setSearchQuery("");
     setSearchOpen(false);
-    const created = await invoke<Session>("create_session", {
-      documentId: activeDoc.id,
-      title: `Session ${sessions.length + 1}`,
-    });
-    setSessions((prev) => [created, ...prev]);
-    setSessionId(created.id);
-    setChatTitle(created.title);
-    setMessages([]);
+    const nextNumber =
+      sessions.reduce((max, s) => {
+        const m = s.title.match(/^Session (\d+)$/);
+        return m ? Math.max(max, Number(m[1])) : max;
+      }, 0) + 1;
+    try {
+      const created = await invoke<Session>("create_session", {
+        documentId: activeDoc.id,
+        title: `Session ${nextNumber}`,
+      });
+      setSessions((prev) => [created, ...prev]);
+      setSessionId(created.id);
+      setChatTitle(created.title);
+      setMessages([]);
+    } catch (err) {
+      setStreamError({ title: "Création impossible", detail: String(err) });
+    }
   };
 
   const handleDeleteSession = async (id: number) => {
     if (!isTauri()) return;
-    await invoke("delete_session", { sessionId: id });
-    const remaining = sessions.filter((s) => s.id !== id);
-    setSessions(remaining);
-    if (sessionId === id) {
-      if (remaining[0]) {
-        void selectSession(remaining[0]);
-      } else {
-        setSessionId(null);
-        setMessages([]);
+    try {
+      await invoke("delete_session", { sessionId: id });
+      const remaining = sessions.filter((s) => s.id !== id);
+      setSessions(remaining);
+      if (sessionId === id) {
+        if (remaining[0]) {
+          void selectSession(remaining[0]);
+        } else {
+          setSessionId(null);
+          setMessages([]);
+        }
       }
+    } catch (err) {
+      setStreamError({ title: "Suppression impossible", detail: String(err) });
     }
   };
 
@@ -2286,30 +2382,44 @@ function WorkspaceScreen({
     setEditingTitle(false);
     const trimmed = chatTitle.trim();
     if (!trimmed || !isTauri() || sessionId === null) return;
-    await invoke("rename_session", { sessionId, title: trimmed });
-    setSessions((prev) => prev.map((s) => (s.id === sessionId ? { ...s, title: trimmed } : s)));
+    const previousTitle = sessions.find((s) => s.id === sessionId)?.title ?? chatTitle;
+    try {
+      await invoke("rename_session", { sessionId, title: trimmed });
+      setSessions((prev) => prev.map((s) => (s.id === sessionId ? { ...s, title: trimmed } : s)));
+    } catch (err) {
+      setChatTitle(previousTitle);
+      setStreamError({ title: "Renommage impossible", detail: String(err) });
+    }
   };
 
   const handleCreateNote = async () => {
     if (!isTauri() || !noteBody.trim()) return;
-    await invoke<NoteItem>("create_note", {
-      documentId: activeDoc ? activeDoc.id : null,
-      title: noteTitle.trim() || "Note de lecture",
-      content: noteBody.trim(),
-    });
-    setNoteTitle("");
-    setNoteBody("");
-    setNoteModalOpen(false);
-    const savedNotes = await invoke<NoteItem[]>("list_notes", {
-      documentId: activeDoc ? activeDoc.id : null,
-    });
-    setNotes(savedNotes);
+    try {
+      await invoke<NoteItem>("create_note", {
+        documentId: activeDoc ? activeDoc.id : null,
+        title: noteTitle.trim() || "Note de lecture",
+        content: noteBody.trim(),
+      });
+      setNoteTitle("");
+      setNoteBody("");
+      setNoteModalOpen(false);
+      const savedNotes = await invoke<NoteItem[]>("list_notes", {
+        documentId: activeDoc ? activeDoc.id : null,
+      });
+      setNotes(savedNotes);
+    } catch (err) {
+      setStudioToast(`Création impossible : ${String(err)}`);
+    }
   };
 
   const handleDeleteNote = async (noteId: number) => {
     if (!isTauri()) return;
-    await invoke("delete_note", { noteId });
-    setNotes((prev) => prev.filter((n) => n.id !== noteId));
+    try {
+      await invoke("delete_note", { noteId });
+      setNotes((prev) => prev.filter((n) => n.id !== noteId));
+    } catch (err) {
+      setStudioToast(`Suppression impossible : ${String(err)}`);
+    }
   };
 
   const refreshArtifacts = async () => {
@@ -2358,13 +2468,19 @@ function WorkspaceScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [artifacts]);
 
+  // Booléen stable : évite de détruire/recréer le timer à chaque maj de `artifacts`.
+  const hasRunningArtifacts = useMemo(
+    () => artifacts.some((a) => a.status === "pending" || a.status === "processing"),
+    [artifacts]
+  );
+
   // Polling de secours tant qu'un job tourne (l'événement Tauri fait foi en plus).
   useEffect(() => {
-    if (!artifacts.some((a) => a.status === "pending" || a.status === "processing")) return;
+    if (!hasRunningArtifacts) return;
     const timer = window.setInterval(() => void refreshArtifacts(), 2000);
     return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [artifacts]);
+  }, [hasRunningArtifacts]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -2403,20 +2519,32 @@ function WorkspaceScreen({
 
   const regenerateArtifact = async (id: number) => {
     if (!isTauri()) return;
-    await invoke<Artifact>("regenerate_artifact", { artifactId: id }).catch(() => undefined);
-    await refreshArtifacts();
+    try {
+      await invoke<Artifact>("regenerate_artifact", { artifactId: id });
+      await refreshArtifacts();
+    } catch (err) {
+      setStudioToast(`Régénération impossible : ${String(err)}`);
+    }
   };
 
   const cancelArtifact = async (id: number) => {
     if (!isTauri()) return;
-    await invoke<Artifact>("cancel_artifact", { artifactId: id }).catch(() => undefined);
-    await refreshArtifacts();
+    try {
+      await invoke<Artifact>("cancel_artifact", { artifactId: id });
+      await refreshArtifacts();
+    } catch (err) {
+      setStudioToast(`Annulation impossible : ${String(err)}`);
+    }
   };
 
   const deleteArtifact = async (id: number) => {
     if (!isTauri()) return;
-    await invoke("delete_artifact", { artifactId: id }).catch(() => undefined);
-    setArtifacts((prev) => prev.filter((a) => a.id !== id));
+    try {
+      await invoke("delete_artifact", { artifactId: id });
+      setArtifacts((prev) => prev.filter((a) => a.id !== id));
+    } catch (err) {
+      setStudioToast(`Suppression impossible : ${String(err)}`);
+    }
   };
 
   const downloadArtifact = async (id: number, role: string) => {
@@ -2459,8 +2587,8 @@ function WorkspaceScreen({
 
   const openPagePreview = async (pageNo: number, docId?: number | null) => {
     setRightOpen(true);
-    const targetDocId = docId ?? activeDoc?.id ?? selectedIds[0];
-    if (!isTauri() || !targetDocId) {
+    const targetDocId = docId ?? activeDoc?.id ?? selectedIds[0] ?? null;
+    if (targetDocId === null || !isTauri()) {
       setPreviewPage({ pageNo, src: null });
       return;
     }
@@ -2489,7 +2617,7 @@ function WorkspaceScreen({
     podcast: "podcasts",
     image: "image",
     infographic: "insights",
-    comic: "comic",
+    comic: "auto_stories",
   };
   const fallbackStudioFormats: StudioFormat[] = [
     "summary",
@@ -2514,7 +2642,7 @@ function WorkspaceScreen({
   }));
   const studioTiles = (studioFormats.length > 0 ? studioFormats : fallbackStudioFormats).map((format) => ({
     icon: studioFormatIcons[format.key] ?? "description",
-    label: format.label,
+    label: format.label ?? format.key,
     format,
     configured: format.available,
   }));
@@ -2540,7 +2668,8 @@ function WorkspaceScreen({
   const searchHits = useMemo<SearchHit[]>(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return [];
-    const total = Math.max(1, displayMessages.length);
+    if (displayMessages.length === 0) return [];
+    const total = displayMessages.length;
     const normalize = (value: string) =>
       value.replace(/\[citation:\d+\]/g, "").replace(/\s+/g, " ");
     const hits: SearchHit[] = [];
@@ -2633,6 +2762,7 @@ function WorkspaceScreen({
       const index = displayMessages.findIndex((m) => m.id === lastAssistantMessage.id);
       const previous = index > 0 ? displayMessages[index - 1] : undefined;
       if (previous?.role === "user") {
+        lastAttemptRef.current = { question: previous.content, opts: undefined };
         void handleSend(previous.content, undefined, lastAssistantMessage.id);
         return;
       }
@@ -2647,7 +2777,7 @@ function WorkspaceScreen({
       onValueChange={setQuestion}
       onSend={(msg, opts) => void handleSend(msg, opts)}
       onStop={() => void handleStop()}
-      isLoading={busy}
+      isLoading={busy && sessionId !== null}
       chatModel={chatModel}
       availableModels={availableModels}
       onModelChange={onModelChange}
@@ -2740,7 +2870,7 @@ function WorkspaceScreen({
               exit={{ width: 0, opacity: 0, x: -16 }}
               transition={{ duration: 0.22, ease: [0.2, 0, 0, 1] }}
               aria-label="Sources du notebook"
-              className="shrink-0 overflow-hidden bg-light-surface-container-low/75 backdrop-blur-sm border-r soft-divider-r flex flex-col justify-between"
+              className="shrink-0 overflow-y-auto bg-light-surface-container-low/75 backdrop-blur-sm border-r soft-divider-r flex flex-col justify-between workspace-scroll"
             >
             <div className="flex flex-col">
               <div className="px-gutter-md py-gutter-sm border-b border-light-outline-variant flex items-center justify-between">
@@ -3096,7 +3226,7 @@ function WorkspaceScreen({
               />
 
               {/* Bottom Question Composer (PromptInputBox) */}
-              <div className="px-gutter-xl pb-gutter-md pt-gutter-sm max-w-4xl w-full mx-auto relative">
+              <div className="shrink-0 px-gutter-xl pb-gutter-md pt-gutter-sm max-w-4xl w-full mx-auto relative">
                 {composer}
               </div>
             </>
@@ -3151,10 +3281,12 @@ function WorkspaceScreen({
                   </div>
                 </div>
               ) : (
-                <div className="flex-1 flex flex-col overflow-y-auto">
-                  <div className="px-gutter-md pt-gutter-md pb-gutter-sm">
-                    <h2 className="font-headline text-title-md text-light-on-surface">Studio</h2>
-                  </div>
+                <div className="flex-1 flex flex-col">
+                  {/* Studio : en-tête et outils, fixés en haut (pas de scroll propre) */}
+                  <div className="shrink-0">
+                    <div className="px-gutter-md pt-gutter-md pb-gutter-sm">
+                      <h2 className="font-headline text-title-md text-light-on-surface">Studio</h2>
+                    </div>
 
                   <div className="px-gutter-md grid grid-cols-3 gap-gutter-sm">
                     {studioTiles.map((tile) => (
@@ -3174,7 +3306,7 @@ function WorkspaceScreen({
                         title={tile.format.unavailableReason ?? tile.label}
                         aria-disabled={!tile.configured || undefined}
                         style={!tile.configured ? { opacity: 0.5 } : undefined}
-                        className="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-sm soft-field bg-light-surface-container-lowest hover:bg-[#F3E9DF] hover:border-light-primary/35 transition-colors duration-state-change ease-state-change"
+                        className="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-sm soft-field bg-light-surface-container-lowest hover:bg-[#F3E9DF] dark:hover:bg-[#31403A] hover:border-light-primary/35 transition-colors duration-state-change ease-state-change"
                       >
                         <span className="material-symbols-outlined text-body-lg text-light-on-surface" aria-hidden="true">{tile.icon}</span>
                         <span className="font-label text-label-sm text-light-on-surface">{tile.label}</span>
@@ -3276,11 +3408,14 @@ function WorkspaceScreen({
                       {studioToast}
                     </div>
                   )}
-
-                  {/* Séparateur visuel net entre les outils Studio et les Artefacts */}
-                  <div className="mt-gutter-lg mx-gutter-md pt-gutter-md border-t border-dashed border-light-outline-variant pb-gutter-sm">
-                    <h3 className="font-label text-label-lg text-light-on-surface">Artefacts</h3>
                   </div>
+                  {/* Fermeture du conteneur Studio shrink-0 */}
+
+                  {/* Artefacts : propre barre de défilement indépendante */}
+                  <div className="flex-1 min-h-0 workspace-scroll overflow-y-auto px-gutter-md pb-gutter-md flex flex-col gap-gutter-sm">
+                    <div className="mt-gutter-lg mx-gutter-md pt-gutter-md border-t border-dashed border-light-outline-variant pb-gutter-sm">
+                      <h3 className="font-label text-label-lg text-light-on-surface">Artefacts</h3>
+                    </div>
 
                   {artifacts.length > 0 && (
                     <div className="px-gutter-md pb-gutter-md flex flex-col gap-gutter-sm">
@@ -3410,6 +3545,7 @@ function WorkspaceScreen({
                       </button>
                     </div>
                   )}
+                    </div>
                 </div>
               )}
             </motion.aside>
