@@ -753,22 +753,18 @@ function SettingsDialog({
     <motion.div
       initial={{ opacity: 1 }}
       animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.12 }}
       className="fixed inset-0 z-40 flex items-center justify-center p-gutter-lg"
     >
       <div
         onClick={close}
         aria-hidden="true"
-        style={{ backdropFilter: "blur(3px)", WebkitBackdropFilter: "blur(3px)" }}
-        className="fixed inset-0 bg-light-on-surface/20 backdrop-blur-[3px]"
+        className="fixed inset-0 bg-light-on-surface/25"
       />
 
       <motion.main
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
-        exit={{ opacity: 0, y: 8 }}
-        transition={{ duration: 0.16, ease: [0.2, 0, 0, 1] }}
+        transition={{ duration: 0.14, ease: [0.2, 0, 0, 1] }}
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-section-title"

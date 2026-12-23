@@ -291,36 +291,36 @@ function ChatThinking({ hasSources }: { hasSources: boolean }) {
           </ChainOfThoughtItem>
         </ChainOfThoughtContent>
       </ChainOfThoughtStep>
-      <ChainOfThoughtStep defaultOpen={hasSources}>
-        <ChainOfThoughtTrigger
-          leftIcon={<FileText className="size-4" />}
-          swapIconOnHover
-        >
-          Analyse des passages
-        </ChainOfThoughtTrigger>
-        <ChainOfThoughtContent>
-          <ChainOfThoughtItem>
-            {hasSources
-              ? "Vérification des citations et du contexte."
-              : "En attente des extraits pertinents…"}
-          </ChainOfThoughtItem>
-        </ChainOfThoughtContent>
-      </ChainOfThoughtStep>
-      <ChainOfThoughtStep defaultOpen={hasSources}>
-        <ChainOfThoughtTrigger
-          leftIcon={<Lightbulb className="size-4" />}
-          swapIconOnHover
-        >
-          Rédaction de la réponse
-        </ChainOfThoughtTrigger>
-        <ChainOfThoughtContent>
-          <ChainOfThoughtItem>
-            {hasSources
-              ? "Synthèse fondée sur les sources sélectionnées."
-              : "Préparation de la réponse…"}
-          </ChainOfThoughtItem>
-        </ChainOfThoughtContent>
-      </ChainOfThoughtStep>
+      {hasSources && (
+        <ChainOfThoughtStep defaultOpen>
+          <ChainOfThoughtTrigger
+            leftIcon={<FileText className="size-4" />}
+            swapIconOnHover
+          >
+            Analyse des passages
+          </ChainOfThoughtTrigger>
+          <ChainOfThoughtContent>
+            <ChainOfThoughtItem>
+              Vérification des citations et du contexte.
+            </ChainOfThoughtItem>
+          </ChainOfThoughtContent>
+        </ChainOfThoughtStep>
+      )}
+      {hasSources && (
+        <ChainOfThoughtStep defaultOpen>
+          <ChainOfThoughtTrigger
+            leftIcon={<Lightbulb className="size-4" />}
+            swapIconOnHover
+          >
+            Rédaction de la réponse
+          </ChainOfThoughtTrigger>
+          <ChainOfThoughtContent>
+            <ChainOfThoughtItem>
+              Synthèse fondée sur les sources sélectionnées.
+            </ChainOfThoughtItem>
+          </ChainOfThoughtContent>
+        </ChainOfThoughtStep>
+      )}
     </ChainOfThought>
   );
 }
@@ -357,7 +357,9 @@ function AssistantMessage({
   return (
     <CitationProvider citations={msg.citations} onOpen={onOpen}>
       <article aria-label="Réponse de Lectio" className="flex flex-col gap-gutter-md">
-        {thinking && <ChatThinking hasSources={msg.citations.length > 0} />}
+        {thinking && msg.content.trim() === "" && (
+          <ChatThinking hasSources={msg.citations.length > 0} />
+        )}
         {thinking && msg.content.trim().length > 0 && !/\[citation:\d+\]/.test(msg.content) ? (
           <StreamingText
             segments={[{ text: msg.content }]}
@@ -3388,69 +3390,6 @@ function WorkspaceScreen({
                     )}
                   </AnimatePresence>
 
-                  {studioComposer && (
-                    <div className="mx-gutter-md mt-gutter-sm p-gutter-sm rounded-sm soft-field bg-light-surface-container-lowest border-light-primary/35 flex flex-col gap-gutter-sm">
-                      <div className="flex items-center justify-between">
-                        <span className="font-label text-label-lg text-light-on-surface">
-                          {studioComposer.label}
-                        </span>
-                        <button
-                          type="button"
-                          aria-label="Fermer le compositeur Studio"
-                          onClick={() => setStudioComposer(null)}
-                          className="text-light-on-surface-variant hover:text-light-on-surface"
-                        >
-                          <span className="material-symbols-outlined text-[16px]">close</span>
-                        </button>
-                      </div>
-                      <div>
-                        <p className="font-label text-label-sm text-light-on-surface mb-1">
-                          Sources ({selectedIds.length} sélectionnée{selectedIds.length > 1 ? "s" : ""})
-                        </p>
-                        <div className="flex flex-col gap-1 max-h-32 overflow-y-auto">
-                          {documents.map((doc) => (
-                            <label key={doc.id} className="flex items-center gap-2 text-body-md text-light-on-surface cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={selectedIds.includes(doc.id)}
-                                onChange={() =>
-                                  setSelectedIds((prev) =>
-                                    prev.includes(doc.id) ? prev.filter((x) => x !== doc.id) : [...prev, doc.id]
-                                  )
-                                }
-                                className="rounded-sm border-light-outline text-light-primary focus:ring-light-primary"
-                              />
-                              <span className="truncate">{doc.title}</span>
-                            </label>
-                          ))}
-                        </div>
-                      </div>
-                      <input
-                        type="text"
-                        value={studioPrompt}
-                        onChange={(e) => setStudioPrompt(e.target.value)}
-                        placeholder="Prompt (optionnel) — ex. insister sur les risques"
-                        className="w-full px-3 py-2 rounded-sm bg-light-surface-container-low border border-light-outline-variant font-body text-body-md text-light-on-surface focus:border-light-primary focus:ring-0 focus:outline-none"
-                      />
-                      <input
-                        type="text"
-                        value={studioOption}
-                        onChange={(e) => setStudioOption(e.target.value)}
-                        placeholder="Option du format (optionnel)"
-                        className="w-full px-3 py-2 rounded-sm bg-light-surface-container-low border border-light-outline-variant font-body text-body-md text-light-on-surface focus:border-light-primary focus:ring-0 focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        disabled={selectedIds.length === 0 || studioLoading}
-                        onClick={() => void createStudioJob()}
-                        className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm disabled:opacity-50 hover:bg-light-primary-container transition-colors"
-                      >
-                        <span className="material-symbols-outlined text-body-md">auto_awesome</span>
-                        {studioLoading ? "Mise en file…" : "Générer"}
-                      </button>
-                    </div>
-                  )}
-
                   {studioToast && (
                     <div className="mx-gutter-md mt-gutter-sm px-3 py-2 rounded-sm soft-field bg-light-primary text-light-on-primary font-label text-label-sm text-center">
                       {studioToast}
@@ -3679,7 +3618,7 @@ function WorkspaceScreen({
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 8 }}
               transition={{ duration: 0.16 }}
-              className="w-full max-w-md rounded-sm setup-panel p-gutter-lg flex flex-col gap-gutter-md"
+              className="w-full max-w-xl rounded-sm setup-panel p-gutter-lg flex flex-col gap-gutter-md"
             >
               <div className="flex items-center justify-between">
                 <h2 className="font-headline text-title-md text-light-on-surface">Créer une note</h2>
@@ -3695,7 +3634,7 @@ function WorkspaceScreen({
                 className="w-full px-3 py-2 rounded-sm bg-light-surface-container-low border border-light-outline-variant font-body text-body-md text-light-on-surface focus:border-light-primary focus:ring-0 focus:outline-none"
               />
               <textarea
-                rows={4}
+                rows={6}
                 value={noteBody}
                 onChange={(e) => setNoteBody(e.target.value)}
                 placeholder="Notez une définition, un résumé ou un point clé…"
@@ -3716,6 +3655,97 @@ function WorkspaceScreen({
                   className="px-4 py-1.5 rounded-full bg-light-primary text-light-on-primary text-label-sm disabled:opacity-50"
                 >
                   Enregistrer
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Modale Compositeur Studio */}
+      <AnimatePresence>
+        {studioComposer && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center p-gutter-lg bg-light-on-surface/20 backdrop-blur-sm"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              transition={{ duration: 0.16 }}
+              className="w-full max-w-xl rounded-sm setup-panel p-gutter-lg flex flex-col gap-gutter-md"
+            >
+              <div className="flex items-center justify-between">
+                <h2 className="font-headline text-title-md text-light-on-surface">
+                  {studioComposer.label}
+                </h2>
+                <button
+                  type="button"
+                  aria-label="Fermer le compositeur Studio"
+                  onClick={() => setStudioComposer(null)}
+                  className="text-light-on-surface-variant hover:text-light-on-surface"
+                >
+                  <span className="material-symbols-outlined text-body-lg">close</span>
+                </button>
+              </div>
+
+              <div>
+                <p className="font-label text-label-sm text-light-on-surface mb-1.5">
+                  Sources ({selectedIds.length} sélectionnée{selectedIds.length > 1 ? "s" : ""})
+                </p>
+                <div className="flex flex-col gap-1.5 max-h-44 overflow-y-auto workspace-scroll pr-1">
+                  {documents.map((doc) => (
+                    <label key={doc.id} className="flex items-center gap-2 text-body-md text-light-on-surface cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.includes(doc.id)}
+                        onChange={() =>
+                          setSelectedIds((prev) =>
+                            prev.includes(doc.id) ? prev.filter((x) => x !== doc.id) : [...prev, doc.id]
+                          )
+                        }
+                        className="rounded-sm border-light-outline text-light-primary focus:ring-light-primary"
+                      />
+                      <span className="truncate">{doc.title}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              <input
+                type="text"
+                value={studioPrompt}
+                onChange={(e) => setStudioPrompt(e.target.value)}
+                placeholder="Prompt (optionnel) — ex. insister sur les risques"
+                className="w-full px-3 py-2 rounded-sm bg-light-surface-container-low border border-light-outline-variant font-body text-body-md text-light-on-surface focus:border-light-primary focus:ring-0 focus:outline-none"
+              />
+              <input
+                type="text"
+                value={studioOption}
+                onChange={(e) => setStudioOption(e.target.value)}
+                placeholder="Option du format (optionnel)"
+                className="w-full px-3 py-2 rounded-sm bg-light-surface-container-low border border-light-outline-variant font-body text-body-md text-light-on-surface focus:border-light-primary focus:ring-0 focus:outline-none"
+              />
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setStudioComposer(null)}
+                  className="px-4 py-1.5 rounded-full border border-light-outline-variant text-label-sm text-light-on-surface hover:bg-light-surface-container"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedIds.length === 0 || studioLoading}
+                  onClick={() => void createStudioJob()}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm disabled:opacity-50 hover:bg-light-primary-container transition-colors"
+                >
+                  <span className="material-symbols-outlined text-body-md">auto_awesome</span>
+                  {studioLoading ? "Mise en file…" : "Générer"}
                 </button>
               </div>
             </motion.div>
