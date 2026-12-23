@@ -5,11 +5,9 @@ import { useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { useIsomorphicLayoutEffect } from "./useIsomorphicLayoutEffect";
 
-export const paper =
-  "bg-background border border-border/55 shadow-[0_1px_2px_rgba(59,82,73,0.04)]";
+export const paper = "bg-background border border-border/60 dark:bg-popover";
 
-export const floating =
-  "bg-background border border-border/50 shadow-[0_2px_6px_rgba(59,82,73,0.06),0_16px_34px_-24px_rgba(59,82,73,0.35)]";
+export const floating = "bg-background border border-border/60 dark:bg-popover";
 
 export const field =
   "bg-foreground/[0.04] forced-colors:border dark:bg-foreground/[0.06]";
@@ -21,7 +19,7 @@ export const pressable =
   "transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.96] motion-reduce:transition-none";
 
 export const ghostButton =
-  "flex items-center justify-center rounded-sm text-muted-foreground outline-hidden transition-[background-color,color,scale] duration-150 hover:bg-foreground/[0.06] hover:text-foreground/90 active:scale-[0.96] focus-visible:ring-1 focus-visible:ring-foreground/20 motion-reduce:transition-none dark:hover:bg-foreground/[0.09]";
+  "flex items-center justify-center rounded-full text-muted-foreground outline-hidden transition-[background-color,color,scale] duration-150 hover:bg-foreground/[0.06] hover:text-foreground/90 active:scale-[0.96] focus-visible:ring-1 focus-visible:ring-foreground/20 motion-reduce:transition-none dark:hover:bg-foreground/[0.09]";
 
 export const inkButton =
   "bg-foreground text-background transition-[opacity,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:opacity-90 active:scale-[0.96] motion-reduce:transition-none forced-colors:border";
