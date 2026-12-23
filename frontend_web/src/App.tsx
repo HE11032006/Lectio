@@ -1538,7 +1538,7 @@ function NotebooksScreen({
   ];
 
   return (
-    <div className="relative min-h-screen w-full overflow-hidden flex flex-col shader-fallback-sage-subtle">
+    <div className="relative h-screen w-full overflow-hidden flex flex-col shader-fallback-sage-subtle">
       <SageShaderBg />
       <div
         aria-hidden="true"
@@ -2807,7 +2807,7 @@ function WorkspaceScreen({
     ) : undefined;
 
   return (
-    <div className="relative min-h-screen w-full overflow-hidden flex flex-col shader-fallback-sage-subtle">
+    <div className="relative h-screen w-full overflow-hidden flex flex-col shader-fallback-sage-subtle">
       <SageShaderBg />
       <div
         aria-hidden="true"
@@ -2859,7 +2859,7 @@ function WorkspaceScreen({
       </header>
 
       {/* Main 3-Column Desktop Workspace */}
-      <div className="relative z-10 flex-1 flex min-w-0">
+      <div className="relative z-10 flex-1 min-h-0 flex min-w-0 overflow-hidden">
         {/* 1. Left Sidebar: Sources Panel */}
         <AnimatePresence initial={false}>
           {leftOpen && (
@@ -2870,9 +2870,10 @@ function WorkspaceScreen({
               exit={{ width: 0, opacity: 0, x: -16 }}
               transition={{ duration: 0.22, ease: [0.2, 0, 0, 1] }}
               aria-label="Sources du notebook"
-              className="shrink-0 overflow-y-auto bg-light-surface-container-low/75 backdrop-blur-sm border-r soft-divider-r flex flex-col justify-between workspace-scroll"
+              className="shrink-0 h-full min-h-0 overflow-hidden bg-light-surface-container-low/75 backdrop-blur-sm border-r soft-divider-r flex flex-col"
             >
-            <div className="flex flex-col">
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+              <div className="shrink-0">
               <div className="px-gutter-md py-gutter-sm border-b border-light-outline-variant flex items-center justify-between">
                 <h2 className="font-headline text-title-md text-light-on-surface">Sources</h2>
               </div>
@@ -2970,7 +2971,7 @@ function WorkspaceScreen({
                 </label>
               </div>
 
-              <ul className="px-gutter-sm py-gutter-xs flex flex-col gap-0.5" aria-label="Liste des sources importées">
+              <ul className="px-gutter-sm py-gutter-xs flex flex-col gap-0.5 max-h-48 overflow-y-auto workspace-scroll" aria-label="Liste des sources importées">
                 {documents.length > 0 ? (
                   documents.map((doc) => (
                     <li key={doc.id}>
@@ -3024,9 +3025,10 @@ function WorkspaceScreen({
                   </>
                 )}
               </ul>
+              </div>
 
-              <div className="mt-gutter-md border-t border-light-outline-variant flex flex-col">
-                <div className="px-gutter-md pt-gutter-md pb-gutter-xs flex items-center justify-between gap-gutter-sm">
+              <div className="mt-gutter-sm border-t border-light-outline-variant flex-1 min-h-0 flex flex-col overflow-hidden">
+                <div className="shrink-0 px-gutter-md pt-gutter-md pb-gutter-xs flex items-center justify-between gap-gutter-sm">
                   <span className="font-label text-label-sm text-light-on-surface-variant">Chats</span>
                   <button
                     type="button"
@@ -3038,7 +3040,7 @@ function WorkspaceScreen({
                   </button>
                 </div>
 
-                <ul className="px-gutter-sm py-gutter-xs flex flex-col gap-0.5" aria-label="Historique des chats">
+                <ul className="flex-1 min-h-0 overflow-y-auto workspace-scroll px-gutter-sm py-gutter-xs flex flex-col gap-0.5" aria-label="Historique des chats">
                   {sessions.length > 0 ? (
                     sessions.map((s) => (
                       <li key={s.id} className="group flex items-center gap-1">
@@ -3092,7 +3094,7 @@ function WorkspaceScreen({
               </div>
             </div>
 
-            <div className="px-gutter-md py-gutter-sm border-t soft-divider-t flex items-center justify-between">
+            <div className="shrink-0 px-gutter-md py-gutter-sm border-t soft-divider-t flex items-center justify-between">
               <button
                 type="button"
                 onClick={() => openSettings("general")}
@@ -3107,8 +3109,8 @@ function WorkspaceScreen({
         </AnimatePresence>
 
         {/* 2. Center Main Chat Pane */}
-        <main className="flex-1 min-w-0 min-h-0 bg-light-surface-container-lowest/85 backdrop-blur-sm flex flex-col">
-          <div className="px-gutter-lg pt-gutter-md pb-gutter-sm flex items-center justify-between gap-gutter-md">
+        <main className="flex-1 min-w-0 min-h-0 overflow-hidden bg-light-surface-container-lowest/85 backdrop-blur-sm flex flex-col">
+          <div className="shrink-0 px-gutter-lg pt-gutter-md pb-gutter-sm flex items-center justify-between gap-gutter-md">
             {editingTitle ? (
               <input
                 autoFocus
@@ -3226,7 +3228,7 @@ function WorkspaceScreen({
               />
 
               {/* Bottom Question Composer (PromptInputBox) */}
-              <div className="shrink-0 px-gutter-xl pb-gutter-md pt-gutter-sm max-w-4xl w-full mx-auto relative">
+              <div className="shrink-0 px-gutter-xl pb-gutter-md pt-gutter-sm max-w-3xl w-full mx-auto relative">
                 {composer}
               </div>
             </>
@@ -3243,10 +3245,10 @@ function WorkspaceScreen({
               exit={{ width: 0, opacity: 0, x: 16 }}
               transition={{ duration: 0.22, ease: [0.2, 0, 0, 1] }}
               aria-label="Studio et aperçu des sources"
-              className="shrink-0 overflow-hidden bg-light-surface-container-low/75 backdrop-blur-sm border-l soft-divider-l flex flex-col"
+              className="shrink-0 h-full min-h-0 overflow-hidden bg-light-surface-container-low/75 backdrop-blur-sm border-l soft-divider-l flex flex-col"
             >
               {previewPage ? (
-                <div className="flex-1 flex flex-col justify-between overflow-hidden">
+                <div className="flex-1 min-h-0 flex flex-col justify-between overflow-hidden">
                   <div className="flex flex-col flex-1 min-h-0">
                     <div className="px-gutter-md py-gutter-sm border-b soft-divider-b flex items-center justify-between gap-gutter-sm">
                       <h2 className="font-headline text-title-md text-light-on-surface truncate">Aperçu de la page citée</h2>
@@ -3281,7 +3283,7 @@ function WorkspaceScreen({
                   </div>
                 </div>
               ) : (
-                <div className="flex-1 flex flex-col">
+                <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
                   {/* Studio : en-tête et outils, fixés en haut (pas de scroll propre) */}
                   <div className="shrink-0">
                     <div className="px-gutter-md pt-gutter-md pb-gutter-sm">
