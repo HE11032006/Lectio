@@ -2,7 +2,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { AnimatePresence, motion } from "framer-motion";
-import { MessageSquareText } from "lucide-react";
+import { FileText, Lightbulb, MessageSquareText, Search } from "lucide-react";
 import {
   createContext,
   useContext,
@@ -35,7 +35,9 @@ import {
 import { FeedbackBar } from "./components/ui/feedback-bar";
 import { Loader } from "./components/ui/loader";
 import { Source, SourceContent, SourceTrigger } from "./components/ui/source";
-import { TextShimmer } from "./components/ui/text-shimmer";
+import { StreamingText } from "./components/streaming-text";
+import { TypingIndicator } from "./components/typing-indicator";
+import { Citation as InlineCitation } from "./components/inline-citation";
 import SettingsDialog, {
   ModelSettingsPanel,
   Tag,
@@ -132,14 +134,17 @@ function CitationAwareText({
         const chunkId = Number(part);
         const cit = effectiveCitations.find((c) => c.chunkId === chunkId);
         return cit ? (
-          <button
+          <InlineCitation
             key={i}
-            type="button"
+            index={cit.rank}
+            source={{
+              domain: "Source locale",
+              title: `Page ${cit.pageNo}`,
+              snippet: `Passage n°${cit.rank} — cliquez pour ouvrir l'aperçu de la page ${cit.pageNo}.`,
+            }}
             onClick={() => effectiveOnOpen?.(cit.pageNo, cit.documentId, cit.chunkId)}
-            className="inline-flex items-center gap-1 mx-0.5 px-1.5 py-0.5 rounded-sm soft-field bg-light-primary/10 text-light-primary font-mono text-mono-xs align-baseline hover:bg-light-primary hover:text-light-on-primary transition-colors"
-          >
-            p. {cit.pageNo}
-          </button>
+            className="mx-0.5 align-baseline"
+          />
         ) : (
           <span key={i}>{`[citation:${part}]`}</span>
         );
@@ -272,20 +277,47 @@ function ChatThinking({ hasSources }: { hasSources: boolean }) {
   return (
     <ChainOfThought className="w-full">
       <ChainOfThoughtStep defaultOpen>
-        <ChainOfThoughtTrigger leftIcon={<Loader variant="pulse-dot" size="sm" />}>
-          <TextShimmer duration={1.6} className="font-body text-[13px] leading-5">
-            Réflexion…
-          </TextShimmer>
+        <ChainOfThoughtTrigger
+          leftIcon={<Search className="size-4" />}
+          swapIconOnHover
+        >
+          Recherche dans vos sources
         </ChainOfThoughtTrigger>
         <ChainOfThoughtContent>
           <ChainOfThoughtItem>
             {hasSources
-              ? "Passages pertinents retrouvés dans vos sources."
-              : "Recherche des passages pertinents dans vos sources."}
+              ? "Passages pertinents retrouvés dans vos documents."
+              : "Interrogation de l’index local…"}
           </ChainOfThoughtItem>
-          <ChainOfThoughtItem className="flex items-center gap-2">
-            <Loader variant="typing" size="sm" />
-            <span>{hasSources ? "Rédaction de la réponse…" : "Analyse des sources…"}</span>
+        </ChainOfThoughtContent>
+      </ChainOfThoughtStep>
+      <ChainOfThoughtStep defaultOpen={hasSources}>
+        <ChainOfThoughtTrigger
+          leftIcon={<FileText className="size-4" />}
+          swapIconOnHover
+        >
+          Analyse des passages
+        </ChainOfThoughtTrigger>
+        <ChainOfThoughtContent>
+          <ChainOfThoughtItem>
+            {hasSources
+              ? "Vérification des citations et du contexte."
+              : "En attente des extraits pertinents…"}
+          </ChainOfThoughtItem>
+        </ChainOfThoughtContent>
+      </ChainOfThoughtStep>
+      <ChainOfThoughtStep defaultOpen={hasSources}>
+        <ChainOfThoughtTrigger
+          leftIcon={<Lightbulb className="size-4" />}
+          swapIconOnHover
+        >
+          Rédaction de la réponse
+        </ChainOfThoughtTrigger>
+        <ChainOfThoughtContent>
+          <ChainOfThoughtItem>
+            {hasSources
+              ? "Synthèse fondée sur les sources sélectionnées."
+              : "Préparation de la réponse…"}
           </ChainOfThoughtItem>
         </ChainOfThoughtContent>
       </ChainOfThoughtStep>
@@ -326,9 +358,18 @@ function AssistantMessage({
     <CitationProvider citations={msg.citations} onOpen={onOpen}>
       <article aria-label="Réponse de Lectio" className="flex flex-col gap-gutter-md">
         {thinking && <ChatThinking hasSources={msg.citations.length > 0} />}
-        <p className="font-body text-body-lg text-light-on-surface text-pretty whitespace-pre-wrap">
-          <CitationAwareText content={msg.content} highlight={highlight} />
-        </p>
+        {thinking && msg.content.trim().length > 0 && !/\[citation:\d+\]/.test(msg.content) ? (
+          <StreamingText
+            segments={[{ text: msg.content }]}
+            count={msg.content.split(" ").length}
+            streaming={true}
+            className="min-h-0 max-w-none font-body text-body-lg text-light-on-surface"
+          />
+        ) : (
+          <p className="font-body text-body-lg text-light-on-surface text-pretty whitespace-pre-wrap">
+            <CitationAwareText content={msg.content} highlight={highlight} />
+          </p>
+        )}
         {msg.citations.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-label text-label-sm text-light-on-surface-variant">Sources :</span>
@@ -419,7 +460,11 @@ function ChatViewport({
   useEffect(() => {
     const root = containerRef.current;
     if (!root) return;
-    const items = Array.from(root.querySelectorAll<HTMLElement>("[data-message-id]"));
+    const mapIdSet = new Set(mapEntries.map((entry) => entry.id));
+    const items = Array.from(root.querySelectorAll<HTMLElement>("[data-message-id]")).filter((el) => {
+      const id = el.getAttribute("data-message-id");
+      return id !== null && mapIdSet.has(id);
+    });
     if (items.length === 0) {
       setVisibleIds([]);
       setActiveMapId(undefined);
@@ -497,6 +542,7 @@ function ChatViewport({
         {loading && (!livePair || livePair[1].content.trim() === "") && (
           <article aria-label="Réflexion de Lectio" className="flex flex-col gap-gutter-sm">
             <ChatThinking hasSources={hasAnyCitations} />
+            <TypingIndicator />
           </article>
         )}
         {error && (
@@ -2652,10 +2698,10 @@ function WorkspaceScreen({
   const mapEntries = useMemo<ConversationMapEntry[]>(
     () =>
       visibleChatMessages
-        .filter((msg) => msg.content.trim().length > 0)
-        .map((msg) => ({
+        .filter((msg) => msg.role === "user" && msg.content.trim().length > 0)
+        .map((msg, index) => ({
           id: String(msg.id),
-          title: msg.role === "user" ? "Vous" : "Lectio",
+          title: `Question ${index + 1}`,
           preview: msg.content
             .replace(/\[citation:\d+\]/g, "")
             .replace(/\s+/g, " ")
@@ -3424,10 +3470,15 @@ function WorkspaceScreen({
                       {artifacts.map((artifact) => (
                         <div key={artifact.id} className="p-gutter-sm rounded-sm soft-card">
                           <div className="flex items-center justify-between gap-2 mb-1">
-                            <span className="font-label text-label-sm text-light-on-surface font-semibold truncate">
-                              {artifact.title}
-                              {artifact.generation > 1 ? ` · v${artifact.generation}` : ""}
-                            </span>
+                            <div className="flex items-center gap-2 min-w-0">
+                              {(artifact.status === "pending" || artifact.status === "processing") && (
+                                <Loader variant="classic" size="sm" className="shrink-0" />
+                              )}
+                              <span className="font-label text-label-sm text-light-on-surface font-semibold truncate">
+                                {artifact.title}
+                                {artifact.generation > 1 ? ` · v${artifact.generation}` : ""}
+                              </span>
+                            </div>
                             <span className="font-mono text-mono-xs text-light-on-surface-variant shrink-0">
                               {artifact.status}
                             </span>
