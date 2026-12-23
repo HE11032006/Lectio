@@ -3,7 +3,7 @@
 import type { ComponentProps } from "react";
 import { ChevronDownIcon, ChevronUpIcon, SearchIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { field, ghostButton, mono, paper } from "./surfaces";
+import { ghostButton, mono, paper } from "./surfaces";
 
 export interface SearchHit {
   id: string;
@@ -31,10 +31,11 @@ export function ConversationSearch({
   onQueryChange?: (query: string) => void;
   onStep?: (delta: number) => void;
 }) {
+  const safeIndex = Number.isFinite(activeIndex) ? activeIndex : 0;
   const index =
     hits.length === 0
       ? -1
-      : Math.min(Math.max(activeIndex, 0), hits.length - 1);
+      : Math.min(Math.max(safeIndex, 0), hits.length - 1);
   const active = index === -1 ? undefined : hits[index];
 
   return (
@@ -89,7 +90,6 @@ export function ConversationSearch({
         {active && (
           <div
             className={cn(
-              field,
               "fade-in animate-in rounded-sm px-3 py-2 text-xs leading-relaxed duration-200 motion-reduce:animate-none soft-field bg-light-surface-container-lowest",
             )}
           >
@@ -108,7 +108,7 @@ export function ConversationSearch({
             key={hit.id}
             aria-hidden
             className={cn(
-              "absolute inset-x-0 h-1 rounded-full transition-colors duration-200 forced-color-adjust-none",
+              "absolute inset-x-0 h-1 rounded-full transition-colors duration-200",
               i === index
                 ? "bg-[#A67C52] forced-colors:bg-[Highlight]"
                 : "bg-[#A67C52]/35 forced-colors:bg-[CanvasText]",
