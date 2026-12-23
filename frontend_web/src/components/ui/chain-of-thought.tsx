@@ -95,7 +95,7 @@ export const ChainOfThoughtContent = ({
     >
       <div className="grid grid-cols-[min-content_minmax(0,1fr)] gap-x-4">
         <div className="bg-light-primary/25 ml-[7px] h-full w-px group-data-[last=true]/step:hidden" />
-        <div className="mt-2 space-y-2">{children}</div>
+        <div className="col-start-2 mt-2 space-y-2">{children}</div>
       </div>
     </CollapsibleContent>
   )
