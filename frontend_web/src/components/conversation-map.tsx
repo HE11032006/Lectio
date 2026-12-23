@@ -3,6 +3,7 @@
 import {
   useCallback,
   useContext,
+  useMemo,
   useRef,
   useState,
   type ComponentProps,
@@ -45,7 +46,7 @@ export function ConversationMap({
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
   const portalContainer = useContext(PortalContainerContext);
 
-  const inView = new Set(visibleIds);
+  const inView = useMemo(() => new Set(visibleIds), [visibleIds]);
   const activeIndex = entries.findIndex((entry) => entry.id === activeId);
   const tabbableIndex = clamp(
     focusedIndex ?? Math.max(0, activeIndex),
@@ -61,7 +62,10 @@ export function ConversationMap({
       const ticks = railRef.current?.querySelectorAll<HTMLElement>(TICK);
       if (!ticks?.length) return;
 
-      const current = Array.prototype.indexOf.call(ticks, event.target);
+      const target = (event.target as HTMLElement | null)?.closest<HTMLElement>(TICK);
+      if (!target) return;
+
+      const current = Array.prototype.indexOf.call(ticks, target);
       if (current === -1) return;
 
       const next = {
@@ -82,7 +86,8 @@ export function ConversationMap({
     <nav
       data-slot="conversation-map"
       ref={railRef}
-      aria-label="Conversation map"
+      aria-label="Carte de la conversation"
+      aria-orientation="vertical"
       onKeyDown={handleKeyDown}
       className={cn(
         "group/rail flex h-full w-5 flex-col items-center justify-center",
@@ -136,30 +141,32 @@ export function ConversationMap({
       })}
 
       <PreviewCard.Root handle={handle}>
-        {({ payload }) => (
-          <PreviewCard.Portal container={portalContainer}>
-            <PreviewCard.Positioner side={side} sideOffset={10}>
-              <PreviewCard.Popup
-                className={cn(
-                  floating,
-                  "z-50 w-60 origin-(--transform-origin) rounded-sm soft-menu p-3.5 text-light-on-surface outline-none",
-                  "transition-[opacity,scale] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
-                  "data-[starting-style]:scale-[0.97] data-[starting-style]:opacity-0",
-                  "data-[ending-style]:scale-[0.97] data-[ending-style]:opacity-0",
-                )}
-              >
-                <p className="line-clamp-2 text-[13px] leading-snug font-medium">
-                  {payload?.title}
-                </p>
-                {payload?.preview && (
-                  <p className="text-muted-foreground mt-1 line-clamp-3 text-[13px] leading-relaxed">
-                    {payload.preview}
+        {({ payload }) =>
+          payload ? (
+            <PreviewCard.Portal container={portalContainer}>
+              <PreviewCard.Positioner side={side} sideOffset={10}>
+                <PreviewCard.Popup
+                  className={cn(
+                    floating,
+                    "z-50 w-60 origin-(--transform-origin) rounded-sm soft-menu p-3.5 text-light-on-surface outline-none",
+                    "transition-[opacity,scale] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+                    "data-[starting-style]:scale-[0.97] data-[starting-style]:opacity-0",
+                    "data-[ending-style]:scale-[0.97] data-[ending-style]:opacity-0",
+                  )}
+                >
+                  <p className="line-clamp-2 text-[13px] leading-snug font-medium">
+                    {payload.title}
                   </p>
-                )}
-              </PreviewCard.Popup>
-            </PreviewCard.Positioner>
-          </PreviewCard.Portal>
-        )}
+                  {payload.preview && (
+                    <p className="text-muted-foreground mt-1 line-clamp-3 text-[13px] leading-relaxed">
+                      {payload.preview}
+                    </p>
+                  )}
+                </PreviewCard.Popup>
+              </PreviewCard.Positioner>
+            </PreviewCard.Portal>
+          ) : null
+        }
       </PreviewCard.Root>
     </nav>
   );

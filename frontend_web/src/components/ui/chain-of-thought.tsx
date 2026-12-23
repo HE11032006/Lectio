@@ -54,18 +54,24 @@ export const ChainOfThoughtTrigger = ({
             {leftIcon}
           </span>
           {swapIconOnHover && (
-            <ChevronDown className="absolute size-4 opacity-0 transition-all group-hover:opacity-100 group-data-[panel-open]:rotate-180" />
+            <ChevronDown
+              aria-hidden="true"
+              className="absolute size-4 opacity-0 transition-all group-hover:opacity-100 group-data-[panel-open]/step:rotate-180"
+            />
           )}
         </span>
       ) : (
         <span className="relative inline-flex size-4 items-center justify-center">
-          <Circle className="size-2 fill-current text-light-primary" />
+          <Circle className="size-2 fill-current text-light-primary" aria-hidden="true" />
         </span>
       )}
       <span>{children}</span>
     </div>
     {!leftIcon && (
-      <ChevronDown className="size-4 transition-transform group-data-[panel-open]:rotate-180" />
+      <ChevronDown
+        aria-hidden="true"
+        className="size-4 transition-transform group-data-[panel-open]/step:rotate-180"
+      />
     )}
   </CollapsibleTrigger>
 )
@@ -88,8 +94,7 @@ export const ChainOfThoughtContent = ({
       {...props}
     >
       <div className="grid grid-cols-[min-content_minmax(0,1fr)] gap-x-4">
-        <div className="bg-light-primary/25 ml-1.75 h-full w-px group-data-[last=true]:hidden" />
-        <div className="ml-1.75 h-full w-px bg-transparent group-data-[last=false]:hidden" />
+        <div className="bg-light-primary/25 ml-[7px] h-full w-px group-data-[last=true]/step:hidden" />
         <div className="mt-2 space-y-2">{children}</div>
       </div>
     </CollapsibleContent>
@@ -109,6 +114,7 @@ export function ChainOfThought({ children, className }: ChainOfThoughtProps) {
       {childrenArray.map((child, index) => (
         <React.Fragment key={index}>
           {React.isValidElement(child) &&
+            child.type === ChainOfThoughtStep &&
             React.cloneElement(
               child as React.ReactElement<ChainOfThoughtStepProps>,
               {
@@ -135,13 +141,13 @@ export const ChainOfThoughtStep = ({
 }: ChainOfThoughtStepProps & React.ComponentProps<typeof Collapsible>) => {
   return (
     <Collapsible
-      className={cn("group", className)}
+      className={cn("group/step", className)}
       data-last={isLast}
       {...props}
     >
       {children}
-      <div className="flex justify-start group-data-[last=true]:hidden">
-        <div className="bg-light-primary/25 ml-1.75 h-4 w-px" />
+      <div className="flex justify-start group-data-[last=true]/step:hidden">
+        <div className="bg-light-primary/25 ml-[7px] h-4 w-px" />
       </div>
     </Collapsible>
   )
