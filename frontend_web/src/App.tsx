@@ -2,7 +2,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { AnimatePresence, motion } from "framer-motion";
-import { MessageSquareText } from "lucide-react";
+import { FileText, Lightbulb, MessageSquareText, Search } from "lucide-react";
 import {
   createContext,
   useContext,
@@ -15,7 +15,38 @@ import {
 } from "react";
 import { SageShaderBg } from "./components/SageShaderBg";
 import { StudioArtifactView } from "./components/StudioGraphics";
+import { ConversationMap, type ConversationMapEntry } from "./components/conversation-map";
+import { ConversationSearch, type SearchHit } from "./components/conversation-search";
+import {
+  EmptyState,
+  EmptyStateGreeting,
+  EmptyStateSuggestion,
+  EmptyStateSuggestions,
+} from "./components/empty-state";
+import { ErrorState } from "./components/error-state";
 import { PromptInputBox, type ReasoningEffort } from "./components/ui/ai-prompt-box";
+import {
+  ChainOfThought,
+  ChainOfThoughtContent,
+  ChainOfThoughtItem,
+  ChainOfThoughtStep,
+  ChainOfThoughtTrigger,
+} from "./components/ui/chain-of-thought";
+import { FeedbackBar } from "./components/ui/feedback-bar";
+import { Loader } from "./components/ui/loader";
+import { Source, SourceContent, SourceTrigger } from "./components/ui/source";
+import { StreamingText } from "./components/streaming-text";
+import { TypingIndicator } from "./components/typing-indicator";
+import { Citation as InlineCitation } from "./components/inline-citation";
+import SettingsDialog, {
+  ModelSettingsPanel,
+  Tag,
+  isEmbeddingModel,
+  primaryButton,
+  secondaryButton,
+  type LocalModelInfo,
+  type SettingsTabKey,
+} from "./SettingsDialog";
 import "./App.css";
 
 type View = "welcome" | "setup" | "library" | "workspace";
@@ -79,10 +110,12 @@ function CitationAwareText({
   content,
   citations,
   onOpen,
+  highlight,
 }: {
   content: string;
   citations?: Citation[];
   onOpen?: (pageNo: number, documentId?: number | null, chunkId?: number) => void;
+  highlight?: string;
 }) {
   const context = useContext(CitationContext);
   const effectiveCitations = citations ?? context?.citations ?? [];
@@ -91,18 +124,27 @@ function CitationAwareText({
   return (
     <>
       {parts.map((part, i) => {
-        if (i % 2 === 0) return <span key={i}>{part}</span>;
+        if (i % 2 === 0) {
+          return (
+            <span key={i}>
+              <HighlightedText text={part} query={highlight} />
+            </span>
+          );
+        }
         const chunkId = Number(part);
         const cit = effectiveCitations.find((c) => c.chunkId === chunkId);
         return cit ? (
-          <button
+          <InlineCitation
             key={i}
-            type="button"
+            index={cit.rank}
+            source={{
+              domain: "Source locale",
+              title: `Page ${cit.pageNo}`,
+              snippet: `Passage n°${cit.rank} — cliquez pour ouvrir l'aperçu de la page ${cit.pageNo}.`,
+            }}
             onClick={() => effectiveOnOpen?.(cit.pageNo, cit.documentId, cit.chunkId)}
-            className="inline-flex items-center gap-1 mx-0.5 px-1.5 py-0.5 rounded-full bg-light-primary/10 border border-light-primary/40 text-light-primary font-mono text-mono-xs align-baseline hover:bg-light-primary hover:text-light-on-primary transition-colors"
-          >
-            p. {cit.pageNo}
-          </button>
+            className="mx-0.5 align-baseline"
+          />
         ) : (
           <span key={i}>{`[citation:${part}]`}</span>
         );
@@ -164,8 +206,47 @@ function formatRelativeTime(createdAt: number): string {
   return new Date(createdAt).toLocaleDateString("fr-FR");
 }
 
+function HighlightedText({
+  text,
+  query,
+  markClassName = "rounded-sm bg-[#A67C52]/25 px-0.5 text-light-on-surface",
+}: {
+  text: string;
+  query?: string;
+  markClassName?: string;
+}) {
+  if (!query || !query.trim()) return <>{text}</>;
+  const needle = query.toLowerCase();
+  const lower = text.toLowerCase();
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+  let matchIndex = lower.indexOf(needle, cursor);
+  let key = 0;
+  while (matchIndex !== -1) {
+    if (matchIndex > cursor) {
+      parts.push(<span key={`t-${key++}`}>{text.slice(cursor, matchIndex)}</span>);
+    }
+    parts.push(
+      <mark key={`m-${key++}`} className={markClassName}>
+        {text.slice(matchIndex, matchIndex + needle.length)}
+      </mark>
+    );
+    cursor = matchIndex + needle.length;
+    matchIndex = lower.indexOf(needle, cursor);
+  }
+  if (cursor < text.length) {
+    parts.push(<span key={`t-${key++}`}>{text.slice(cursor)}</span>);
+  }
+  return <>{parts}</>;
+}
+
 function MessageActions({ content, createdAt }: { content: string; createdAt: number }) {
   const [copied, setCopied] = useState(false);
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => setTick((t) => t + 1), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const date = createdAt > 0 ? new Date(createdAt) : null;
   return (
     <span className="flex items-center gap-gutter-sm text-light-on-surface-variant">
@@ -173,11 +254,11 @@ function MessageActions({ content, createdAt }: { content: string; createdAt: nu
         type="button"
         aria-label="Copier le message"
         onClick={() => {
-          void navigator.clipboard?.writeText(content).catch(() => undefined);
+          void navigator.clipboard?.writeText(content)?.catch(() => undefined);
           setCopied(true);
           window.setTimeout(() => setCopied(false), 2000);
         }}
-        className="inline-flex items-center justify-center w-7 h-7 rounded-DEFAULT hover:bg-light-surface-container transition-colors"
+        className="inline-flex items-center justify-center w-7 h-7 rounded-sm border border-transparent hover:border-light-outline-variant/50 hover:bg-light-surface-container transition-colors"
       >
         <span className="material-symbols-outlined text-[16px]">
           {copied ? "check" : "content_copy"}
@@ -192,11 +273,69 @@ function MessageActions({ content, createdAt }: { content: string; createdAt: nu
   );
 }
 
-function UserMessage({ msg }: { msg: Message }) {
+function ChatThinking({ hasSources }: { hasSources: boolean }) {
+  return (
+    <ChainOfThought className="w-full">
+      <ChainOfThoughtStep defaultOpen>
+        <ChainOfThoughtTrigger
+          leftIcon={<Search className="size-4" />}
+          swapIconOnHover
+        >
+          Recherche dans vos sources
+        </ChainOfThoughtTrigger>
+        <ChainOfThoughtContent>
+          <ChainOfThoughtItem>
+            {hasSources
+              ? "Passages pertinents retrouvés dans vos documents."
+              : "Interrogation de l’index local…"}
+          </ChainOfThoughtItem>
+        </ChainOfThoughtContent>
+      </ChainOfThoughtStep>
+      {hasSources && (
+        <ChainOfThoughtStep defaultOpen>
+          <ChainOfThoughtTrigger
+            leftIcon={<FileText className="size-4" />}
+            swapIconOnHover
+          >
+            Analyse des passages
+          </ChainOfThoughtTrigger>
+          <ChainOfThoughtContent>
+            <ChainOfThoughtItem>
+              Vérification des citations et du contexte.
+            </ChainOfThoughtItem>
+          </ChainOfThoughtContent>
+        </ChainOfThoughtStep>
+      )}
+      {hasSources && (
+        <ChainOfThoughtStep defaultOpen>
+          <ChainOfThoughtTrigger
+            leftIcon={<Lightbulb className="size-4" />}
+            swapIconOnHover
+          >
+            Rédaction de la réponse
+          </ChainOfThoughtTrigger>
+          <ChainOfThoughtContent>
+            <ChainOfThoughtItem>
+              Synthèse fondée sur les sources sélectionnées.
+            </ChainOfThoughtItem>
+          </ChainOfThoughtContent>
+        </ChainOfThoughtStep>
+      )}
+    </ChainOfThought>
+  );
+}
+
+function UserMessage({ msg, highlight }: { msg: Message; highlight?: string }) {
   return (
     <div className="flex justify-end">
-      <div className="max-w-md px-gutter-md py-2.5 rounded-lg bg-light-primary text-light-on-primary">
-        <p className="font-body text-body-md text-pretty">{msg.content}</p>
+      <div className="max-w-xl px-gutter-md py-2.5 rounded-sm bg-light-primary text-light-on-primary shadow-[0_2px_6px_-3px_rgba(59,82,73,0.45)]">
+        <p className="font-body text-body-md text-pretty whitespace-pre-wrap">
+          <HighlightedText
+            text={msg.content}
+            query={highlight}
+            markClassName="rounded-sm bg-white/25 px-0.5 text-light-on-primary"
+          />
+        </p>
       </div>
     </div>
   );
@@ -206,34 +345,53 @@ function AssistantMessage({
   msg,
   documentTitle,
   onOpen,
+  highlight,
+  thinking,
 }: {
   msg: Message;
   documentTitle: string;
   onOpen: (pageNo: number, documentId?: number | null, chunkId?: number) => void;
+  highlight?: string;
+  thinking?: boolean;
 }) {
   return (
     <CitationProvider citations={msg.citations} onOpen={onOpen}>
       <article aria-label="Réponse de Lectio" className="flex flex-col gap-gutter-md">
-        <p className="font-body text-body-lg text-light-on-surface text-pretty whitespace-pre-wrap">
-          <CitationAwareText content={msg.content} />
-        </p>
+        {thinking && msg.content.trim() === "" && (
+          <ChatThinking hasSources={msg.citations.length > 0} />
+        )}
+        {thinking && msg.content.trim().length > 0 && !/\[citation:\d+\]/.test(msg.content) ? (
+          <StreamingText
+            segments={[{ text: msg.content }]}
+            count={msg.content.split(" ").length}
+            streaming={true}
+            className="min-h-0 max-w-none font-body text-body-lg text-light-on-surface"
+          />
+        ) : (
+          <p className="font-body text-body-lg text-light-on-surface text-pretty whitespace-pre-wrap">
+            <CitationAwareText content={msg.content} highlight={highlight} />
+          </p>
+        )}
         {msg.citations.length > 0 && (
-          <div className="flex flex-wrap items-center gap-gutter-sm">
-            <span className="font-label text-label-sm text-light-on-surface-variant">Pages citées :</span>
-            {msg.citations.map((cit, i) => (
-              <button
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-label text-label-sm text-light-on-surface-variant">Sources :</span>
+            {msg.citations.map((cit) => (
+              <Source
                 key={cit.chunkId}
-                type="button"
-                onClick={() => onOpen(cit.pageNo, cit.documentId, cit.chunkId)}
-                className={
-                  i === 0
-                    ? "inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-light-primary text-light-on-primary font-mono text-mono-xs transition-colors duration-state-change ease-state-change"
-                    : "inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-light-surface-container border border-light-outline-variant text-light-on-surface hover:bg-light-surface-container-high font-mono text-mono-xs transition-colors duration-state-change ease-state-change"
-                }
+                href={`lectio://document/${cit.documentId ?? 0}/page/${cit.pageNo}`}
+                domain={documentTitle}
               >
-                <span className="material-symbols-outlined text-body-md" aria-hidden="true">description</span>
-                <span>{documentTitle} · p. {cit.pageNo}</span>
-              </button>
+                <SourceTrigger
+                  label={`p. ${cit.pageNo}`}
+                  showFavicon
+                  onClick={() => onOpen(cit.pageNo, cit.documentId, cit.chunkId)}
+                />
+                <SourceContent
+                  title={`${documentTitle} — page ${cit.pageNo}`}
+                  description={`Passage n°${cit.rank} · source locale`}
+                  onClick={() => onOpen(cit.pageNo, cit.documentId, cit.chunkId)}
+                />
+              </Source>
             ))}
           </div>
         )}
@@ -243,91 +401,172 @@ function AssistantMessage({
   );
 }
 
-function ThreadWelcome() {
-  return (
-    <div className="flex flex-col items-center justify-center gap-gutter-sm py-16 text-center">
-      <span className="material-symbols-outlined text-[40px] text-light-outline-variant" aria-hidden="true">chat_bubble</span>
-      <p className="font-title text-title-md text-light-on-surface">Aucun message pour le moment</p>
-      <p className="font-body text-body-md text-light-on-surface-variant max-w-md text-pretty">
-        Pose une question sur tes sources pour démarrer la conversation.
-      </p>
-    </div>
-  );
-}
-
 function ChatViewport({
   messages,
   loading,
   livePair,
   documentTitle,
   onOpen,
-  retryQuestion,
-  lastAssistantMessage,
+  error,
+  retrying,
   onRetry,
+  searchQuery,
+  activeSearchMessageId,
+  mapEntries,
+  footer,
 }: {
   messages: Message[];
   loading: boolean;
   livePair: LivePair | null;
   documentTitle: string;
   onOpen: (pageNo: number, documentId?: number | null, chunkId?: number) => void;
-  retryQuestion: string | undefined;
-  lastAssistantMessage: Message | undefined;
-  onRetry: (question: string, assistantId: number) => void;
+  error: { title: string; detail: string } | null;
+  retrying: boolean;
+  onRetry: () => void;
+  searchQuery?: string;
+  activeSearchMessageId?: string;
+  mapEntries: ConversationMapEntry[];
+  footer?: ReactNode;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const [visibleIds, setVisibleIds] = useState<string[]>([]);
+  const [activeMapId, setActiveMapId] = useState<string | undefined>(undefined);
+
+  const visibleMessages = useMemo(
+    () => messages.filter((msg) => !(msg.role === "assistant" && msg.content.trim() === "")),
+    [messages]
+  );
+  const mapKey = mapEntries.map((entry) => entry.id).join("|");
+
+  // Mémorise qu'une citation a déjà été reçue pendant ce run (évite le flash
+  // « Recherche… » → « Rédaction… » si les citations arrivent par lots).
+  const citationsSeenRef = useRef<{ assistantId: number; seen: boolean }>({
+    assistantId: 0,
+    seen: false,
+  });
+  const liveAssistantId = livePair?.[1].id ?? 0;
+  if (citationsSeenRef.current.assistantId !== liveAssistantId) {
+    citationsSeenRef.current = { assistantId: liveAssistantId, seen: false };
+  }
+  if (livePair && livePair[1].citations.length > 0) {
+    citationsSeenRef.current.seen = true;
+  }
+  const hasAnyCitations = Boolean(livePair && citationsSeenRef.current.seen);
+
   useEffect(() => {
     const node = containerRef.current;
     if (!node) return;
     node.scrollTop = node.scrollHeight;
   }, [messages, loading, livePair]);
 
+  useEffect(() => {
+    const root = containerRef.current;
+    if (!root) return;
+    const mapIdSet = new Set(mapEntries.map((entry) => entry.id));
+    const items = Array.from(root.querySelectorAll<HTMLElement>("[data-message-id]")).filter((el) => {
+      const id = el.getAttribute("data-message-id");
+      return id !== null && mapIdSet.has(id);
+    });
+    if (items.length === 0) {
+      setVisibleIds([]);
+      setActiveMapId(undefined);
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        setVisibleIds((prev) => {
+          const next = new Set(prev);
+          for (const entry of entries) {
+            const id = entry.target.getAttribute("data-message-id");
+            if (!id) continue;
+            if (entry.isIntersecting) next.add(id);
+            else next.delete(id);
+          }
+          return Array.from(next);
+        });
+      },
+      { root, threshold: 0.35 }
+    );
+    items.forEach((item) => observer.observe(item));
+
+    const updateActive = () => {
+      const rootTop = root.getBoundingClientRect().top;
+      let current = items[0]?.getAttribute("data-message-id") ?? undefined;
+      for (const item of items) {
+        if (item.getBoundingClientRect().top <= rootTop + 96) {
+          current = item.getAttribute("data-message-id") ?? current;
+        }
+      }
+      setActiveMapId(current);
+    };
+    updateActive();
+    root.addEventListener("scroll", updateActive, { passive: true });
+    return () => {
+      observer.disconnect();
+      root.removeEventListener("scroll", updateActive);
+    };
+  }, [mapKey, visibleMessages.length]);
+
+  const scrollToEntry = (id: string) => {
+    setActiveMapId(id);
+    document.getElementById(`chat-msg-${id}`)?.scrollIntoView({
+      behavior: "smooth",
+      block: "center",
+    });
+  };
+
   return (
-    <div
-      id="messages-container"
-      ref={containerRef}
-      className="flex-1 px-gutter-xl py-gutter-lg flex flex-col gap-gutter-xl max-w-4xl w-full mx-auto overflow-y-auto"
-    >
-      {messages.length > 0 || loading ? (
-        <>
-          {messages
-            .filter((msg) => !(msg.role === "assistant" && msg.content.trim() === ""))
-            .map((msg) =>
-              msg.role === "user" ? (
-                <UserMessage key={msg.id} msg={msg} />
-              ) : (
-                <AssistantMessage
-                  key={msg.id}
-                  msg={msg}
-                  documentTitle={documentTitle}
-                  onOpen={onOpen}
-                />
-              )
+    <div className="relative flex-1 min-h-0 flex">
+      <div
+        id="messages-container"
+        ref={containerRef}
+        className="flex-1 min-w-0 px-gutter-xl py-gutter-lg flex flex-col gap-gutter-xl max-w-4xl w-full mx-auto overflow-y-auto workspace-scroll"
+      >
+        {visibleMessages.map((msg) => (
+          <div key={msg.id} id={`chat-msg-${msg.id}`} data-message-id={String(msg.id)}>
+            {msg.role === "user" ? (
+              <UserMessage
+                msg={msg}
+                highlight={activeSearchMessageId === String(msg.id) ? searchQuery : undefined}
+              />
+            ) : (
+              <AssistantMessage
+                msg={msg}
+                documentTitle={documentTitle}
+                onOpen={onOpen}
+                highlight={activeSearchMessageId === String(msg.id) ? searchQuery : undefined}
+                thinking={Boolean(loading && livePair && msg.id === livePair[1].id)}
+              />
             )}
-          {loading && (!livePair || livePair[1].content.trim() === "") && (
-            <article aria-label="Réponse de Lectio" className="flex flex-col gap-gutter-md">
-              <p className="font-body text-body-lg text-light-on-surface text-pretty whitespace-pre-wrap">
-                Recherche dans vos sources…
-              </p>
-            </article>
-          )}
-          {retryQuestion && lastAssistantMessage && (
-            <div className="flex items-center gap-gutter-sm">
-              <span className="font-body text-body-md text-light-on-surface-variant">
-                Réponse interrompue.
-              </span>
-              <button
-                type="button"
-                onClick={() => onRetry(retryQuestion, lastAssistantMessage.id)}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm hover:bg-light-primary-container transition-colors"
-              >
-                <span className="material-symbols-outlined text-[16px]">refresh</span>
-                Réessayer
-              </button>
-            </div>
-          )}
-        </>
-      ) : (
-        <ThreadWelcome />
+          </div>
+        ))}
+        {loading && (!livePair || livePair[1].content.trim() === "") && (
+          <article aria-label="Réflexion de Lectio" className="flex flex-col gap-gutter-sm">
+            <ChatThinking hasSources={hasAnyCitations} />
+            <TypingIndicator />
+          </article>
+        )}
+        {error && (
+          <ErrorState
+            title={error.title}
+            detail={error.detail}
+            retrying={retrying}
+            onRetry={onRetry}
+          />
+        )}
+        {footer}
+      </div>
+      {mapEntries.length > 1 && (
+        <div className="shrink-0 hidden md:flex items-stretch py-gutter-lg pr-gutter-sm">
+          <ConversationMap
+            entries={mapEntries}
+            activeId={activeMapId}
+            visibleIds={visibleIds}
+            onSelect={scrollToEntry}
+            side="left"
+          />
+        </div>
       )}
     </div>
   );
@@ -379,6 +618,12 @@ type NoteItem = {
   createdAt: number;
 };
 
+const CHAT_SUGGESTIONS = [
+  "Résume-moi ce chapitre en 5 points clés",
+  "Quelles sont les définitions importantes ?",
+  "Prépare un quiz sur cette source",
+];
+
 function LectioBrandMark({ size = 28 }: { size?: number }) {
   return (
     <svg
@@ -415,6 +660,9 @@ function App() {
   const [statusError, setStatusError] = useState<string | null>(null);
   const [chatModel, setChatModel] = useState<string>(
     () => window.localStorage.getItem("lectio_chat_model") || "qwen2.5:3b"
+  );
+  const [embedModel, setEmbedModel] = useState<string>(
+    () => window.localStorage.getItem("lectio_embed_model") || "bge-m3"
   );
   const [username, setUsername] = useState<string>(
     () => window.localStorage.getItem("lectio_username") || ""
@@ -453,6 +701,12 @@ function App() {
     persistSetting("chat_model", model);
   };
 
+  const updateEmbedModel = (model: string) => {
+    setEmbedModel(model);
+    window.localStorage.setItem("lectio_embed_model", model);
+    persistSetting("embed_model", model);
+  };
+
   const updateUsername = (name: string) => {
     setUsername(name);
     window.localStorage.setItem("lectio_username", name);
@@ -485,10 +739,11 @@ function App() {
     void invoke<{ ocrAvailable: boolean; audioStudioAvailable: boolean }>("check_capabilities")
       .then(setCapabilities)
       .catch(() => undefined);
-    void invoke<{ name: string; size: number }[]>("list_local_models")
+    void invoke<LocalModelInfo[]>("list_local_models")
       .then((models) => {
-        if (models.length > 0) {
-          setAvailableModels(models.map((m) => m.name));
+        const chatModels = models.filter((model) => !isEmbeddingModel(model)).map((model) => model.name);
+        if (chatModels.length > 0) {
+          setAvailableModels(chatModels);
         }
       })
       .catch(() => undefined);
@@ -498,6 +753,10 @@ function App() {
     void invoke<Record<string, string>>("get_app_settings")
       .then((saved) => {
         if (saved.chat_model) setChatModel(saved.chat_model);
+        if (saved.embed_model) {
+          setEmbedModel(saved.embed_model);
+          window.localStorage.setItem("lectio_embed_model", saved.embed_model);
+        }
         if (saved.username) setUsername(saved.username);
         if (saved.theme === "dark" || saved.theme === "light") setTheme(saved.theme);
       })
@@ -606,18 +865,20 @@ function App() {
 
       {view === "setup" && (
         <InitialSetupScreen
+          capabilities={capabilities}
           onFinish={(cfg) => {
             window.localStorage.setItem("lectio_welcome_seen", "1");
             updateUsername(cfg.username);
             updateTheme(cfg.theme);
             updateChatModel(cfg.chatModel);
-            if (cfg.embedModel) persistSetting("embed_model", cfg.embedModel);
+            updateEmbedModel(cfg.embedModel || "bge-m3");
             if (isTauri()) {
-              void invoke("complete_onboarding", { embeddingModel: cfg.embedModel || null }).catch(() => undefined);
+              void invoke("complete_onboarding", {
+                embeddingModel: cfg.embedModel || "bge-m3",
+              }).catch(() => undefined);
             }
             persistSetting("library_dir", cfg.libraryDir);
             persistSetting("models_dir", cfg.modelsDir);
-            persistSetting("check_updates", String(cfg.checkUpdates));
             setView("library");
           }}
         />
@@ -671,7 +932,8 @@ function App() {
             initialTab={settingsTab}
             chatModel={chatModel}
             setChatModel={updateChatModel}
-            availableModels={availableModels}
+            embedModel={embedModel}
+            setEmbedModel={updateEmbedModel}
             username={username}
             setUsername={updateUsername}
             theme={theme}
@@ -679,6 +941,12 @@ function App() {
             capabilities={capabilities}
             storageStats={storageStats}
             onPersistSetting={persistSetting}
+            onLocalModelsDetected={(models) => {
+              const chatModels = models
+                .filter((model) => !isEmbeddingModel(model))
+                .map((model) => model.name);
+              if (chatModels.length > 0) setAvailableModels(chatModels);
+            }}
             close={() => setSettingsOpen(false)}
           />
         )}
@@ -738,7 +1006,7 @@ function WelcomeScreen({ onNext }: { onNext: () => void }) {
 }
 
 /* ============================================================================
-   ÉCRAN 2 : Configuration initiale (Onboarding 3 étapes sans scroll)
+   ÉCRAN 2 : Configuration initiale (assistant en pages, style Paramètres)
 ============================================================================ */
 type SetupResult = {
   username: string;
@@ -747,73 +1015,81 @@ type SetupResult = {
   modelsDir: string;
   chatModel: string;
   embedModel: string;
-  checkUpdates: boolean;
 };
 
-function InitialSetupScreen({ onFinish }: { onFinish: (cfg: SetupResult) => void }) {
-  const [step, setStep] = useState<0 | 1 | 2>(0);
+function InitialSetupScreen({
+  onFinish,
+  capabilities,
+}: {
+  onFinish: (cfg: SetupResult) => void;
+  capabilities: { ocrAvailable: boolean; audioStudioAvailable: boolean };
+}) {
+  const [step, setStep] = useState<0 | 1 | 2 | 3>(0);
   const [username, setUsername] = useState(() => window.localStorage.getItem("lectio_username") || "");
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [libraryDir, setLibraryDir] = useState("~/Documents/Lectio/Cours");
   const [modelsDir, setModelsDir] = useState("~/Documents/Lectio/Modeles");
-  const [modelSource, setModelSource] = useState<"download" | "local">("download");
   const [chatModel, setChatModel] = useState("qwen2.5:3b");
-  const [embedModel, setEmbedModel] = useState("nomic-embed-text");
-  const [detectedModels, setDetectedModels] = useState<string[]>([]);
-  const [scanning, setScanning] = useState(false);
-  const [pullStatus, setPullStatus] = useState<string | null>(null);
-  const [installOcr, setInstallOcr] = useState(true);
-  const [installAudioStudio, setInstallAudioStudio] = useState(false);
-  const [checkUpdates, setCheckUpdates] = useState(true);
+  const [embedModel, setEmbedModel] = useState("bge-m3");
+  const [localModels, setLocalModels] = useState<LocalModelInfo[]>([]);
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [modelsError, setModelsError] = useState<string | null>(null);
+  const [pullingModel, setPullingModel] = useState<string | null>(null);
+  const [pullError, setPullError] = useState<string | null>(null);
 
   const steps = [
     { id: 0 as const, label: "Profil & thème", icon: "person" },
-    { id: 1 as const, label: "Dossiers & modèles", icon: "memory" },
-    { id: 2 as const, label: "Modules & mises à jour", icon: "tune" },
+    { id: 1 as const, label: "Stockage", icon: "folder" },
+    { id: 2 as const, label: "Modèles locaux", icon: "memory" },
+    { id: 3 as const, label: "Modules & mises à jour", icon: "tune" },
   ];
+
+  const refreshLocalModels = async () => {
+    if (!isTauri()) {
+      setLocalModels([]);
+      setModelsError("Détection disponible uniquement dans l’application desktop.");
+      return;
+    }
+    setModelsLoading(true);
+    setModelsError(null);
+    try {
+      const models = await invoke<LocalModelInfo[]>("list_local_models");
+      setLocalModels(models);
+    } catch (err) {
+      setLocalModels([]);
+      setModelsError(String(err));
+    } finally {
+      setModelsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void refreshLocalModels();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handlePullModel = async (model: string) => {
+    if (!isTauri()) {
+      setPullError("Téléchargement disponible uniquement dans l’application desktop.");
+      return;
+    }
+    setPullingModel(model);
+    setPullError(null);
+    try {
+      await invoke("pull_local_model", { model });
+      await refreshLocalModels();
+    } catch (err) {
+      setPullError(String(err));
+    } finally {
+      setPullingModel(null);
+    }
+  };
 
   const pickDirectory = async (setter: (val: string) => void) => {
     if (!isTauri()) return;
     const picked = await open({ directory: true, multiple: false });
     if (typeof picked === "string" && picked.trim()) {
       setter(picked);
-    }
-  };
-
-  const handleScanLocalModels = async () => {
-    setScanning(true);
-    setPullStatus(null);
-    if (isTauri()) {
-      try {
-        const models = await invoke<{ name: string; size: number }[]>("list_local_models");
-        const names = models.map((m) => m.name);
-        setDetectedModels(names);
-        if (names.length > 0 && !names.includes(chatModel)) {
-          setChatModel(names[0]);
-        }
-      } catch {
-        setDetectedModels([]);
-        setPullStatus("Ollama non détecté sur localhost:11434.");
-      } finally {
-        setScanning(false);
-      }
-    } else {
-      setTimeout(() => {
-        setDetectedModels(["qwen2.5:3b", "qwen2.5:7b", "nomic-embed-text", "bge-m3"]);
-        setScanning(false);
-      }, 250);
-    }
-  };
-
-  const handlePullSelectedModels = async () => {
-    if (!isTauri()) return;
-    setPullStatus(`Téléchargement de ${chatModel} et ${embedModel}…`);
-    try {
-      await invoke("pull_local_model", { model: chatModel });
-      if (embedModel) await invoke("pull_local_model", { model: embedModel });
-      setPullStatus("Modèles téléchargés et prêts.");
-    } catch (err) {
-      setPullStatus(`Erreur : ${String(err)}`);
     }
   };
 
@@ -825,17 +1101,24 @@ function InitialSetupScreen({ onFinish }: { onFinish: (cfg: SetupResult) => void
       modelsDir,
       chatModel,
       embedModel,
-      checkUpdates,
     });
   };
 
-  const activeBtn =
-    "px-3.5 h-8 rounded-full font-label text-label-sm bg-white text-light-on-surface shadow-[0_1px_2px_rgba(28,27,27,0.08)]";
-  const idleBtn =
-    "px-3.5 h-8 rounded-full font-label text-label-sm text-light-on-surface-variant hover:text-light-on-surface";
+  const stepTitles = [
+    "Bienvenue sur Lectio",
+    "Stockage local",
+    "Modèles locaux",
+    "Modules & mises à jour",
+  ];
+  const stepDescriptions = [
+    "Personnalisez votre espace de travail local avant de choisir vos modèles.",
+    "Choisissez où Lectio range vos cours et les fichiers de modèles. Tout reste sur cet appareil.",
+    "Détectez les modèles déjà présents dans Ollama, téléchargez-en depuis le catalogue, puis choisissez vos modèles de chat et d’embedding.",
+    "Faites le point sur les outils optionnels détectés sur cet appareil. Modifiable plus tard dans Paramètres.",
+  ];
 
   return (
-    <div className="relative h-screen w-full overflow-hidden flex flex-col justify-between shader-fallback-sage-subtle">
+    <div className="relative h-screen w-full overflow-hidden flex items-center justify-center p-gutter-lg shader-fallback-sage-subtle">
       <SageShaderBg />
       <div
         aria-hidden="true"
@@ -846,388 +1129,358 @@ function InitialSetupScreen({ onFinish }: { onFinish: (cfg: SetupResult) => void
         }}
       />
 
-      <header className="relative z-10 w-full flex flex-col items-center justify-center pt-gutter-lg px-page-margin gap-gutter-sm shrink-0">
-        <div className="flex items-center gap-gutter-sm">
-          <LectioBrandMark size={26} />
-          <span className="font-headline text-headline-md text-light-on-surface tracking-tight">Lectio</span>
-        </div>
-
-        {/* Onboarding Stepper (style onboarding-7) */}
-        <nav aria-label="Étapes de configuration" className="flex items-center gap-2 mt-1">
-          {steps.map((s, idx) => {
-            const isCurrent = step === s.id;
-            const isDone = step > s.id;
-            return (
-              <div key={s.id} className="flex items-center gap-2">
+      <section
+        aria-labelledby="setup-heading"
+        className="relative z-10 w-full max-w-[1040px] h-[min(86vh,760px)] bg-light-surface-container-lowest rounded-sm overflow-hidden flex setup-panel"
+      >
+        <aside className="w-56 shrink-0 soft-divider-r bg-light-surface-container-lowest px-3 py-7 nav-scroll overflow-y-auto">
+          <div className="px-2 mb-6 flex items-center gap-2">
+            <LectioBrandMark size={22} />
+            <span className="font-headline text-[16px] leading-6 font-semibold text-light-on-surface tracking-tight">
+              Lectio
+            </span>
+          </div>
+          <p className="px-2 mb-2 font-body text-[12px] leading-4 text-light-on-surface-variant">
+            Configuration
+          </p>
+          <nav aria-label="Étapes de configuration" className="flex flex-col">
+            {steps.map((s) => {
+              const selected = step === s.id;
+              return (
                 <button
+                  key={s.id}
                   type="button"
                   onClick={() => setStep(s.id)}
-                  className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full border text-label-sm transition-colors duration-state-change ease-state-change ${
-                    isCurrent
-                      ? "bg-light-primary text-light-on-primary border-light-primary"
-                      : isDone
-                        ? "bg-light-surface-container-lowest text-light-primary border-light-primary/40"
-                        : "bg-light-surface-container-lowest/80 text-light-on-surface-variant border-light-outline-variant hover:text-light-on-surface"
+                  aria-current={selected ? "page" : undefined}
+                  className={`w-full flex items-center gap-2.5 px-2 py-2 rounded-sm font-body text-[13px] leading-5 text-left transition-colors ${
+                    selected
+                      ? "font-medium bg-light-surface-container text-light-on-surface"
+                      : "text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface"
                   }`}
                 >
-                  <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                    {isDone ? "check_circle" : s.icon}
+                  <span
+                    className={`material-symbols-outlined text-[16px] ${
+                      selected ? "text-light-on-surface" : "text-light-on-surface-variant"
+                    }`}
+                    aria-hidden="true"
+                  >
+                    {s.icon}
                   </span>
-                  <span>{idx + 1}. {s.label}</span>
+                  <span>{s.label}</span>
                 </button>
-                {idx < steps.length - 1 && (
-                  <span className="w-6 h-px bg-light-outline-variant" aria-hidden="true" />
-                )}
-              </div>
-            );
-          })}
-        </nav>
-      </header>
+              );
+            })}
+          </nav>
+          <p className="px-2 mt-8 font-body text-[12px] leading-4 text-light-on-surface-variant">
+            Tout reste local sur cet appareil.
+          </p>
+        </aside>
 
-      <main className="relative z-10 flex-1 min-h-0 flex items-center justify-center px-page-margin py-gutter-md">
-        <section
-          aria-labelledby="setup-heading"
-          className="w-full max-w-2xl bg-light-surface-container-lowest border border-light-outline-variant/60 rounded-[1.75rem] overflow-hidden shadow-[0_22px_50px_-32px_rgba(59,82,73,0.55)]"
-        >
-          {/* Étape 1 : Profil & Apparence */}
-          {step === 0 && (
-            <div key="step-0" className="step-enter">
-              <div className="px-gutter-xl pt-gutter-lg pb-gutter-md border-b border-light-outline-variant">
-                <h1 id="setup-heading" className="font-headline text-headline-md text-light-on-surface mb-1">
-                  Bienvenue sur Lectio
+        <section className="flex-1 min-w-0 bg-light-surface-container-lowest relative flex flex-col">
+          <div className="flex-1 overflow-y-auto px-10 py-10 nav-scroll">
+            <div className="max-w-2xl flex flex-col gap-8">
+              <header className="flex flex-col gap-2">
+                <h1 id="setup-heading" className="font-body text-[20px] leading-7 font-semibold text-light-on-surface">
+                  {stepTitles[step]}
                 </h1>
-                <p className="font-body text-body-md text-light-on-surface-variant">
-                  Personnalisez votre espace de travail local avant de choisir vos modèles.
+                <p className="font-body text-[13px] leading-5 text-light-on-surface-variant max-w-xl">
+                  {stepDescriptions[step]}
                 </p>
-              </div>
+              </header>
 
-              <div className="divide-y divide-light-outline-variant px-gutter-xl">
-                <div className="py-gutter-md flex flex-col gap-2">
-                  <label htmlFor="setup-username" className="font-label text-label-lg text-light-on-surface">
-                    Votre nom ou pseudonyme
-                  </label>
-                  <p className="font-body text-body-md text-light-on-surface-variant">
-                    Utilisé uniquement localement dans votre espace de révision.
-                  </p>
-                  <input
-                    id="setup-username"
-                    type="text"
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    placeholder="Ex. Euloge"
-                    className="setup-field w-full font-body text-body-md placeholder:text-light-on-surface-variant/75"
-                  />
-                </div>
-
-                <div className="py-gutter-md flex flex-col gap-3">
-                  <div>
-                    <span className="font-label text-label-lg text-light-on-surface">Thème de l’interface</span>
-                    <p className="font-body text-body-md text-light-on-surface-variant">
-                      Modifiable à tout moment depuis les paramètres.
+              {/* Étape 1 : Profil & Apparence */}
+              {step === 0 && (
+                <div key="step-0" className="step-enter flex flex-col">
+                  <div className="py-5 soft-divider-b flex flex-col gap-2">
+                    <label htmlFor="setup-username" className="font-body text-[14px] leading-5 font-medium text-light-on-surface">
+                      Votre nom ou pseudonyme
+                    </label>
+                    <p className="font-body text-[13px] leading-5 text-light-on-surface-variant">
+                      Utilisé uniquement localement dans votre espace de révision.
                     </p>
+                    <input
+                      id="setup-username"
+                      type="text"
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                      placeholder="Ex. Euloge"
+                      className="mt-1 w-full max-w-sm px-3 py-2 rounded-sm bg-light-surface-container-lowest soft-field font-body text-[14px] leading-5 text-light-on-surface focus:border-light-primary focus:outline-none"
+                    />
                   </div>
-                  <div className="grid grid-cols-2 gap-gutter-md">
-                    <button
-                      type="button"
-                      onClick={() => setTheme("light")}
-                      className={`px-3 py-2.5 rounded-[1.35rem] text-left flex items-center justify-between gap-3 transition-[background-color,box-shadow] duration-200 ${
-                        theme === "light"
-                          ? "bg-white shadow-[inset_0_0_0_1.5px_#3B5249]"
-                          : "bg-light-surface-container-low/80 hover:bg-white"
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="h-9 w-9 rounded-full bg-[#F6F7F4] shadow-[inset_0_0_0_1px_rgba(59,82,73,0.18)] flex items-center justify-center shrink-0" aria-hidden="true">
-                          <span className="h-3.5 w-3.5 rounded-full bg-[#C5D5CC]" />
-                        </span>
-                        <div>
-                          <div className="font-label text-label-lg text-light-on-surface">Clair</div>
-                          <div className="font-body text-label-sm text-light-on-surface-variant">Sauge et papier</div>
-                        </div>
-                      </div>
-                      {theme === "light" && (
-                        <span className="material-symbols-outlined text-[18px] text-light-primary" style={{ fontVariationSettings: "'FILL' 1" }}>check_circle</span>
-                      )}
-                    </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setTheme("dark")}
-                      className={`px-3 py-2.5 rounded-[1.35rem] text-left flex items-center justify-between gap-3 transition-[background-color,box-shadow] duration-200 ${
-                        theme === "dark"
-                          ? "bg-white shadow-[inset_0_0_0_1.5px_#3B5249]"
-                          : "bg-light-surface-container-low/80 hover:bg-white"
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="h-9 w-9 rounded-full bg-[#2C3E37] flex items-center justify-center shrink-0" aria-hidden="true">
-                          <span className="h-3.5 w-3.5 rounded-full bg-[#8FA89C]" />
-                        </span>
-                        <div>
-                          <div className="font-label text-label-lg text-light-on-surface">Sombre</div>
-                          <div className="font-body text-label-sm text-light-on-surface-variant">Bientôt activé</div>
+                  <div className="py-5 soft-divider-b flex flex-col gap-3">
+                    <div>
+                      <p className="font-body text-[14px] leading-5 font-medium text-light-on-surface">
+                        Thème de l’interface
+                      </p>
+                      <p className="mt-1 font-body text-[13px] leading-5 text-light-on-surface-variant">
+                        Modifiable à tout moment depuis les paramètres.
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-2 gap-4">
+                      <button
+                        type="button"
+                        onClick={() => setTheme("light")}
+                        className={`px-3.5 py-3 rounded-sm border text-left flex items-center justify-between gap-3 transition-colors ${
+                          theme === "light"
+                            ? "border-light-primary bg-light-surface-container shadow-[0_1px_2px_rgba(59,82,73,0.05)]"
+                            : "border-light-outline-variant/55 bg-light-surface-container-lowest shadow-[0_1px_2px_rgba(59,82,73,0.04)] hover:bg-light-surface-container"
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="h-7 w-7 rounded-sm bg-[#F6F7F4] border border-light-outline-variant/50 flex items-center justify-center shrink-0" aria-hidden="true">
+                            <span className="h-3 w-3 rounded-sm bg-[#C5D5CC]" />
+                          </span>
+                          <div>
+                            <div className="font-body text-[14px] leading-5 font-medium text-light-on-surface">Clair</div>
+                            <div className="font-body text-[12px] leading-4 text-light-on-surface-variant">Sauge et papier</div>
+                          </div>
                         </div>
-                      </div>
-                      {theme === "dark" && (
-                        <span className="material-symbols-outlined text-[18px] text-light-primary" style={{ fontVariationSettings: "'FILL' 1" }}>check_circle</span>
-                      )}
-                    </button>
+                        {theme === "light" && (
+                          <span className="material-symbols-outlined text-[16px] text-light-primary" aria-hidden="true">check</span>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setTheme("dark")}
+                        className={`px-3.5 py-3 rounded-sm border text-left flex items-center justify-between gap-3 transition-colors ${
+                          theme === "dark"
+                            ? "border-light-primary bg-light-surface-container shadow-[0_1px_2px_rgba(59,82,73,0.05)]"
+                            : "border-light-outline-variant/55 bg-light-surface-container-lowest shadow-[0_1px_2px_rgba(59,82,73,0.04)] hover:bg-light-surface-container"
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="h-7 w-7 rounded-sm bg-[#2C3E37] flex items-center justify-center shrink-0" aria-hidden="true">
+                            <span className="h-3 w-3 rounded-sm bg-[#8FA89C]" />
+                          </span>
+                          <div>
+                            <div className="font-body text-[14px] leading-5 font-medium text-light-on-surface">Sombre</div>
+                            <div className="font-body text-[12px] leading-4 text-light-on-surface-variant">Bientôt activé</div>
+                          </div>
+                        </div>
+                        {theme === "dark" && (
+                          <span className="material-symbols-outlined text-[16px] text-light-primary" aria-hidden="true">check</span>
+                        )}
+                      </button>
+                    </div>
                   </div>
                 </div>
-              </div>
-            </div>
-          )}
+              )}
 
-          {/* Étape 2 : Dossiers & Modèles locaux */}
-          {step === 1 && (
-            <div key="step-1" className="step-enter">
-              <div className="px-gutter-xl pt-gutter-lg pb-gutter-md border-b border-light-outline-variant">
-                <h1 id="setup-heading" className="font-headline text-headline-md text-light-on-surface mb-1">
-                  Stockage & modèles locaux
-                </h1>
-                <p className="font-body text-body-md text-light-on-surface-variant">
-                  Définissez vos dossiers locaux et les deux modèles requis (synthèse et embeddings).
-                </p>
-              </div>
-
-              <div className="divide-y divide-light-outline-variant px-gutter-xl">
-                <div className="py-3.5 grid grid-cols-2 gap-gutter-md">
-                  <div className="flex flex-col gap-1">
-                    <span className="font-label text-label-sm text-light-on-surface">Bibliothèque des cours PDF</span>
-                    <div className="flex items-center justify-between gap-2 h-11 pl-4 pr-1.5 rounded-full bg-[#EEF3F0] shadow-[inset_0_0_0_1px_rgba(59,82,73,0.18)]">
-                      <span className="font-mono text-mono-xs text-light-on-surface truncate">{libraryDir}</span>
+              {/* Étape 2 : Stockage */}
+              {step === 1 && (
+                <div key="step-1" className="step-enter flex flex-col">
+                  <div className="py-5 soft-divider-b flex flex-col gap-2">
+                    <span className="font-body text-[14px] leading-5 font-medium text-light-on-surface">
+                      Bibliothèque des cours PDF
+                    </span>
+                    <p className="font-body text-[13px] leading-5 text-light-on-surface-variant">
+                      Emplacement local où sont copiés et gérés les PDF importés.
+                    </p>
+                    <div className="mt-1 flex items-center gap-3">
+                      <div className="flex-1 min-w-0 px-3 py-2 rounded-sm soft-field bg-light-surface-container-lowest font-mono text-[12px] leading-5 text-light-on-surface truncate">
+                        {libraryDir}
+                      </div>
                       <button
                         type="button"
                         onClick={() => void pickDirectory(setLibraryDir)}
-                        className="h-8 px-3 rounded-full bg-light-surface-container font-label text-label-sm text-light-primary hover:bg-[#E3EBE6] shrink-0"
+                        className={secondaryButton}
                       >
                         Changer
                       </button>
                     </div>
                   </div>
 
-                  <div className="flex flex-col gap-1">
-                    <span className="font-label text-label-sm text-light-on-surface">Dossier des modèles IA</span>
-                    <div className="flex items-center justify-between gap-2 h-11 pl-4 pr-1.5 rounded-full bg-[#EEF3F0] shadow-[inset_0_0_0_1px_rgba(59,82,73,0.18)]">
-                      <span className="font-mono text-mono-xs text-light-on-surface truncate">{modelsDir}</span>
+                  <div className="py-5 soft-divider-b flex flex-col gap-2">
+                    <span className="font-body text-[14px] leading-5 font-medium text-light-on-surface">
+                      Dossier des modèles IA
+                    </span>
+                    <p className="font-body text-[13px] leading-5 text-light-on-surface-variant">
+                      Dossier local de référence pour vos modèles (Ollama conserve ses propres fichiers).
+                    </p>
+                    <div className="mt-1 flex items-center gap-3">
+                      <div className="flex-1 min-w-0 px-3 py-2 rounded-sm soft-field bg-light-surface-container-lowest font-mono text-[12px] leading-5 text-light-on-surface truncate">
+                        {modelsDir}
+                      </div>
                       <button
                         type="button"
                         onClick={() => void pickDirectory(setModelsDir)}
-                        className="h-8 px-3 rounded-full bg-light-surface-container font-label text-label-sm text-light-primary hover:bg-[#E3EBE6] shrink-0"
+                        className={secondaryButton}
                       >
                         Changer
                       </button>
                     </div>
                   </div>
                 </div>
+              )}
 
-                <div className="py-3.5 flex items-center justify-between gap-gutter-md">
-                  <div>
-                    <span className="font-label text-label-lg text-light-on-surface">Source des modèles</span>
-                    <p className="font-body text-body-md text-light-on-surface-variant">
-                      Télécharger les modèles recommandés ou détecter ceux déjà sur votre PC.
-                    </p>
+              {/* Étape 3 : Modèles locaux */}
+              {step === 2 && (
+                <div key="step-2" className="step-enter flex flex-col gap-8">
+                  <section className="flex flex-col">
+                    <div className="pb-2">
+                      <h2 className="font-body text-[15px] leading-6 font-medium text-light-on-surface">
+                        Modèle de chat
+                      </h2>
+                      <p className="mt-1 font-body text-[13px] leading-5 text-light-on-surface-variant">
+                        Détecté dans Ollama s’il est déjà installé, ou téléchargeable depuis le catalogue ci-dessous.
+                      </p>
+                    </div>
+                    <ModelSettingsPanel
+                      kind="chat"
+                      activeModel={chatModel}
+                      onSelect={setChatModel}
+                      localModels={localModels}
+                      modelsLoading={modelsLoading}
+                      modelsError={modelsError}
+                      onRefresh={() => void refreshLocalModels()}
+                      pullingModel={pullingModel}
+                      pullError={pullError}
+                      onPull={(model) => void handlePullModel(model)}
+                    />
+                  </section>
+
+                  <section className="flex flex-col soft-divider-t pt-8">
+                    <div className="pb-2">
+                      <h2 className="font-body text-[15px] leading-6 font-medium text-light-on-surface">
+                        Modèle d’embedding
+                      </h2>
+                      <p className="mt-1 font-body text-[13px] leading-5 text-light-on-surface-variant">
+                        Sert à indexer vos PDF et à la recherche sémantique. Changer de modèle demandera une réindexation.
+                      </p>
+                    </div>
+                    <ModelSettingsPanel
+                      kind="embedding"
+                      activeModel={embedModel}
+                      onSelect={setEmbedModel}
+                      localModels={localModels}
+                      modelsLoading={modelsLoading}
+                      modelsError={modelsError}
+                      onRefresh={() => void refreshLocalModels()}
+                      pullingModel={pullingModel}
+                      pullError={pullError}
+                      onPull={(model) => void handlePullModel(model)}
+                      showEngineStatus={false}
+                    />
+                  </section>
+
+                  <section className="flex flex-col soft-divider-t pt-8">
+                    <div className="pb-2">
+                      <h2 className="font-body text-[15px] leading-6 font-medium text-light-on-surface">
+                        Modèle de la voix
+                      </h2>
+                      <p className="mt-1 font-body text-[13px] leading-5 text-light-on-surface-variant">
+                        Transcription et synthèse vocales pour le Studio Audio / Podcast.
+                      </p>
+                    </div>
+                    <div className="py-5 soft-divider-b flex items-start justify-between gap-8">
+                      <div className="min-w-0">
+                        <p className="font-body text-[14px] leading-5 font-medium text-light-on-surface">
+                          Whisper + FFmpeg
+                        </p>
+                        <p className="mt-1 font-body text-[13px] leading-5 text-light-on-surface-variant">
+                          {capabilities.audioStudioAvailable
+                            ? "Outils détectés sur cet appareil. Le choix d’un modèle vocal dédié sera configurable dans une prochaine version."
+                            : "Aucun modèle vocal configuré : la synthèse et la transcription vocales ne sont pas encore prises en charge. Installez Whisper + FFmpeg pour préparer le Studio Audio."}
+                        </p>
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          <Tag>{capabilities.audioStudioAvailable ? "Détecté" : "Indisponible"}</Tag>
+                          <Tag>Voix</Tag>
+                        </div>
+                      </div>
+                      <span className="shrink-0 font-body text-[13px] leading-5 text-light-on-surface-variant">
+                        {capabilities.audioStudioAvailable ? "Prêt" : "Non configuré"}
+                      </span>
+                    </div>
+                  </section>
+                </div>
+              )}
+
+              {/* Étape 4 : Modules & mises à jour */}
+              {step === 3 && (
+                <div key="step-3" className="step-enter flex flex-col">
+                  <div className="py-5 soft-divider-b flex items-start justify-between gap-8">
+                    <div className="min-w-0">
+                      <p className="font-body text-[14px] leading-5 font-medium text-light-on-surface">
+                        OCR pour PDF scannés (Tesseract)
+                      </p>
+                      <p className="mt-1 font-body text-[13px] leading-5 text-light-on-surface-variant">
+                        {capabilities.ocrAvailable
+                          ? "Tesseract est détecté dans le PATH : l’OCR des pages scannées est disponible."
+                          : "Tesseract n’est pas détecté dans le PATH Windows : l’OCR des pages scannées reste indisponible."}
+                      </p>
+                    </div>
+                    <Tag>{capabilities.ocrAvailable ? "Détecté" : "Indisponible"}</Tag>
                   </div>
-                  <div className="shrink-0 inline-flex items-center rounded-full bg-light-surface-container p-1">
-                    <button
-                      type="button"
-                      onClick={() => setModelSource("download")}
-                      className={modelSource === "download" ? activeBtn : idleBtn}
-                    >
-                      Télécharger
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setModelSource("local");
-                        if (detectedModels.length === 0) void handleScanLocalModels();
-                      }}
-                      className={modelSource === "local" ? activeBtn : idleBtn}
-                    >
-                      Sur ce PC
-                    </button>
+
+                  <div className="py-5 soft-divider-b flex items-start justify-between gap-8">
+                    <div className="min-w-0">
+                      <p className="font-body text-[14px] leading-5 font-medium text-light-on-surface">
+                        Studio Audio / Vidéo (Whisper + FFmpeg)
+                      </p>
+                      <p className="mt-1 font-body text-[13px] leading-5 text-light-on-surface-variant">
+                        {capabilities.audioStudioAvailable
+                          ? "Whisper et FFmpeg sont détectés : le Studio Audio est disponible."
+                          : "Whisper et FFmpeg ne sont pas détectés : le Studio Audio reste indisponible."}
+                      </p>
+                    </div>
+                    <Tag>{capabilities.audioStudioAvailable ? "Détecté" : "Indisponible"}</Tag>
+                  </div>
+
+                  <div className="py-5 soft-divider-b flex items-start justify-between gap-8">
+                    <div className="min-w-0">
+                      <p className="font-body text-[14px] leading-5 font-medium text-light-on-surface">
+                        Mises à jour
+                      </p>
+                      <p className="mt-1 font-body text-[13px] leading-5 text-light-on-surface-variant">
+                        La vérification se fait manuellement dans Paramètres → À propos ; aucune requête n’est envoyée automatiquement.
+                      </p>
+                    </div>
+                    <Tag>Manuel</Tag>
                   </div>
                 </div>
-
-                {modelSource === "local" ? (
-                  <div className="py-2.5">
-                  <div className="flex items-center justify-between gap-2 h-11 pl-4 pr-1.5 rounded-full bg-light-surface-container-low">
-                    <span className="font-mono text-mono-xs text-light-on-surface-variant truncate">
-                      {scanning
-                        ? "Recherche des modèles sur votre PC…"
-                        : pullStatus
-                          ? pullStatus
-                          : detectedModels.length > 0
-                            ? `${detectedModels.length} détectés : ${detectedModels.join(", ")}`
-                            : "Aucun modèle scanné pour l’instant."}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => void handleScanLocalModels()}
-                      className="h-8 px-3.5 rounded-full bg-white font-label text-label-sm text-light-on-surface shadow-[0_1px_2px_rgba(28,27,27,0.06)] hover:bg-[#F6F7F4] shrink-0"
-                    >
-                      Rechercher
-                    </button>
-                  </div>
-                  </div>
-                ) : (
-                  <div className="py-2.5">
-                  <div className="flex items-center justify-between gap-2 h-11 pl-4 pr-1.5 rounded-full bg-light-surface-container-low">
-                    <span className="font-mono text-mono-xs text-light-on-surface-variant truncate">
-                      {pullStatus ?? `Prêt à installer ${chatModel} + ${embedModel} via Ollama.`}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => void handlePullSelectedModels()}
-                      className="h-8 px-3.5 rounded-full bg-white font-label text-label-sm text-light-on-surface shadow-[0_1px_2px_rgba(28,27,27,0.06)] hover:bg-[#F6F7F4] shrink-0"
-                    >
-                      Télécharger maintenant
-                    </button>
-                  </div>
-                  </div>
-                )}
-
-                <div className="py-3.5 grid grid-cols-2 gap-gutter-md">
-                  <div className="flex flex-col gap-1">
-                    <label htmlFor="chat-model-select" className="font-label text-label-sm text-light-on-surface">
-                      Modèle de chat (obligatoire)
-                    </label>
-                    <select
-                      id="chat-model-select"
-                      value={chatModel}
-                      onChange={(e) => setChatModel(e.target.value)}
-                      className="setup-field w-full font-mono text-mono-xs"
-                    >
-                      <option value="qwen2.5:3b">qwen2.5:3b (Recommandé · ~2 Go)</option>
-                      <option value="qwen2.5:7b">qwen2.5:7b (Précis · ~4.7 Go)</option>
-                      <option value="gemma2:9b">gemma2:9b (Avancé · ~5.4 Go)</option>
-                    </select>
-                  </div>
-
-                  <div className="flex flex-col gap-1">
-                    <label htmlFor="embed-model-select" className="font-label text-label-sm text-light-on-surface">
-                      Modèle d’embedding (optionnel)
-                    </label>
-                    <select
-                      id="embed-model-select"
-                      value={embedModel}
-                      onChange={(e) => setEmbedModel(e.target.value)}
-                      className="setup-field w-full font-mono text-mono-xs"
-                    >
-                      <option value="">Par défaut Lectio (aucun choix)</option>
-                      <option value="nomic-embed-text">nomic-embed-text (~274 Mo)</option>
-                      <option value="bge-m3">bge-m3 (Multilingue FR · ~1.2 Go)</option>
-                    </select>
-                  </div>
-                </div>
-              </div>
+              )}
             </div>
-          )}
+          </div>
 
-          {/* Étape 3 : Modules optionnels & Mises à jour */}
-          {step === 2 && (
-            <div key="step-2" className="step-enter">
-              <div className="px-gutter-xl pt-gutter-lg pb-gutter-md border-b border-light-outline-variant">
-                <h1 id="setup-heading" className="font-headline text-headline-md text-light-on-surface mb-1">
-                  Modules complémentaires
-                </h1>
-                <p className="font-body text-body-md text-light-on-surface-variant">
-                  Activez les outils optionnels selon vos besoins. Modifiable plus tard dans Paramètres.
-                </p>
-              </div>
-
-              <div className="divide-y divide-light-outline-variant px-gutter-xl">
-                <div className="py-gutter-md flex items-center justify-between gap-gutter-lg">
-                  <div className="flex items-start gap-gutter-md min-w-0">
-                    <span className="material-symbols-outlined text-body-lg text-light-on-surface-variant mt-0.5 shrink-0">document_scanner</span>
-                    <div>
-                      <span className="font-label text-label-lg text-light-on-surface">OCR pour PDF scannés (Tesseract)</span>
-                      <p className="font-body text-body-md text-light-on-surface-variant">
-                        Permet de lire et indexer les documents scannés ou images.
-                      </p>
-                    </div>
-                  </div>
-                  <div className="shrink-0 inline-flex items-center rounded-full bg-light-surface-container p-1">
-                    <button type="button" onClick={() => setInstallOcr(true)} className={installOcr ? activeBtn : idleBtn}>Oui</button>
-                    <button type="button" onClick={() => setInstallOcr(false)} className={!installOcr ? activeBtn : idleBtn}>Non</button>
-                  </div>
-                </div>
-
-                <div className="py-gutter-md flex items-center justify-between gap-gutter-lg">
-                  <div className="flex items-start gap-gutter-md min-w-0">
-                    <span className="material-symbols-outlined text-body-lg text-light-on-surface-variant mt-0.5 shrink-0">podcasts</span>
-                    <div>
-                      <span className="font-label text-label-lg text-light-on-surface">Studio Audio / Vidéo (Whisper)</span>
-                      <p className="font-body text-body-md text-light-on-surface-variant">
-                        Active la génération et transcription audio locale si un modèle compatible est installé.
-                      </p>
-                    </div>
-                  </div>
-                  <div className="shrink-0 inline-flex items-center rounded-full bg-light-surface-container p-1">
-                    <button type="button" onClick={() => setInstallAudioStudio(true)} className={installAudioStudio ? activeBtn : idleBtn}>Oui</button>
-                    <button type="button" onClick={() => setInstallAudioStudio(false)} className={!installAudioStudio ? activeBtn : idleBtn}>Non</button>
-                  </div>
-                </div>
-
-                <div className="py-gutter-md flex items-center justify-between gap-gutter-lg">
-                  <div className="flex items-start gap-gutter-md min-w-0">
-                    <span className="material-symbols-outlined text-body-lg text-light-on-surface-variant mt-0.5 shrink-0">sync</span>
-                    <div>
-                      <span className="font-label text-label-lg text-light-on-surface">Rechercher les mises à jour</span>
-                      <p className="font-body text-body-md text-light-on-surface-variant">
-                        Vérifie discrètement si une nouvelle version de Lectio est disponible.
-                      </p>
-                    </div>
-                  </div>
-                  <div className="shrink-0 inline-flex items-center rounded-full bg-light-surface-container p-1">
-                    <button type="button" onClick={() => setCheckUpdates(true)} className={checkUpdates ? activeBtn : idleBtn}>Activé</button>
-                    <button type="button" onClick={() => setCheckUpdates(false)} className={!checkUpdates ? activeBtn : idleBtn}>Désactivé</button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Card Footer */}
-          <div className="px-gutter-xl py-gutter-md bg-light-surface-container-low border-t border-light-outline-variant flex items-center justify-between gap-gutter-md">
-            <span className="font-body text-body-md text-light-on-surface-variant">
+          <div className="soft-divider-t px-10 py-4 flex items-center justify-between gap-4 shrink-0">
+            <span className="font-body text-[13px] leading-5 text-light-on-surface-variant">
               Étape {step + 1} sur {steps.length} · Tout reste local.
             </span>
             <div className="flex items-center gap-2">
               {step > 0 && (
                 <button
                   type="button"
-                  onClick={() => setStep((s) => (s - 1) as 0 | 1 | 2)}
-                  className="inline-flex items-center justify-center px-4 py-2 rounded-full border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container font-label text-label-sm transition-colors duration-state-change"
+                  onClick={() => setStep((s) => (s - 1) as 0 | 1 | 2 | 3)}
+                  className={secondaryButton}
                 >
                   Précédent
                 </button>
               )}
-              {step < 2 ? (
+              {step < 3 ? (
                 <button
                   type="button"
-                  onClick={() => setStep((s) => (s + 1) as 0 | 1 | 2)}
-                  className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-full bg-light-primary text-light-on-primary hover:bg-light-primary-container active:scale-95 transition-colors duration-state-change"
+                  onClick={() => setStep((s) => (s + 1) as 0 | 1 | 2 | 3)}
+                  className={primaryButton}
                 >
-                  <span className="font-label text-label-lg">Suivant</span>
-                  <span className="material-symbols-outlined text-body-lg" aria-hidden="true">chevron_right</span>
+                  Suivant
+                  <span className="material-symbols-outlined text-[16px]" aria-hidden="true">chevron_right</span>
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={handleComplete}
-                  className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-full bg-light-primary text-light-on-primary hover:bg-light-primary-container active:scale-95 transition-colors duration-state-change"
+                  className={primaryButton}
                 >
-                  <span className="font-label text-label-lg">Terminer la configuration</span>
-                  <span className="material-symbols-outlined text-body-lg" aria-hidden="true">check</span>
+                  <span className="material-symbols-outlined text-[16px]" aria-hidden="true">check</span>
+                  Terminer la configuration
                 </button>
               )}
             </div>
           </div>
         </section>
-      </main>
-
-      <footer className="relative z-10 h-4" aria-hidden="true" />
+      </section>
     </div>
   );
 }
@@ -1296,15 +1549,21 @@ function NotebooksScreen({
   };
 
   const cards = useMemo(() => {
-    const base = documents.map((doc) => ({
-      key: String(doc.id),
-      docId: doc.id as number | null,
-      title: doc.title,
-      meta: `${doc.pageCount} pages · document local`,
-      pageCount: doc.pageCount,
-      icon: doc.icon || iconOverrides[String(doc.id)] || "picture_as_pdf",
-      doc,
-    }));
+    const base = documents
+      .map((doc) => {
+        const override = demoOverrides[String(doc.id)];
+        if (override?.deleted) return null;
+        return {
+          key: String(doc.id),
+          docId: doc.id as number | null,
+          title: override?.title ?? doc.title,
+          meta: `${doc.pageCount} pages · document local`,
+          pageCount: doc.pageCount,
+          icon: iconOverrides[String(doc.id)] || doc.icon || "picture_as_pdf",
+          doc,
+        };
+      })
+      .filter((c): c is NonNullable<typeof c> => c !== null);
 
     const filtered = base.filter((c) => c.title.toLocaleLowerCase().includes(filter.toLocaleLowerCase()));
     if (sortBy === "alpha-asc") {
@@ -1327,7 +1586,7 @@ function NotebooksScreen({
   ];
 
   return (
-    <div className="relative min-h-screen w-full overflow-hidden flex flex-col shader-fallback-sage-subtle">
+    <div className="relative h-screen w-full overflow-hidden flex flex-col shader-fallback-sage-subtle">
       <SageShaderBg />
       <div
         aria-hidden="true"
@@ -1338,7 +1597,7 @@ function NotebooksScreen({
         }}
       />
 
-      <header className="relative z-10 w-full px-page-margin py-gutter-md border-b border-light-outline-variant bg-light-surface-container-low/80 backdrop-blur-sm flex items-center justify-between gap-gutter-lg">
+      <header className="relative z-10 w-full px-page-margin py-gutter-md border-b border-light-outline-variant/45 shadow-[0_1px_2px_rgba(59,82,73,0.05)] bg-light-surface-container-low/80 backdrop-blur-sm flex items-center justify-between gap-gutter-lg">
         <div className="flex items-center gap-gutter-sm shrink-0">
           <LectioBrandMark size={26} />
           <span className="font-headline text-headline-md text-light-on-surface tracking-tight">Lectio</span>
@@ -1349,12 +1608,12 @@ function NotebooksScreen({
           <button
             type="button"
             onClick={onReplayWelcome}
-            className="px-3 py-1.5 rounded-DEFAULT text-label-sm text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change"
+            className="px-3 py-1.5 rounded-sm text-label-sm text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change"
           >
             Revoir 1ʳᵉ page
           </button>
 
-          <div className="w-72 flex items-center gap-gutter-sm px-3.5 py-2 rounded-full bg-light-surface-container-lowest border border-light-outline-variant focus-within:border-light-primary transition-colors duration-state-change ease-state-change">
+          <div className="w-72 flex items-center gap-gutter-sm px-3.5 py-2 rounded-sm soft-field bg-light-surface-container-lowest focus-within:border-light-primary transition-colors duration-state-change ease-state-change">
             <span className="material-symbols-outlined text-body-md text-light-on-surface-variant shrink-0" aria-hidden="true">search</span>
             <input
               type="search"
@@ -1366,15 +1625,15 @@ function NotebooksScreen({
             />
           </div>
 
-          <div className="inline-flex items-center rounded-full border border-light-outline-variant bg-light-surface-container-lowest p-0.5 shrink-0" role="group" aria-label="Mode d’affichage">
+          <div className="inline-flex items-center rounded-sm soft-field bg-light-surface-container-lowest p-0.5 shrink-0" role="group" aria-label="Mode d’affichage">
             <button
               type="button"
               onClick={() => setLayout("grid")}
               aria-label="Affichage en mosaïque"
               className={
                 layout === "grid"
-                  ? "inline-flex items-center justify-center w-8 h-8 rounded-full bg-light-primary text-light-on-primary transition-colors duration-state-change ease-state-change"
-                  : "inline-flex items-center justify-center w-8 h-8 rounded-full text-light-on-surface-variant hover:text-light-on-surface transition-colors duration-state-change ease-state-change"
+                  ? "inline-flex items-center justify-center w-8 h-8 rounded-sm bg-light-primary text-light-on-primary transition-colors duration-state-change ease-state-change"
+                  : "inline-flex items-center justify-center w-8 h-8 rounded-sm text-light-on-surface-variant hover:text-light-on-surface transition-colors duration-state-change ease-state-change"
               }
             >
               <span className="material-symbols-outlined text-body-md" aria-hidden="true">grid_view</span>
@@ -1385,8 +1644,8 @@ function NotebooksScreen({
               aria-label="Affichage en liste"
               className={
                 layout === "list"
-                  ? "inline-flex items-center justify-center w-8 h-8 rounded-full bg-light-primary text-light-on-primary transition-colors duration-state-change ease-state-change"
-                  : "inline-flex items-center justify-center w-8 h-8 rounded-full text-light-on-surface-variant hover:text-light-on-surface transition-colors duration-state-change ease-state-change"
+                  ? "inline-flex items-center justify-center w-8 h-8 rounded-sm bg-light-primary text-light-on-primary transition-colors duration-state-change ease-state-change"
+                  : "inline-flex items-center justify-center w-8 h-8 rounded-sm text-light-on-surface-variant hover:text-light-on-surface transition-colors duration-state-change ease-state-change"
               }
             >
               <span className="material-symbols-outlined text-body-md" aria-hidden="true">view_list</span>
@@ -1397,7 +1656,7 @@ function NotebooksScreen({
             type="button"
             onClick={openSettings}
             aria-label="Paramètres"
-            className="inline-flex items-center justify-center w-9 h-9 rounded-DEFAULT text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change"
+            className="inline-flex items-center justify-center w-9 h-9 rounded-sm text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change"
           >
             <span className="material-symbols-outlined text-body-lg" aria-hidden="true">settings</span>
           </button>
@@ -1413,7 +1672,7 @@ function NotebooksScreen({
               onClick={() => setSortMenuOpen((v) => !v)}
               aria-label="Trier les notebooks"
               aria-expanded={sortMenuOpen}
-              className="inline-flex items-center justify-center w-9 h-9 rounded-DEFAULT text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change"
+              className="inline-flex items-center justify-center w-9 h-9 rounded-sm text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change"
             >
               <span className="material-symbols-outlined text-body-md" aria-hidden="true">sort</span>
             </button>
@@ -1425,7 +1684,7 @@ function NotebooksScreen({
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: -4, scale: 0.97 }}
                   transition={{ duration: 0.14 }}
-                  className="absolute top-full left-0 mt-2 w-52 rounded-lg border border-light-outline-variant bg-light-surface-container-lowest shadow-lg p-1.5 z-30"
+                  className="absolute top-full left-0 mt-2 w-52 rounded-sm soft-menu p-1.5 z-30"
                   role="menu"
                 >
                   <div className="px-2.5 py-1 font-mono text-mono-xs text-light-on-surface-variant">
@@ -1439,7 +1698,7 @@ function NotebooksScreen({
                         setSortBy(opt.id);
                         setSortMenuOpen(false);
                       }}
-                      className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-DEFAULT text-left font-label text-label-sm transition-colors ${
+                      className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-sm text-left font-label text-label-sm transition-colors ${
                         sortBy === opt.id
                           ? "bg-light-primary text-light-on-primary"
                           : "text-light-on-surface hover:bg-light-surface-container"
@@ -1459,7 +1718,7 @@ function NotebooksScreen({
           <button
             type="button"
             onClick={onNewNotebook}
-            className="inline-flex items-center justify-center gap-2 px-5 py-2 rounded-full bg-light-primary text-light-on-primary hover:bg-light-primary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary active:scale-95 transition-colors duration-state-change ease-state-change"
+            className="inline-flex items-center justify-center gap-2 px-5 py-2 rounded-sm bg-light-primary text-light-on-primary hover:bg-light-primary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary active:scale-95 transition-colors duration-state-change ease-state-change"
           >
             <span className="material-symbols-outlined text-body-lg" aria-hidden="true">add</span>
             <span className="font-label text-label-lg">Nouveau notebook</span>
@@ -1467,8 +1726,8 @@ function NotebooksScreen({
         </div>
 
         {cards.length === 0 ? (
-          <div className="py-16 px-gutter-lg rounded-xl border border-dashed border-light-outline-variant bg-light-surface-container-lowest/80 text-center flex flex-col items-center gap-gutter-md">
-            <div className="w-12 h-12 rounded-lg bg-light-surface-container flex items-center justify-center text-light-primary">
+          <div className="py-16 px-gutter-lg rounded-sm border border-dashed border-light-outline-variant/55 bg-light-surface-container-lowest/85 shadow-[0_10px_26px_-24px_rgba(59,82,73,0.3)] text-center flex flex-col items-center gap-gutter-md">
+            <div className="w-12 h-12 rounded-sm border border-light-outline-variant/45 bg-light-surface-container flex items-center justify-center text-light-primary shadow-[0_1px_2px_rgba(59,82,73,0.04)]">
               <span className="material-symbols-outlined text-2xl" aria-hidden="true">menu_book</span>
             </div>
             <div className="space-y-1 max-w-md">
@@ -1485,7 +1744,7 @@ function NotebooksScreen({
               <button
                 type="button"
                 onClick={onNewNotebook}
-                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-light-primary text-light-on-primary hover:bg-light-primary-container transition-colors duration-state-change"
+                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-sm bg-light-primary text-light-on-primary hover:bg-light-primary-container transition-colors duration-state-change"
               >
                 <span className="material-symbols-outlined text-body-lg" aria-hidden="true">add</span>
                 <span className="font-label text-label-lg">Importer un PDF</span>
@@ -1510,12 +1769,12 @@ function NotebooksScreen({
                 tabIndex={0}
                 className={
                   layout === "grid"
-                    ? "relative group h-full bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-gutter-lg flex flex-col justify-between gap-gutter-lg hover:bg-light-surface-container-low transition-colors duration-state-change ease-state-change cursor-pointer"
-                    : "relative group bg-light-surface-container-lowest border border-light-outline-variant rounded-lg px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md hover:bg-light-surface-container-low transition-colors duration-state-change ease-state-change cursor-pointer"
+                    ? "relative group h-full notebook-card rounded-sm p-gutter-lg flex flex-col justify-between gap-gutter-lg cursor-pointer"
+                    : "relative group notebook-card rounded-sm px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md cursor-pointer"
                 }
               >
                 <div className={layout === "grid" ? "flex items-start justify-between gap-gutter-sm" : "flex items-center gap-gutter-md order-2"}>
-                  <div className="w-10 h-10 rounded-DEFAULT bg-light-surface-container flex items-center justify-center text-light-on-surface shrink-0">
+                  <div className="w-10 h-10 rounded-sm border border-light-outline-variant/40 notebook-icon flex items-center justify-center text-light-on-surface shrink-0">
                     {isEmoji ? (
                       <span className="text-lg leading-none">{card.icon}</span>
                     ) : (
@@ -1529,7 +1788,7 @@ function NotebooksScreen({
                       e.stopPropagation();
                       setCardMenuKey(cardMenuKey === card.key ? null : card.key);
                     }}
-                    className="inline-flex items-center justify-center w-8 h-8 rounded-DEFAULT text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change"
+                    className="inline-flex items-center justify-center w-8 h-8 rounded-sm text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change"
                   >
                     <span className="material-symbols-outlined text-body-md" aria-hidden="true">more_vert</span>
                   </button>
@@ -1548,7 +1807,7 @@ function NotebooksScreen({
                       exit={{ opacity: 0, y: -4, scale: 0.96 }}
                       transition={{ duration: 0.14 }}
                       onClick={(e) => e.stopPropagation()}
-                      className="absolute top-12 right-4 z-30 w-52 rounded-lg border border-light-outline-variant bg-light-surface-container-lowest shadow-lg p-1.5 flex flex-col gap-0.5"
+                      className="absolute top-12 right-4 z-30 w-52 rounded-sm soft-menu p-1.5 flex flex-col gap-0.5"
                       role="menu"
                     >
                       <button
@@ -1558,7 +1817,7 @@ function NotebooksScreen({
                           setRenameTarget({ key: card.key, docId: card.docId, title: card.title });
                           setRenameValue(card.title);
                         }}
-                        className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-DEFAULT text-left font-label text-label-sm text-light-on-surface hover:bg-light-surface-container"
+                        className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-sm text-left font-label text-label-sm text-light-on-surface hover:bg-light-surface-container"
                       >
                         <span className="material-symbols-outlined text-[16px]">edit</span>
                         <span>Modifier le nom</span>
@@ -1569,7 +1828,7 @@ function NotebooksScreen({
                           setCardMenuKey(null);
                           setIconTarget({ key: card.key, docId: card.docId, title: card.title });
                         }}
-                        className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-DEFAULT text-left font-label text-label-sm text-light-on-surface hover:bg-light-surface-container"
+                        className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-sm text-left font-label text-label-sm text-light-on-surface hover:bg-light-surface-container"
                       >
                         <span className="material-symbols-outlined text-[16px]">add_reaction</span>
                         <span>Icône ou emoji</span>
@@ -1581,19 +1840,25 @@ function NotebooksScreen({
                             setCardMenuKey(null);
                             onReindexDoc(card.docId!);
                           }}
-                          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-DEFAULT text-left font-label text-label-sm text-light-on-surface hover:bg-light-surface-container"
+                          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-sm text-left font-label text-label-sm text-light-on-surface hover:bg-light-surface-container"
                         >
                           <span className="material-symbols-outlined text-[16px]">refresh</span>
                           <span>Réindexer les vecteurs</span>
                         </button>
                       )}
-                      <div className="my-0.5 border-t border-light-outline-variant/60" />
+                      <div className="my-0.5 border-t border-light-outline-variant/45" />
                       <button
                         type="button"
                         onClick={() => {
                           setCardMenuKey(null);
                           if (card.docId !== null) {
                             if (window.confirm(`Supprimer définitivement « ${card.title} » ?`)) {
+                              setDemoOverrides((prev) => {
+                                if (!(card.key in prev)) return prev;
+                                const next = { ...prev };
+                                delete next[card.key];
+                                return next;
+                              });
                               onDeleteDoc(card.docId);
                             }
                           } else {
@@ -1603,7 +1868,7 @@ function NotebooksScreen({
                             }));
                           }
                         }}
-                        className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-DEFAULT text-left font-label text-label-sm text-light-error hover:bg-light-error-container/50"
+                        className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-sm text-left font-label text-label-sm text-light-error hover:bg-light-error-container/50"
                       >
                         <span className="material-symbols-outlined text-[16px]">delete</span>
                         <span>Supprimer</span>
@@ -1625,18 +1890,18 @@ function NotebooksScreen({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center p-gutter-lg bg-light-on-surface/20 backdrop-blur-sm"
+            className="fixed inset-0 z-50 flex items-center justify-center p-gutter-lg bg-light-on-surface/20 backdrop-blur-[3px]"
           >
             <motion.div
               initial={{ opacity: 0, scale: 0.96, y: 8 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 8 }}
               transition={{ duration: 0.16 }}
-              className="w-full max-w-md rounded-xl border border-light-outline-variant bg-light-surface-container-lowest p-gutter-lg shadow-xl flex flex-col gap-gutter-md"
+              className="w-full max-w-md rounded-sm soft-menu p-gutter-lg flex flex-col gap-gutter-md"
             >
               <div className="flex items-center justify-between">
-                <h2 className="font-headline text-title-md text-light-on-surface">Modifier le nom</h2>
-                <button type="button" onClick={() => setRenameTarget(null)} className="text-light-on-surface-variant hover:text-light-on-surface">
+                <h2 className="font-body text-[18px] leading-6 font-semibold text-light-on-surface">Modifier le nom</h2>
+                <button type="button" onClick={() => setRenameTarget(null)} className="inline-flex items-center justify-center w-8 h-8 rounded-sm text-light-on-surface-variant hover:text-light-on-surface">
                   <span className="material-symbols-outlined text-body-lg">close</span>
                 </button>
               </div>
@@ -1658,13 +1923,13 @@ function NotebooksScreen({
                     setRenameTarget(null);
                   }
                 }}
-                className="w-full px-3 py-2 rounded-DEFAULT bg-light-surface-container-low border border-light-outline-variant font-body text-body-md text-light-on-surface focus:border-light-primary focus:ring-0 focus:outline-none"
+                className="w-full px-3 py-2 rounded-sm soft-field bg-light-surface-container-lowest font-body text-[14px] leading-5 text-light-on-surface focus:border-light-primary focus:ring-0 focus:outline-none"
               />
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setRenameTarget(null)}
-                  className="px-4 py-1.5 rounded-full border border-light-outline-variant text-label-sm text-light-on-surface hover:bg-light-surface-container"
+                  className="px-4 py-1.5 rounded-sm border border-light-outline-variant/60 bg-light-surface-container-lowest text-label-sm text-light-on-surface hover:bg-light-surface-container"
                 >
                   Annuler
                 </button>
@@ -1682,7 +1947,7 @@ function NotebooksScreen({
                     }
                     setRenameTarget(null);
                   }}
-                  className="px-4 py-1.5 rounded-full bg-light-primary text-light-on-primary hover:bg-light-primary-container text-label-sm disabled:opacity-50"
+                  className="px-4 py-1.5 rounded-sm bg-light-primary text-light-on-primary hover:bg-light-primary-container text-label-sm disabled:opacity-50"
                 >
                   Enregistrer
                 </button>
@@ -1699,18 +1964,18 @@ function NotebooksScreen({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center p-gutter-lg bg-light-on-surface/20 backdrop-blur-sm"
+            className="fixed inset-0 z-50 flex items-center justify-center p-gutter-lg bg-light-on-surface/20 backdrop-blur-[3px]"
           >
             <motion.div
               initial={{ opacity: 0, scale: 0.96, y: 8 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 8 }}
               transition={{ duration: 0.16 }}
-              className="w-full max-w-md rounded-xl border border-light-outline-variant bg-light-surface-container-lowest p-gutter-lg shadow-xl flex flex-col gap-gutter-md"
+              className="w-full max-w-md rounded-sm soft-menu p-gutter-lg flex flex-col gap-gutter-md"
             >
               <div className="flex items-center justify-between">
-                <h2 className="font-headline text-title-md text-light-on-surface">Icône pour « {iconTarget.title} »</h2>
-                <button type="button" onClick={() => setIconTarget(null)} className="text-light-on-surface-variant hover:text-light-on-surface">
+                <h2 className="font-body text-[18px] leading-6 font-semibold text-light-on-surface">Icône pour « {iconTarget.title} »</h2>
+                <button type="button" onClick={() => setIconTarget(null)} className="inline-flex items-center justify-center w-8 h-8 rounded-sm text-light-on-surface-variant hover:text-light-on-surface">
                   <span className="material-symbols-outlined text-body-lg">close</span>
                 </button>
               </div>
@@ -1720,7 +1985,7 @@ function NotebooksScreen({
                     key={emoji}
                     type="button"
                     onClick={() => saveIcon(iconTarget.key, iconTarget.docId, emoji)}
-                    className="h-11 rounded-DEFAULT border border-light-outline-variant bg-light-surface-container-low hover:bg-light-surface-container text-xl flex items-center justify-center transition-colors"
+                    className="h-11 rounded-sm soft-field bg-light-surface-container-low hover:bg-light-surface-container text-xl flex items-center justify-center transition-colors"
                   >
                     {emoji}
                   </button>
@@ -1732,13 +1997,13 @@ function NotebooksScreen({
                   value={customEmoji}
                   onChange={(e) => setCustomEmoji(e.target.value)}
                   placeholder="Ou collez un emoji personnalisé…"
-                  className="flex-1 px-3 py-2 rounded-DEFAULT bg-light-surface-container-low border border-light-outline-variant font-body text-body-md text-light-on-surface focus:border-light-primary focus:ring-0 focus:outline-none"
+                  className="flex-1 px-3 py-2 rounded-sm soft-field bg-light-surface-container-lowest font-body text-[14px] leading-5 text-light-on-surface focus:border-light-primary focus:ring-0 focus:outline-none"
                 />
                 <button
                   type="button"
                   disabled={!customEmoji.trim()}
                   onClick={() => saveIcon(iconTarget.key, iconTarget.docId, customEmoji.trim())}
-                  className="px-4 py-2 rounded-full bg-light-primary text-light-on-primary text-label-sm disabled:opacity-50"
+                  className="px-4 py-2 rounded-sm bg-light-primary text-light-on-primary text-label-sm disabled:opacity-50"
                 >
                   Appliquer
                 </button>
@@ -1785,8 +2050,18 @@ function WorkspaceScreen({
 }) {
   const [question, setQuestion] = useState("");
   const [effort, setEffort] = useState<ReasoningEffort>("Équilibré");
-  const [leftOpen, setLeftOpen] = useState(true);
-  const [rightOpen, setRightOpen] = useState(true);
+  const [leftOpen, setLeftOpen] = useState(
+    () => window.localStorage.getItem("lectio_left_open") !== "0"
+  );
+  const [rightOpen, setRightOpen] = useState(
+    () => window.localStorage.getItem("lectio_right_open") !== "0"
+  );
+  useEffect(() => {
+    window.localStorage.setItem("lectio_left_open", leftOpen ? "1" : "0");
+  }, [leftOpen]);
+  useEffect(() => {
+    window.localStorage.setItem("lectio_right_open", rightOpen ? "1" : "0");
+  }, [rightOpen]);
   const [creatingWorkspace, setCreatingWorkspace] = useState(false);
   const [workspaceName, setWorkspaceName] = useState("");
   const [sessions, setSessions] = useState<Session[]>([]);
@@ -1809,6 +2084,28 @@ function WorkspaceScreen({
   );
   const isRunning = livePair !== null;
   const busy = loading || isRunning;
+  const visibleChatMessages = useMemo(
+    () => displayMessages.filter((msg) => !(msg.role === "assistant" && msg.content.trim() === "")),
+    [displayMessages]
+  );
+  const lastAssistantMessage = useMemo(
+    () => [...visibleChatMessages].reverse().find((m) => m.role === "assistant"),
+    [visibleChatMessages]
+  );
+  const [streamError, setStreamError] = useState<{ title: string; detail: string } | null>(null);
+  const [isRetrying, setIsRetrying] = useState(false);
+  const lastAttemptRef = useRef<{
+    question: string;
+    opts?: { webSearch: boolean; effort: ReasoningEffort };
+  } | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [activeSearchIndex, setActiveSearchIndex] = useState(0);
+  const [feedbackState, setFeedbackState] = useState<{
+    messageId: number | null;
+    choice: "up" | "down" | null;
+    dismissed: boolean;
+  }>({ messageId: null, choice: null, dismissed: false });
 
   const [notes, setNotes] = useState<NoteItem[]>([]);
   const [studioLoading, setStudioLoading] = useState(false);
@@ -1859,21 +2156,28 @@ function WorkspaceScreen({
     async function initWorkspace() {
       if (!activeDoc) return;
       liveRunStore.setPair(null);
+      setStreamError(null);
+      setIsRetrying(false);
+      setSearchQuery("");
+      setSearchOpen(false);
       let list = await invoke<Session[]>("list_sessions", { documentId: activeDoc.id });
+      if (cancelled) return;
       if (list.length === 0) {
         const created = await invoke<Session>("create_session", {
           documentId: activeDoc.id,
           title: `Session · ${activeDoc.title}`,
         });
+        if (cancelled) return;
         list = [created];
       }
-      if (cancelled) return;
       setSessions(list);
       setSessionId(list[0].id);
       const history = await invoke<Message[]>("get_session_messages", { sessionId: list[0].id });
-      if (!cancelled) setMessages(history);
+      if (cancelled) return;
+      setMessages(history);
       const savedNotes = await invoke<NoteItem[]>("list_notes", { documentId: activeDoc.id });
-      if (!cancelled) setNotes(savedNotes);
+      if (cancelled) return;
+      setNotes(savedNotes);
       void refreshStudioFormats();
       void refreshArtifacts();
     }
@@ -1886,6 +2190,7 @@ function WorkspaceScreen({
 
   useEffect(() => {
     if (!isTauri() || sessionId === null) return;
+    let cancelled = false;
 
     const applyFrame = (seq: number, frame: ChatStreamEvent) => {
       setActiveRun((prev) => (prev ? { ...prev, lastSeq: seq } : prev));
@@ -1913,10 +2218,15 @@ function WorkspaceScreen({
           break;
         case "error":
           console.error("Chat error:", frame.payload.message);
+          setStreamError({
+            title: "Réponse indisponible",
+            detail: frame.payload.message,
+          });
           break;
         case "done":
           setActiveRun(null);
           setLoading(false);
+          setIsRetrying(false);
           void invoke<Message[]>("get_session_messages", { sessionId })
             .then((history) => {
               setMessages(history.length > 0 ? history : []);
@@ -1941,18 +2251,25 @@ function WorkspaceScreen({
       }
     );
 
-    // Rejoue les frames manquées si un run est en cours pour cette session (rechargement).
+    // Rejoue les frames manquées uniquement si un run est réellement en cours.
+    // Le registre backend conserve les frames après `done` : un run terminé
+    // ne doit jamais être rejoué (risque de duplication du dernier message).
     void invoke<[number, ChatStreamEvent][]>("follow_run", {
       sessionId,
       after: 0,
     })
       .then(async (frames) => {
-        if (frames.length === 0) return;
+        if (cancelled) return;
+        const isRunning =
+          frames.some(([, f]) => f.type === "accepted" || f.type === "delta") &&
+          !frames.some(([, f]) => f.type === "done" || f.type === "error");
+        if (!isRunning) return;
         // Après rechargement le pair optimiste est vide : on le reconstruit depuis
         // l'historique persisté avant d'appliquer les frames rejouées.
         if (!liveRunStore.pair) {
           try {
             const history = await invoke<Message[]>("get_session_messages", { sessionId });
+            if (cancelled) return;
             const lastUser = [...history].reverse().find((m) => m.role === "user");
             const lastAssistant = [...history].reverse().find((m) => m.role === "assistant");
             if (lastUser && lastAssistant && !liveRunStore.pair) {
@@ -1962,11 +2279,15 @@ function WorkspaceScreen({
             // Les frames rejouées s'appliquent quand même à l'historique persisté.
           }
         }
-        for (const [seq, frame] of frames) applyFrame(seq, frame);
+        for (const [seq, frame] of frames) {
+          if (cancelled) return;
+          applyFrame(seq, frame);
+        }
       })
       .catch(() => undefined);
 
     return () => {
+      cancelled = true;
       void unlistenPromise.then((unlisten) => unlisten());
     };
   }, [sessionId]);
@@ -1977,10 +2298,34 @@ function WorkspaceScreen({
     retryOf?: number | null
   ) => {
     const trimmed = (textArg ?? question).trim();
-    if (!trimmed || !isTauri() || selectedIds.length === 0 || sessionId === null || busy) return;
+    if (!trimmed || !isTauri() || sessionId === null || busy) return;
+    if (selectedIds.length === 0) {
+      setStreamError({
+        title: "Aucune source sélectionnée",
+        detail: "Sélectionnez au moins un document dans le panneau Sources.",
+      });
+      return;
+    }
+    lastAttemptRef.current = {
+      question: trimmed,
+      opts: { webSearch: opts?.webSearch ?? false, effort: opts?.effort ?? effort },
+    };
+    setStreamError(null);
+    setIsRetrying(Boolean(retryOf));
     setLoading(true);
     setQuestion("");
     setActiveRun(null);
+    // Le backend supprime le tour retryé (assistant + question précédente) puis
+    // crée deux nouveaux IDs : retirer l'ancien tour de l'état local évite un
+    // affichage en double pendant que le pair optimiste est actif.
+    if (retryOf) {
+      const idx = messages.findIndex((m) => m.id === retryOf);
+      const prevUser =
+        idx > 0
+          ? [...messages.slice(0, idx)].reverse().find((m) => m.role === "user")
+          : undefined;
+      setMessages((prev) => prev.filter((m) => m.id !== retryOf && m.id !== prevUser?.id));
+    }
     const stamp = Date.now();
     liveRunStore.setPair([
       { id: -stamp, sessionId, role: "user", content: trimmed, createdAt: stamp, citations: [] },
@@ -2000,6 +2345,11 @@ function WorkspaceScreen({
       })
       .catch((err) => {
         console.error(err);
+        setStreamError({
+          title: "Envoi impossible",
+          detail: "La question n’a pas pu être transmise au moteur local.",
+        });
+        setIsRetrying(false);
         liveRunStore.setPair(null);
         setLoading(false);
       });
@@ -2007,43 +2357,72 @@ function WorkspaceScreen({
 
   const handleStop = async () => {
     if (!isTauri() || sessionId === null) return;
-    await invoke("stop_run", { sessionId }).catch(() => undefined);
+    try {
+      await invoke("stop_run", { sessionId });
+    } catch (err) {
+      setStreamError({ title: "Arrêt impossible", detail: String(err) });
+    }
   };
 
   const selectSession = async (s: Session) => {
     liveRunStore.setPair(null);
+    setStreamError(null);
+    setIsRetrying(false);
+    setSearchQuery("");
+    setSearchOpen(false);
     setSessionId(s.id);
     setChatTitle(s.title);
     if (!isTauri()) return;
-    const history = await invoke<Message[]>("get_session_messages", { sessionId: s.id });
-    setMessages(history);
+    try {
+      const history = await invoke<Message[]>("get_session_messages", { sessionId: s.id });
+      setMessages(history);
+    } catch (err) {
+      setStreamError({ title: "Historique indisponible", detail: String(err) });
+    }
   };
 
   const handleNewSession = async () => {
     if (!isTauri() || !activeDoc) return;
     liveRunStore.setPair(null);
-    const created = await invoke<Session>("create_session", {
-      documentId: activeDoc.id,
-      title: `Session ${sessions.length + 1}`,
-    });
-    setSessions((prev) => [created, ...prev]);
-    setSessionId(created.id);
-    setChatTitle(created.title);
-    setMessages([]);
+    setStreamError(null);
+    setIsRetrying(false);
+    setSearchQuery("");
+    setSearchOpen(false);
+    const nextNumber =
+      sessions.reduce((max, s) => {
+        const m = s.title.match(/^Session (\d+)$/);
+        return m ? Math.max(max, Number(m[1])) : max;
+      }, 0) + 1;
+    try {
+      const created = await invoke<Session>("create_session", {
+        documentId: activeDoc.id,
+        title: `Session ${nextNumber}`,
+      });
+      setSessions((prev) => [created, ...prev]);
+      setSessionId(created.id);
+      setChatTitle(created.title);
+      setMessages([]);
+    } catch (err) {
+      setStreamError({ title: "Création impossible", detail: String(err) });
+    }
   };
 
   const handleDeleteSession = async (id: number) => {
     if (!isTauri()) return;
-    await invoke("delete_session", { sessionId: id });
-    const remaining = sessions.filter((s) => s.id !== id);
-    setSessions(remaining);
-    if (sessionId === id) {
-      if (remaining[0]) {
-        void selectSession(remaining[0]);
-      } else {
-        setSessionId(null);
-        setMessages([]);
+    try {
+      await invoke("delete_session", { sessionId: id });
+      const remaining = sessions.filter((s) => s.id !== id);
+      setSessions(remaining);
+      if (sessionId === id) {
+        if (remaining[0]) {
+          void selectSession(remaining[0]);
+        } else {
+          setSessionId(null);
+          setMessages([]);
+        }
       }
+    } catch (err) {
+      setStreamError({ title: "Suppression impossible", detail: String(err) });
     }
   };
 
@@ -2051,30 +2430,44 @@ function WorkspaceScreen({
     setEditingTitle(false);
     const trimmed = chatTitle.trim();
     if (!trimmed || !isTauri() || sessionId === null) return;
-    await invoke("rename_session", { sessionId, title: trimmed });
-    setSessions((prev) => prev.map((s) => (s.id === sessionId ? { ...s, title: trimmed } : s)));
+    const previousTitle = sessions.find((s) => s.id === sessionId)?.title ?? chatTitle;
+    try {
+      await invoke("rename_session", { sessionId, title: trimmed });
+      setSessions((prev) => prev.map((s) => (s.id === sessionId ? { ...s, title: trimmed } : s)));
+    } catch (err) {
+      setChatTitle(previousTitle);
+      setStreamError({ title: "Renommage impossible", detail: String(err) });
+    }
   };
 
   const handleCreateNote = async () => {
     if (!isTauri() || !noteBody.trim()) return;
-    await invoke<NoteItem>("create_note", {
-      documentId: activeDoc ? activeDoc.id : null,
-      title: noteTitle.trim() || "Note de lecture",
-      content: noteBody.trim(),
-    });
-    setNoteTitle("");
-    setNoteBody("");
-    setNoteModalOpen(false);
-    const savedNotes = await invoke<NoteItem[]>("list_notes", {
-      documentId: activeDoc ? activeDoc.id : null,
-    });
-    setNotes(savedNotes);
+    try {
+      await invoke<NoteItem>("create_note", {
+        documentId: activeDoc ? activeDoc.id : null,
+        title: noteTitle.trim() || "Note de lecture",
+        content: noteBody.trim(),
+      });
+      setNoteTitle("");
+      setNoteBody("");
+      setNoteModalOpen(false);
+      const savedNotes = await invoke<NoteItem[]>("list_notes", {
+        documentId: activeDoc ? activeDoc.id : null,
+      });
+      setNotes(savedNotes);
+    } catch (err) {
+      setStudioToast(`Création impossible : ${String(err)}`);
+    }
   };
 
   const handleDeleteNote = async (noteId: number) => {
     if (!isTauri()) return;
-    await invoke("delete_note", { noteId });
-    setNotes((prev) => prev.filter((n) => n.id !== noteId));
+    try {
+      await invoke("delete_note", { noteId });
+      setNotes((prev) => prev.filter((n) => n.id !== noteId));
+    } catch (err) {
+      setStudioToast(`Suppression impossible : ${String(err)}`);
+    }
   };
 
   const refreshArtifacts = async () => {
@@ -2123,13 +2516,19 @@ function WorkspaceScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [artifacts]);
 
+  // Booléen stable : évite de détruire/recréer le timer à chaque maj de `artifacts`.
+  const hasRunningArtifacts = useMemo(
+    () => artifacts.some((a) => a.status === "pending" || a.status === "processing"),
+    [artifacts]
+  );
+
   // Polling de secours tant qu'un job tourne (l'événement Tauri fait foi en plus).
   useEffect(() => {
-    if (!artifacts.some((a) => a.status === "pending" || a.status === "processing")) return;
+    if (!hasRunningArtifacts) return;
     const timer = window.setInterval(() => void refreshArtifacts(), 2000);
     return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [artifacts]);
+  }, [hasRunningArtifacts]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -2168,20 +2567,32 @@ function WorkspaceScreen({
 
   const regenerateArtifact = async (id: number) => {
     if (!isTauri()) return;
-    await invoke<Artifact>("regenerate_artifact", { artifactId: id }).catch(() => undefined);
-    await refreshArtifacts();
+    try {
+      await invoke<Artifact>("regenerate_artifact", { artifactId: id });
+      await refreshArtifacts();
+    } catch (err) {
+      setStudioToast(`Régénération impossible : ${String(err)}`);
+    }
   };
 
   const cancelArtifact = async (id: number) => {
     if (!isTauri()) return;
-    await invoke<Artifact>("cancel_artifact", { artifactId: id }).catch(() => undefined);
-    await refreshArtifacts();
+    try {
+      await invoke<Artifact>("cancel_artifact", { artifactId: id });
+      await refreshArtifacts();
+    } catch (err) {
+      setStudioToast(`Annulation impossible : ${String(err)}`);
+    }
   };
 
   const deleteArtifact = async (id: number) => {
     if (!isTauri()) return;
-    await invoke("delete_artifact", { artifactId: id }).catch(() => undefined);
-    setArtifacts((prev) => prev.filter((a) => a.id !== id));
+    try {
+      await invoke("delete_artifact", { artifactId: id });
+      setArtifacts((prev) => prev.filter((a) => a.id !== id));
+    } catch (err) {
+      setStudioToast(`Suppression impossible : ${String(err)}`);
+    }
   };
 
   const downloadArtifact = async (id: number, role: string) => {
@@ -2224,8 +2635,8 @@ function WorkspaceScreen({
 
   const openPagePreview = async (pageNo: number, docId?: number | null) => {
     setRightOpen(true);
-    const targetDocId = docId ?? activeDoc?.id ?? selectedIds[0];
-    if (!isTauri() || !targetDocId) {
+    const targetDocId = docId ?? activeDoc?.id ?? selectedIds[0] ?? null;
+    if (targetDocId === null || !isTauri()) {
       setPreviewPage({ pageNo, src: null });
       return;
     }
@@ -2254,7 +2665,7 @@ function WorkspaceScreen({
     podcast: "podcasts",
     image: "image",
     infographic: "insights",
-    comic: "comic",
+    comic: "auto_stories",
   };
   const fallbackStudioFormats: StudioFormat[] = [
     "summary",
@@ -2279,22 +2690,172 @@ function WorkspaceScreen({
   }));
   const studioTiles = (studioFormats.length > 0 ? studioFormats : fallbackStudioFormats).map((format) => ({
     icon: studioFormatIcons[format.key] ?? "description",
-    label: format.label,
+    label: format.label ?? format.key,
     format,
     configured: format.available,
   }));
 
   const sourceCount = documents.length > 0 ? selectedIds.length : 3;
 
-  // Dernier tour assistant resté vide = génération interrompue/échouée : retry possible.
-  const lastAssistantMessage = [...messages].reverse().find((m) => m.role === "assistant");
-  const retryQuestion =
-    lastAssistantMessage && lastAssistantMessage.content.trim() === "" && !busy
-      ? messages[messages.indexOf(lastAssistantMessage) - 1]?.content
+  const mapEntries = useMemo<ConversationMapEntry[]>(
+    () =>
+      visibleChatMessages
+        .filter((msg) => msg.role === "user" && msg.content.trim().length > 0)
+        .map((msg, index) => ({
+          id: String(msg.id),
+          title: `Question ${index + 1}`,
+          preview: msg.content
+            .replace(/\[citation:\d+\]/g, "")
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 180),
+        })),
+    [visibleChatMessages]
+  );
+
+  const searchHits = useMemo<SearchHit[]>(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    if (displayMessages.length === 0) return [];
+    const total = displayMessages.length;
+    const normalize = (value: string) =>
+      value.replace(/\[citation:\d+\]/g, "").replace(/\s+/g, " ");
+    const hits: SearchHit[] = [];
+    displayMessages.forEach((msg, index) => {
+      if (!msg.content.trim()) return;
+      const haystack = msg.content.toLowerCase();
+      let from = 0;
+      let pos = haystack.indexOf(q, from);
+      while (pos !== -1) {
+        const before = normalize(msg.content.slice(Math.max(0, pos - 36), pos));
+        const after = normalize(
+          msg.content.slice(pos + q.length, pos + q.length + 44)
+        );
+        hits.push({
+          id: `${msg.id}:${pos}`,
+          before: (pos > 36 ? "…" : "") + before,
+          match: msg.content.slice(pos, pos + q.length),
+          after: after + (pos + q.length + 44 < msg.content.length ? "…" : ""),
+          position: Math.round((index / total) * 100),
+        });
+        from = pos + Math.max(1, q.length);
+        pos = haystack.indexOf(q, from);
+      }
+    });
+    return hits;
+  }, [displayMessages, searchQuery]);
+
+  const activeSearchHit =
+    searchHits.length > 0
+      ? searchHits[Math.min(activeSearchIndex, searchHits.length - 1)]
       : undefined;
+  const activeSearchMessageId = activeSearchHit?.id.split(":")[0];
+  const isEmptyConversation = visibleChatMessages.length === 0 && !busy;
+  const chatError = !busy
+    ? streamError ??
+      (lastAssistantMessage && lastAssistantMessage.content.trim() === ""
+        ? {
+            title: "Réponse interrompue",
+            detail: "La génération s’est arrêtée avant de produire une réponse.",
+          }
+        : null)
+    : null;
+  const feedbackTarget =
+    !busy && lastAssistantMessage && lastAssistantMessage.content.trim().length > 0
+      ? lastAssistantMessage
+      : undefined;
+  const feedbackTargetId = feedbackTarget?.id ?? null;
+
+  useEffect(() => {
+    if (!searchOpen || !activeSearchMessageId) return;
+    const node = document.getElementById(`chat-msg-${activeSearchMessageId}`);
+    node?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [searchOpen, searchQuery, activeSearchIndex, activeSearchMessageId]);
+
+  useEffect(() => {
+    if (feedbackTargetId === null) {
+      setFeedbackState({ messageId: null, choice: null, dismissed: false });
+      return;
+    }
+    let stored: "up" | "down" | null = null;
+    try {
+      const raw = window.localStorage.getItem(`lectio_feedback_${feedbackTargetId}`);
+      if (raw === "up" || raw === "down") stored = raw;
+    } catch {
+      stored = null;
+    }
+    setFeedbackState({ messageId: feedbackTargetId, choice: stored, dismissed: false });
+  }, [feedbackTargetId]);
+
+  const saveFeedback = (choice: "up" | "down") => {
+    if (feedbackTargetId === null) return;
+    try {
+      window.localStorage.setItem(`lectio_feedback_${feedbackTargetId}`, choice);
+    } catch {
+      // Le retour reste affiché localement même si le stockage est indisponible.
+    }
+    setFeedbackState((prev) => ({ ...prev, choice }));
+  };
+
+  const stepSearch = (delta: number) => {
+    if (searchHits.length === 0) return;
+    setActiveSearchIndex((index) => {
+      const current = Math.min(index, searchHits.length - 1);
+      return (current + delta + searchHits.length) % searchHits.length;
+    });
+  };
+
+  const retryLastTurn = () => {
+    if (lastAssistantMessage && lastAssistantMessage.id > 0) {
+      const index = displayMessages.findIndex((m) => m.id === lastAssistantMessage.id);
+      const previous = index > 0 ? displayMessages[index - 1] : undefined;
+      if (previous?.role === "user") {
+        lastAttemptRef.current = { question: previous.content, opts: undefined };
+        void handleSend(previous.content, undefined, lastAssistantMessage.id);
+        return;
+      }
+    }
+    const attempt = lastAttemptRef.current;
+    if (attempt) void handleSend(attempt.question, attempt.opts);
+  };
+
+  const composer = (
+    <PromptInputBox
+      value={question}
+      onValueChange={setQuestion}
+      onSend={(msg, opts) => void handleSend(msg, opts)}
+      onStop={() => void handleStop()}
+      isLoading={busy && sessionId !== null}
+      chatModel={chatModel}
+      availableModels={availableModels}
+      onModelChange={onModelChange}
+      effort={effort}
+      onEffortChange={setEffort}
+      activeSourcesCount={sourceCount}
+    />
+  );
+
+  const feedbackFooter =
+    feedbackTarget && feedbackState.messageId === feedbackTarget.id && !feedbackState.dismissed ? (
+      <div className="w-full max-w-md mx-auto">
+        {feedbackState.choice ? (
+          <p className="text-center font-body text-[12px] leading-5 text-light-on-surface-variant">
+            Merci pour votre retour.
+          </p>
+        ) : (
+          <FeedbackBar
+            title="Cette réponse vous a-t-elle été utile ?"
+            icon={<MessageSquareText className="w-4 h-4 text-light-primary" aria-hidden="true" />}
+            onHelpful={() => saveFeedback("up")}
+            onNotHelpful={() => saveFeedback("down")}
+            onClose={() => setFeedbackState((prev) => ({ ...prev, dismissed: true }))}
+          />
+        )}
+      </div>
+    ) : undefined;
 
   return (
-    <div className="relative min-h-screen w-full overflow-hidden flex flex-col shader-fallback-sage-subtle">
+    <div className="relative h-screen w-full overflow-hidden flex flex-col shader-fallback-sage-subtle">
       <SageShaderBg />
       <div
         aria-hidden="true"
@@ -2312,14 +2873,14 @@ function WorkspaceScreen({
             type="button"
             onClick={() => setLeftOpen((v) => !v)}
             aria-label="Afficher ou masquer la barre latérale"
-            className="inline-flex items-center justify-center w-9 h-9 rounded-DEFAULT text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change"
+            className="inline-flex items-center justify-center w-9 h-9 rounded-sm text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change"
           >
             <span className="material-symbols-outlined text-body-md" aria-hidden="true">dock_to_right</span>
           </button>
           <button
             type="button"
             onClick={goHome}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-DEFAULT text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface font-label text-label-sm transition-colors duration-state-change ease-state-change"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface font-label text-label-sm transition-colors duration-state-change ease-state-change"
           >
             <span className="material-symbols-outlined text-body-md" aria-hidden="true">arrow_back</span>
             <span>Mes notebooks</span>
@@ -2330,7 +2891,7 @@ function WorkspaceScreen({
           <button
             type="button"
             aria-label="Mises à jour locales"
-            className="inline-flex items-center justify-center w-9 h-9 rounded-DEFAULT text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change"
+            className="inline-flex items-center justify-center w-9 h-9 rounded-sm text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change"
           >
             <span className="material-symbols-outlined text-body-md" aria-hidden="true">arrow_circle_up</span>
           </button>
@@ -2338,7 +2899,7 @@ function WorkspaceScreen({
             type="button"
             onClick={() => setRightOpen((v) => !v)}
             aria-label="Afficher ou masquer le panneau Studio"
-            className="inline-flex items-center justify-center w-9 h-9 rounded-DEFAULT text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change"
+            className="inline-flex items-center justify-center w-9 h-9 rounded-sm text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change"
           >
             <span className="material-symbols-outlined text-body-md" aria-hidden="true">dock_to_left</span>
           </button>
@@ -2346,7 +2907,7 @@ function WorkspaceScreen({
       </header>
 
       {/* Main 3-Column Desktop Workspace */}
-      <div className="relative z-10 flex-1 flex min-w-0">
+      <div className="relative z-10 flex-1 min-h-0 flex min-w-0 overflow-hidden">
         {/* 1. Left Sidebar: Sources Panel */}
         <AnimatePresence initial={false}>
           {leftOpen && (
@@ -2357,9 +2918,10 @@ function WorkspaceScreen({
               exit={{ width: 0, opacity: 0, x: -16 }}
               transition={{ duration: 0.22, ease: [0.2, 0, 0, 1] }}
               aria-label="Sources du notebook"
-              className="shrink-0 overflow-hidden bg-light-surface-container-low/75 backdrop-blur-sm border-r border-light-outline-variant flex flex-col justify-between"
+              className="shrink-0 h-full min-h-0 overflow-hidden bg-light-surface-container-low/75 backdrop-blur-sm border-r soft-divider-r flex flex-col"
             >
-            <div className="flex flex-col">
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+              <div className="shrink-0">
               <div className="px-gutter-md py-gutter-sm border-b border-light-outline-variant flex items-center justify-between">
                 <h2 className="font-headline text-title-md text-light-on-surface">Sources</h2>
               </div>
@@ -2373,7 +2935,7 @@ function WorkspaceScreen({
                     id="workspace-select"
                     value={activeWorkspaceId}
                     onChange={(e) => onWorkspaceChange(Number(e.target.value))}
-                    className="flex-1 min-w-0 px-2 py-1.5 rounded-DEFAULT bg-light-surface-container-lowest border border-light-outline-variant font-body text-body-md text-light-on-surface"
+                    className="flex-1 min-w-0 px-2 py-1.5 rounded-sm bg-light-surface-container-lowest border border-light-outline-variant font-body text-body-md text-light-on-surface"
                   >
                     {workspaces.map((workspace) => (
                       <option key={workspace.id} value={workspace.id}>
@@ -2385,7 +2947,7 @@ function WorkspaceScreen({
                     type="button"
                     aria-label="Créer un espace de travail"
                     onClick={() => setCreatingWorkspace((v) => !v)}
-                    className="inline-flex items-center justify-center w-8 h-8 rounded-DEFAULT border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container transition-colors"
+                    className="inline-flex items-center justify-center w-8 h-8 rounded-sm border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container transition-colors"
                   >
                     <span className="material-symbols-outlined text-body-md" aria-hidden="true">add</span>
                   </button>
@@ -2407,11 +2969,11 @@ function WorkspaceScreen({
                       value={workspaceName}
                       onChange={(e) => setWorkspaceName(e.target.value)}
                       placeholder="Nom du workspace"
-                      className="flex-1 min-w-0 px-2 py-1 rounded-DEFAULT bg-light-surface-container-lowest border border-light-outline-variant font-body text-body-sm text-light-on-surface"
+                      className="flex-1 min-w-0 px-2 py-1 rounded-sm bg-light-surface-container-lowest border border-light-outline-variant font-body text-body-sm text-light-on-surface"
                     />
                     <button
                       type="submit"
-                      className="px-2.5 py-1 rounded-DEFAULT bg-light-primary text-light-on-primary font-label text-label-sm"
+                      className="px-2.5 py-1 rounded-sm bg-light-primary text-light-on-primary font-label text-label-sm"
                     >
                       Créer
                     </button>
@@ -2441,7 +3003,7 @@ function WorkspaceScreen({
               
 
               <div className="px-gutter-md pt-gutter-md pb-gutter-xs flex items-center justify-between">
-                <button type="button" aria-label="Filtrer les sources" className="inline-flex items-center justify-center w-8 h-8 rounded-DEFAULT text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change">
+                <button type="button" aria-label="Filtrer les sources" className="inline-flex items-center justify-center w-8 h-8 rounded-sm text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change">
                   <span className="material-symbols-outlined text-body-md" aria-hidden="true">sort</span>
                 </button>
                 <label className="inline-flex items-center gap-gutter-sm cursor-pointer select-none">
@@ -2457,11 +3019,11 @@ function WorkspaceScreen({
                 </label>
               </div>
 
-              <ul className="px-gutter-sm py-gutter-xs flex flex-col gap-0.5" aria-label="Liste des sources importées">
+              <ul className="px-gutter-sm py-gutter-xs flex flex-col gap-0.5 max-h-48 overflow-y-auto workspace-scroll" aria-label="Liste des sources importées">
                 {documents.length > 0 ? (
                   documents.map((doc) => (
                     <li key={doc.id}>
-                      <label className="flex items-center justify-between gap-gutter-sm px-gutter-sm py-2 rounded-DEFAULT hover:bg-light-surface-container cursor-pointer transition-colors duration-state-change ease-state-change">
+                      <label className="flex items-center justify-between gap-gutter-sm px-gutter-sm py-2 rounded-sm hover:bg-light-surface-container cursor-pointer transition-colors duration-state-change ease-state-change">
                         <span className="flex items-center gap-gutter-sm min-w-0">
                           <span className="material-symbols-outlined text-body-lg text-light-on-surface shrink-0" aria-hidden="true">picture_as_pdf</span>
                           <span className="font-body text-body-md text-light-on-surface truncate">{doc.title}</span>
@@ -2482,7 +3044,7 @@ function WorkspaceScreen({
                 ) : (
                   <>
                     <li>
-                      <label className="flex items-center justify-between gap-gutter-sm px-gutter-sm py-2 rounded-DEFAULT hover:bg-light-surface-container cursor-pointer">
+                      <label className="flex items-center justify-between gap-gutter-sm px-gutter-sm py-2 rounded-sm hover:bg-light-surface-container cursor-pointer">
                         <span className="flex items-center gap-gutter-sm min-w-0">
                           <span className="material-symbols-outlined text-body-lg text-light-on-surface shrink-0">picture_as_pdf</span>
                           <span className="font-body text-body-md text-light-on-surface truncate">Structures_Arbres_Graphes.pdf</span>
@@ -2491,7 +3053,7 @@ function WorkspaceScreen({
                       </label>
                     </li>
                     <li>
-                      <label className="flex items-center justify-between gap-gutter-sm px-gutter-sm py-2 rounded-DEFAULT hover:bg-light-surface-container cursor-pointer">
+                      <label className="flex items-center justify-between gap-gutter-sm px-gutter-sm py-2 rounded-sm hover:bg-light-surface-container cursor-pointer">
                         <span className="flex items-center gap-gutter-sm min-w-0">
                           <span className="material-symbols-outlined text-body-lg text-light-on-surface shrink-0">picture_as_pdf</span>
                           <span className="font-body text-body-md text-light-on-surface truncate">Cours_Algorithmique_L2.pdf</span>
@@ -2500,7 +3062,7 @@ function WorkspaceScreen({
                       </label>
                     </li>
                     <li>
-                      <label className="flex items-center justify-between gap-gutter-sm px-gutter-sm py-2 rounded-DEFAULT hover:bg-light-surface-container cursor-pointer">
+                      <label className="flex items-center justify-between gap-gutter-sm px-gutter-sm py-2 rounded-sm hover:bg-light-surface-container cursor-pointer">
                         <span className="flex items-center gap-gutter-sm min-w-0">
                           <span className="material-symbols-outlined text-body-lg text-light-on-surface shrink-0">slideshow</span>
                           <span className="font-body text-body-md text-light-on-surface truncate">soutenance_cours.pptx</span>
@@ -2511,9 +3073,10 @@ function WorkspaceScreen({
                   </>
                 )}
               </ul>
+              </div>
 
-              <div className="mt-gutter-md border-t border-light-outline-variant flex flex-col">
-                <div className="px-gutter-md pt-gutter-md pb-gutter-xs flex items-center justify-between gap-gutter-sm">
+              <div className="mt-gutter-sm border-t border-light-outline-variant flex-1 min-h-0 flex flex-col overflow-hidden">
+                <div className="shrink-0 px-gutter-md pt-gutter-md pb-gutter-xs flex items-center justify-between gap-gutter-sm">
                   <span className="font-label text-label-sm text-light-on-surface-variant">Chats</span>
                   <button
                     type="button"
@@ -2525,14 +3088,14 @@ function WorkspaceScreen({
                   </button>
                 </div>
 
-                <ul className="px-gutter-sm py-gutter-xs flex flex-col gap-0.5" aria-label="Historique des chats">
+                <ul className="flex-1 min-h-0 overflow-y-auto workspace-scroll px-gutter-sm py-gutter-xs flex flex-col gap-0.5" aria-label="Historique des chats">
                   {sessions.length > 0 ? (
                     sessions.map((s) => (
                       <li key={s.id} className="group flex items-center gap-1">
                         <button
                           type="button"
                           onClick={() => void selectSession(s)}
-                          className={`flex-1 min-w-0 flex items-center gap-gutter-sm px-gutter-sm py-2 rounded-DEFAULT transition-colors duration-state-change ease-state-change ${
+                          className={`flex-1 min-w-0 flex items-center gap-gutter-sm px-gutter-sm py-2 rounded-sm transition-colors duration-state-change ease-state-change ${
                             s.id === sessionId
                               ? "bg-light-surface-container text-light-on-surface"
                               : "text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface"
@@ -2546,7 +3109,7 @@ function WorkspaceScreen({
                             type="button"
                             aria-label="Supprimer le chat"
                             onClick={() => void handleDeleteSession(s.id)}
-                            className="opacity-0 group-hover:opacity-100 p-1 rounded-DEFAULT text-light-on-surface-variant hover:text-light-error transition-opacity"
+                            className="opacity-0 group-hover:opacity-100 p-1 rounded-sm text-light-on-surface-variant hover:text-light-error transition-opacity"
                           >
                             <span className="material-symbols-outlined text-[16px]">close</span>
                           </button>
@@ -2556,19 +3119,19 @@ function WorkspaceScreen({
                   ) : (
                     <>
                       <li>
-                        <button type="button" className="w-full flex items-center gap-gutter-sm px-gutter-sm py-2 rounded-DEFAULT bg-light-surface-container text-light-on-surface">
+                        <button type="button" className="w-full flex items-center gap-gutter-sm px-gutter-sm py-2 rounded-sm bg-light-surface-container text-light-on-surface">
                           <MessageSquareText className="w-4 h-4 shrink-0" aria-hidden="true" />
                           <span className="font-body text-body-md truncate">Salut</span>
                         </button>
                       </li>
                       <li>
-                        <button type="button" className="w-full flex items-center gap-gutter-sm px-gutter-sm py-2 rounded-DEFAULT text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface">
+                        <button type="button" className="w-full flex items-center gap-gutter-sm px-gutter-sm py-2 rounded-sm text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface">
                           <MessageSquareText className="w-4 h-4 shrink-0" aria-hidden="true" />
                           <span className="font-body text-body-md truncate">Complexité des arbres AVL</span>
                         </button>
                       </li>
                       <li>
-                        <button type="button" className="w-full flex items-center gap-gutter-sm px-gutter-sm py-2 rounded-DEFAULT text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface">
+                        <button type="button" className="w-full flex items-center gap-gutter-sm px-gutter-sm py-2 rounded-sm text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface">
                           <MessageSquareText className="w-4 h-4 shrink-0" aria-hidden="true" />
                           <span className="font-body text-body-md truncate">Correction TD — Graphes orientés</span>
                         </button>
@@ -2579,11 +3142,11 @@ function WorkspaceScreen({
               </div>
             </div>
 
-            <div className="px-gutter-md py-gutter-sm border-t border-light-outline-variant flex items-center justify-between">
+            <div className="shrink-0 px-gutter-md py-gutter-sm border-t soft-divider-t flex items-center justify-between">
               <button
                 type="button"
                 onClick={() => openSettings("general")}
-                className="inline-flex items-center gap-gutter-xs px-gutter-sm py-1.5 rounded-DEFAULT text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change"
+                className="inline-flex items-center gap-gutter-xs px-gutter-sm py-1.5 rounded-sm text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change"
               >
                 <span className="material-symbols-outlined text-body-lg" aria-hidden="true">settings</span>
                 <span className="font-label text-label-sm">Paramètres</span>
@@ -2594,8 +3157,8 @@ function WorkspaceScreen({
         </AnimatePresence>
 
         {/* 2. Center Main Chat Pane */}
-        <main className="flex-1 min-w-0 bg-light-surface-container-lowest/85 backdrop-blur-sm flex flex-col justify-between">
-          <div className="px-gutter-lg pt-gutter-md pb-gutter-sm flex items-center justify-between gap-gutter-md">
+        <main className="flex-1 min-w-0 min-h-0 overflow-hidden bg-light-surface-container-lowest/85 backdrop-blur-sm flex flex-col">
+          <div className="shrink-0 px-gutter-lg pt-gutter-md pb-gutter-sm flex items-center justify-between gap-gutter-md">
             {editingTitle ? (
               <input
                 autoFocus
@@ -2608,52 +3171,116 @@ function WorkspaceScreen({
                     void commitTitleRename();
                   }
                 }}
-                className="px-2.5 py-1 rounded-DEFAULT bg-light-surface-container-low border border-light-primary font-label text-label-lg text-light-on-surface focus:ring-0 focus:outline-none min-w-[260px]"
+                className="px-2.5 py-1 rounded-sm soft-field bg-light-surface-container-lowest border-light-primary font-label text-label-lg text-light-on-surface focus:ring-0 focus:outline-none min-w-[260px]"
               />
             ) : (
               <button
                 type="button"
                 onClick={() => setEditingTitle(true)}
                 title="Cliquer pour modifier le titre"
-                className="inline-flex items-center gap-gutter-xs px-2 py-1 -ml-2 rounded-DEFAULT text-light-on-surface hover:bg-light-surface-container hover:text-light-primary transition-colors duration-state-change ease-state-change"
+                className="inline-flex items-center gap-gutter-xs px-2 py-1 -ml-2 rounded-sm text-light-on-surface hover:bg-light-surface-container hover:text-light-primary transition-colors duration-state-change ease-state-change"
               >
                 <span className="font-label text-label-lg">{chatTitle}</span>
                 <span className="material-symbols-outlined text-[16px] text-light-on-surface-variant" aria-hidden="true">edit</span>
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => setSearchOpen((value) => !value)}
+              aria-label={searchOpen ? "Fermer la recherche dans la conversation" : "Rechercher dans la conversation"}
+              aria-pressed={searchOpen}
+              className={`inline-flex items-center justify-center w-8 h-8 rounded-sm border transition-colors ${
+                searchOpen
+                  ? "border-light-primary/40 bg-light-primary/10 text-light-primary"
+                  : "border-transparent text-light-on-surface-variant hover:border-light-outline-variant/50 hover:bg-light-surface-container hover:text-light-on-surface"
+              }`}
+            >
+              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">search</span>
+            </button>
           </div>
 
-          <ChatViewport
-            messages={displayMessages}
-            loading={busy}
-            livePair={livePair}
-            documentTitle={activeDoc?.title ?? "Document"}
-            onOpen={(pageNo, documentId, chunkId) =>
-              chunkId
-                ? void openCitationPanel(chunkId, pageNo, documentId)
-                : void openPagePreview(pageNo, documentId)
-            }
-            retryQuestion={retryQuestion}
-            lastAssistantMessage={lastAssistantMessage}
-            onRetry={(q, assistantId) => void handleSend(q, undefined, assistantId)}
-          />
+          {searchOpen && (
+            <div className="px-gutter-lg pb-gutter-sm">
+              <ConversationSearch
+                className="max-w-md"
+                query={searchQuery}
+                hits={searchHits}
+                activeIndex={
+                  searchHits.length > 0
+                    ? Math.min(activeSearchIndex, searchHits.length - 1)
+                    : 0
+                }
+                onQueryChange={(value) => {
+                  setSearchQuery(value);
+                  setActiveSearchIndex(0);
+                }}
+                onStep={stepSearch}
+              />
+            </div>
+          )}
 
-          {/* Bottom Question Composer (PromptInputBox) */}
-          <div className="px-gutter-xl pb-gutter-md pt-gutter-sm max-w-4xl w-full mx-auto relative">
-            <PromptInputBox
-              value={question}
-              onValueChange={setQuestion}
-              onSend={(msg, opts) => void handleSend(msg, opts)}
-              onStop={() => void handleStop()}
-              isLoading={busy}
-              chatModel={chatModel}
-              availableModels={availableModels}
-              onModelChange={onModelChange}
-              effort={effort}
-              onEffortChange={setEffort}
-              activeSourcesCount={sourceCount}
-            />
-          </div>
+          {isEmptyConversation ? (
+            <div className="flex-1 min-h-0 overflow-y-auto flex flex-col items-center justify-center px-gutter-lg py-gutter-xl">
+              <div className="w-full max-w-2xl flex flex-col items-center">
+                <EmptyState className="w-full max-w-2xl">
+                  <EmptyStateGreeting>
+                    {activeDoc
+                      ? `Que voulez-vous comprendre dans « ${activeDoc.title} » ?`
+                      : "Que voulez-vous explorer aujourd’hui ?"}
+                  </EmptyStateGreeting>
+                  <p className="font-body text-body-md text-light-on-surface-variant text-center max-w-md text-pretty">
+                    Posez une question sur vos sources, ou choisissez une piste ci-dessous.
+                  </p>
+                  <EmptyStateSuggestions>
+                    {CHAT_SUGGESTIONS.map((suggestion, index) => (
+                      <EmptyStateSuggestion
+                        key={suggestion}
+                        index={index}
+                        onClick={() => setQuestion(suggestion)}
+                      >
+                        {suggestion}
+                      </EmptyStateSuggestion>
+                    ))}
+                  </EmptyStateSuggestions>
+                  {chatError && (
+                    <ErrorState
+                      title={chatError.title}
+                      detail={chatError.detail}
+                      retrying={isRetrying && busy}
+                      onRetry={retryLastTurn}
+                    />
+                  )}
+                  <div className="w-full mt-gutter-sm">{composer}</div>
+                </EmptyState>
+              </div>
+            </div>
+          ) : (
+            <>
+              <ChatViewport
+                messages={displayMessages}
+                loading={busy}
+                livePair={livePair}
+                documentTitle={activeDoc?.title ?? "Document"}
+                onOpen={(pageNo, documentId, chunkId) =>
+                  chunkId
+                    ? void openCitationPanel(chunkId, pageNo, documentId)
+                    : void openPagePreview(pageNo, documentId)
+                }
+                error={chatError}
+                retrying={isRetrying && busy}
+                onRetry={retryLastTurn}
+                searchQuery={searchOpen ? searchQuery.trim() : undefined}
+                activeSearchMessageId={activeSearchMessageId}
+                mapEntries={mapEntries}
+                footer={feedbackFooter}
+              />
+
+              {/* Bottom Question Composer (PromptInputBox) */}
+              <div className="shrink-0 px-gutter-xl pb-gutter-md pt-gutter-sm max-w-3xl w-full mx-auto relative">
+                {composer}
+              </div>
+            </>
+          )}
         </main>
 
         {/* 3. Right Panel: Studio & Visual Preview */}
@@ -2666,12 +3293,12 @@ function WorkspaceScreen({
               exit={{ width: 0, opacity: 0, x: 16 }}
               transition={{ duration: 0.22, ease: [0.2, 0, 0, 1] }}
               aria-label="Studio et aperçu des sources"
-              className="shrink-0 overflow-hidden bg-light-surface-container-low/75 backdrop-blur-sm border-l border-light-outline-variant flex flex-col"
+              className="shrink-0 h-full min-h-0 overflow-hidden bg-light-surface-container-low/75 backdrop-blur-sm border-l soft-divider-l flex flex-col"
             >
               {previewPage ? (
-                <div className="flex-1 flex flex-col justify-between overflow-hidden">
+                <div className="flex-1 min-h-0 flex flex-col justify-between overflow-hidden">
                   <div className="flex flex-col flex-1 min-h-0">
-                    <div className="px-gutter-md py-gutter-sm border-b border-light-outline-variant flex items-center justify-between gap-gutter-sm">
+                    <div className="px-gutter-md py-gutter-sm border-b soft-divider-b flex items-center justify-between gap-gutter-sm">
                       <h2 className="font-headline text-title-md text-light-on-surface truncate">Aperçu de la page citée</h2>
                       <button
                         type="button"
@@ -2682,7 +3309,7 @@ function WorkspaceScreen({
                         <span>Retour</span>
                       </button>
                     </div>
-                    <div className="px-gutter-md py-gutter-xs border-b border-light-outline-variant flex items-center justify-between gap-gutter-sm">
+                    <div className="px-gutter-md py-gutter-xs border-b soft-divider-b flex items-center justify-between gap-gutter-sm">
                       <div className="min-w-0 flex flex-col">
                         <span className="font-label text-label-sm text-light-on-surface truncate">
                           {activeDoc?.title ?? "Structures_Arbres_Graphes.pdf"}
@@ -2694,9 +3321,9 @@ function WorkspaceScreen({
                     </div>
                     <div className="p-gutter-md overflow-y-auto flex-1">
                       {previewPage.src ? (
-                        <img src={previewPage.src} alt={`Page ${previewPage.pageNo}`} className="w-full rounded-DEFAULT border border-light-outline-variant" />
+                        <img src={previewPage.src} alt={`Page ${previewPage.pageNo}`} className="w-full rounded-sm border border-light-outline-variant" />
                       ) : (
-                        <div className="p-gutter-lg rounded-DEFAULT bg-light-surface-container-lowest border border-light-outline-variant text-center text-body-md text-light-on-surface-variant">
+                        <div className="p-gutter-lg rounded-sm bg-light-surface-container-lowest border border-light-outline-variant text-center text-body-md text-light-on-surface-variant">
                           Aperçu PDF de la page {previewPage.pageNo} (disponible dans l’application Tauri avec Pdfium).
                         </div>
                       )}
@@ -2704,10 +3331,12 @@ function WorkspaceScreen({
                   </div>
                 </div>
               ) : (
-                <div className="flex-1 flex flex-col overflow-y-auto">
-                  <div className="px-gutter-md pt-gutter-md pb-gutter-sm">
-                    <h2 className="font-headline text-title-md text-light-on-surface">Studio</h2>
-                  </div>
+                <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+                  {/* Studio : en-tête et outils, fixés en haut (pas de scroll propre) */}
+                  <div className="shrink-0">
+                    <div className="px-gutter-md pt-gutter-md pb-gutter-sm">
+                      <h2 className="font-headline text-title-md text-light-on-surface">Studio</h2>
+                    </div>
 
                   <div className="px-gutter-md grid grid-cols-3 gap-gutter-sm">
                     {studioTiles.map((tile) => (
@@ -2727,7 +3356,7 @@ function WorkspaceScreen({
                         title={tile.format.unavailableReason ?? tile.label}
                         aria-disabled={!tile.configured || undefined}
                         style={!tile.configured ? { opacity: 0.5 } : undefined}
-                        className="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-DEFAULT bg-light-surface-container-lowest border border-light-outline-variant hover:bg-light-surface-container transition-colors duration-state-change ease-state-change"
+                        className="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-sm soft-field bg-light-surface-container-lowest hover:bg-[#F3E9DF] dark:hover:bg-[#31403A] hover:border-light-primary/35 transition-colors duration-state-change ease-state-change"
                       >
                         <span className="material-symbols-outlined text-body-lg text-light-on-surface" aria-hidden="true">{tile.icon}</span>
                         <span className="font-label text-label-sm text-light-on-surface">{tile.label}</span>
@@ -2741,7 +3370,7 @@ function WorkspaceScreen({
                         initial={{ opacity: 0, y: -4 }}
                         animate={{ opacity: 1, y: 0 }}
                         exit={{ opacity: 0, y: -4 }}
-                        className="mx-gutter-md mt-gutter-sm p-2.5 rounded-DEFAULT border border-light-outline-variant bg-light-surface-container-lowest flex items-center justify-between gap-2"
+                        className="mx-gutter-md mt-gutter-sm p-2.5 rounded-sm soft-field bg-light-surface-container-lowest flex items-center justify-between gap-2"
                       >
                         <span className="font-body text-label-sm text-light-on-surface-variant">
                           « {studioAlert.label} » nécessite une configuration locale.
@@ -2761,89 +3390,34 @@ function WorkspaceScreen({
                     )}
                   </AnimatePresence>
 
-                  {studioComposer && (
-                    <div className="mx-gutter-md mt-gutter-sm p-gutter-sm rounded-DEFAULT border border-light-primary/40 bg-light-surface-container-lowest flex flex-col gap-gutter-sm">
-                      <div className="flex items-center justify-between">
-                        <span className="font-label text-label-lg text-light-on-surface">
-                          {studioComposer.label}
-                        </span>
-                        <button
-                          type="button"
-                          aria-label="Fermer le compositeur Studio"
-                          onClick={() => setStudioComposer(null)}
-                          className="text-light-on-surface-variant hover:text-light-on-surface"
-                        >
-                          <span className="material-symbols-outlined text-[16px]">close</span>
-                        </button>
-                      </div>
-                      <div>
-                        <p className="font-label text-label-sm text-light-on-surface mb-1">
-                          Sources ({selectedIds.length} sélectionnée{selectedIds.length > 1 ? "s" : ""})
-                        </p>
-                        <div className="flex flex-col gap-1 max-h-32 overflow-y-auto">
-                          {documents.map((doc) => (
-                            <label key={doc.id} className="flex items-center gap-2 text-body-md text-light-on-surface cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={selectedIds.includes(doc.id)}
-                                onChange={() =>
-                                  setSelectedIds((prev) =>
-                                    prev.includes(doc.id) ? prev.filter((x) => x !== doc.id) : [...prev, doc.id]
-                                  )
-                                }
-                                className="rounded-sm border-light-outline text-light-primary focus:ring-light-primary"
-                              />
-                              <span className="truncate">{doc.title}</span>
-                            </label>
-                          ))}
-                        </div>
-                      </div>
-                      <input
-                        type="text"
-                        value={studioPrompt}
-                        onChange={(e) => setStudioPrompt(e.target.value)}
-                        placeholder="Prompt (optionnel) — ex. insister sur les risques"
-                        className="w-full px-3 py-2 rounded-DEFAULT bg-light-surface-container-low border border-light-outline-variant font-body text-body-md text-light-on-surface focus:border-light-primary focus:ring-0 focus:outline-none"
-                      />
-                      <input
-                        type="text"
-                        value={studioOption}
-                        onChange={(e) => setStudioOption(e.target.value)}
-                        placeholder="Option du format (optionnel)"
-                        className="w-full px-3 py-2 rounded-DEFAULT bg-light-surface-container-low border border-light-outline-variant font-body text-body-md text-light-on-surface focus:border-light-primary focus:ring-0 focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        disabled={selectedIds.length === 0 || studioLoading}
-                        onClick={() => void createStudioJob()}
-                        className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm disabled:opacity-50 hover:bg-light-primary-container transition-colors"
-                      >
-                        <span className="material-symbols-outlined text-body-md">auto_awesome</span>
-                        {studioLoading ? "Mise en file…" : "Générer"}
-                      </button>
-                    </div>
-                  )}
-
                   {studioToast && (
-                    <div className="mx-gutter-md mt-gutter-sm px-3 py-2 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm text-center">
+                    <div className="mx-gutter-md mt-gutter-sm px-3 py-2 rounded-sm soft-field bg-light-primary text-light-on-primary font-label text-label-sm text-center">
                       {studioToast}
                     </div>
                   )}
-
-                  {/* Séparateur visuel net entre les outils Studio et les Artefacts */}
-                  <div className="mt-gutter-lg mx-gutter-md pt-gutter-md border-t border-dashed border-light-outline-variant pb-gutter-sm">
-                    <h3 className="font-label text-label-lg text-light-on-surface">Artefacts</h3>
                   </div>
+                  {/* Fermeture du conteneur Studio shrink-0 */}
+
+                  {/* Artefacts : propre barre de défilement indépendante */}
+                  <div className="flex-1 min-h-0 workspace-scroll overflow-y-auto px-gutter-md pb-gutter-md flex flex-col gap-gutter-sm">
+                    <div className="mt-gutter-lg mx-gutter-md pt-gutter-md border-t border-dashed border-light-outline-variant pb-gutter-sm">
+                      <h3 className="font-label text-label-lg text-light-on-surface">Artefacts</h3>
+                    </div>
 
                   {artifacts.length > 0 && (
                     <div className="px-gutter-md pb-gutter-md flex flex-col gap-gutter-sm">
                       {artifacts.map((artifact) => (
-                        <div key={artifact.id} className="p-gutter-sm rounded-DEFAULT bg-light-surface-container-lowest border border-light-outline-variant">
+                        <div key={artifact.id} className="p-gutter-sm rounded-sm soft-card">
                           <div className="flex items-center justify-between gap-2 mb-1">
-                            <span className="font-label text-label-sm text-light-on-surface font-semibold truncate">
-                              {artifact.title}
-                              {artifact.generation > 1 ? ` · v${artifact.generation}` : ""}
-                            </span>
+                            <div className="flex items-center gap-2 min-w-0">
+                              {(artifact.status === "pending" || artifact.status === "processing") && (
+                                <Loader variant="classic" size="sm" className="shrink-0" />
+                              )}
+                              <span className="font-label text-label-sm text-light-on-surface font-semibold truncate">
+                                {artifact.title}
+                                {artifact.generation > 1 ? ` · v${artifact.generation}` : ""}
+                              </span>
+                            </div>
                             <span className="font-mono text-mono-xs text-light-on-surface-variant shrink-0">
                               {artifact.status}
                             </span>
@@ -2862,7 +3436,7 @@ function WorkspaceScreen({
                                 title={artifact.title}
                                 sandbox=""
                                 srcDoc={artifact.content}
-                                className="w-full h-64 rounded-DEFAULT border border-light-outline-variant bg-white"
+                                className="w-full h-64 rounded-sm border border-light-outline-variant bg-white"
                               />
                             ) : (
                               <StudioArtifactView
@@ -2928,7 +3502,7 @@ function WorkspaceScreen({
                   ) : notes.length > 0 ? (
                     <div className="px-gutter-md pb-gutter-lg flex flex-col gap-gutter-sm">
                       {notes.map((n) => (
-                        <div key={n.id} className="p-gutter-sm rounded-DEFAULT bg-light-surface-container-lowest border border-light-outline-variant">
+                        <div key={n.id} className="p-gutter-sm rounded-sm soft-card">
                           <div className="flex items-center justify-between gap-2 mb-2">
                             <span className="font-label text-label-sm text-light-on-surface font-semibold">{n.title}</span>
                             <button
@@ -2950,7 +3524,7 @@ function WorkspaceScreen({
                     </div>
                   ) : (
                     <div className="px-gutter-md py-gutter-xl flex flex-col items-center text-center gap-gutter-sm">
-                      <div className="w-9 h-9 rounded-DEFAULT bg-light-surface-container flex items-center justify-center text-light-on-surface-variant">
+                      <div className="w-9 h-9 rounded-sm bg-light-surface-container flex items-center justify-center text-light-on-surface-variant">
                         <span className="material-symbols-outlined text-body-lg" aria-hidden="true">article</span>
                       </div>
                       <p className="font-label text-label-sm text-light-on-surface">Aucun artefact généré pour l’instant</p>
@@ -2963,6 +3537,7 @@ function WorkspaceScreen({
                       </button>
                     </div>
                   )}
+                    </div>
                 </div>
               )}
             </motion.aside>
@@ -2984,7 +3559,7 @@ function WorkspaceScreen({
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 8 }}
               transition={{ duration: 0.16 }}
-              className="w-full max-w-lg rounded-xl border border-light-outline-variant bg-light-surface-container-lowest p-gutter-lg shadow-xl flex flex-col gap-gutter-md max-h-[80vh]"
+              className="w-full max-w-lg rounded-sm setup-panel p-gutter-lg flex flex-col gap-gutter-md max-h-[80vh]"
             >
               <div className="flex items-center justify-between">
                 <h2 className="font-headline text-title-md text-light-on-surface">
@@ -2999,7 +3574,7 @@ function WorkspaceScreen({
                   <span className="material-symbols-outlined text-body-lg">close</span>
                 </button>
               </div>
-              <div className="overflow-y-auto rounded-DEFAULT border-2 border-light-primary bg-light-surface-container-low p-gutter-md">
+              <div className="overflow-y-auto rounded-sm border-2 border-light-primary bg-light-surface-container-low p-gutter-md">
                 <p className="font-body text-body-md text-light-on-surface whitespace-pre-wrap">
                   {citationPanel.text ?? "Chargement du passage…"}
                 </p>
@@ -3043,7 +3618,7 @@ function WorkspaceScreen({
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 8 }}
               transition={{ duration: 0.16 }}
-              className="w-full max-w-md rounded-xl border border-light-outline-variant bg-light-surface-container-lowest p-gutter-lg shadow-xl flex flex-col gap-gutter-md"
+              className="w-full max-w-xl rounded-sm setup-panel p-gutter-lg flex flex-col gap-gutter-md"
             >
               <div className="flex items-center justify-between">
                 <h2 className="font-headline text-title-md text-light-on-surface">Créer une note</h2>
@@ -3056,14 +3631,14 @@ function WorkspaceScreen({
                 value={noteTitle}
                 onChange={(e) => setNoteTitle(e.target.value)}
                 placeholder="Titre de la note"
-                className="w-full px-3 py-2 rounded-DEFAULT bg-light-surface-container-low border border-light-outline-variant font-body text-body-md text-light-on-surface focus:border-light-primary focus:ring-0 focus:outline-none"
+                className="w-full px-3 py-2 rounded-sm bg-light-surface-container-low border border-light-outline-variant font-body text-body-md text-light-on-surface focus:border-light-primary focus:ring-0 focus:outline-none"
               />
               <textarea
-                rows={4}
+                rows={6}
                 value={noteBody}
                 onChange={(e) => setNoteBody(e.target.value)}
                 placeholder="Notez une définition, un résumé ou un point clé…"
-                className="w-full px-3 py-2 rounded-DEFAULT bg-light-surface-container-low border border-light-outline-variant font-body text-body-md text-light-on-surface focus:border-light-primary focus:ring-0 focus:outline-none resize-none"
+                className="w-full px-3 py-2 rounded-sm bg-light-surface-container-low border border-light-outline-variant font-body text-body-md text-light-on-surface focus:border-light-primary focus:ring-0 focus:outline-none resize-none"
               />
               <div className="flex justify-end gap-2">
                 <button
@@ -3086,421 +3661,98 @@ function WorkspaceScreen({
           </motion.div>
         )}
       </AnimatePresence>
-    </div>
-  );
-}
 
-/* ============================================================================
-   ÉCRAN 5 : Paramètres — Lectio (5_parametres.raw.html)
-============================================================================ */
-type SettingsTabKey =
-  | "general"
-  | "appearance"
-  | "profile"
-  | "chat-models"
-  | "image-models"
-  | "audio-models"
-  | "embedding-model"
-  | "studio"
-  | "resources"
-  | "storage"
-  | "office-support"
-  | "network"
-  | "plugins"
-  | "license"
-  | "report-issue"
-  | "access"
-  | "about";
-
-function SettingsDialog({
-  initialTab = "general",
-  chatModel,
-  setChatModel,
-  availableModels,
-  username,
-  setUsername,
-  theme,
-  setTheme,
-  capabilities,
-  storageStats,
-  onPersistSetting,
-  close,
-}: {
-  initialTab?: SettingsTabKey;
-  chatModel: string;
-  setChatModel: (model: string) => void;
-  availableModels: string[];
-  username: string;
-  setUsername: (name: string) => void;
-  theme: "light" | "dark";
-  setTheme: (next: "light" | "dark") => void;
-  capabilities: { ocrAvailable: boolean; audioStudioAvailable: boolean };
-  storageStats: { dataDir: string; totalBytes: number; documentCount: number } | null;
-  onPersistSetting: (key: string, value: string) => void;
-  close: () => void;
-}) {
-  const [tab, setTab] = useState<SettingsTabKey>(initialTab);
-  const [rowIndices, setRowIndices] = useState<Record<string, number>>({});
-
-  useEffect(() => {
-    setTab(initialTab);
-  }, [initialTab]);
-
-  const sections: Record<
-    SettingsTabKey,
-    {
-      title: string;
-      desc: string;
-      rows: { title: string; desc: string; options: string[]; primary?: boolean; isModel?: boolean }[];
-    }
-  > = {
-    general: {
-      title: "Général",
-      desc: "Réglez la langue de l’interface, le comportement à l’ouverture et l’affichage automatique des pages citées dans vos cours.",
-      rows: [
-        { title: "Langue de l’interface", desc: "Français (FR) — interface et résumés de cours", options: ["Français", "English"] },
-        { title: "À l’ouverture de Lectio", desc: "Afficher la liste de mes notebooks ou reprendre le dernier cours", options: ["Mes notebooks", "Dernier cours"] },
-        { title: "Aperçu automatique de la page citée", desc: "Ouvrir la miniature du PDF dès qu’une citation est sélectionnée", options: ["Activé", "Désactivé"], primary: true },
-        { title: "Vérifier les mises à jour", desc: "Contrôle discret une fois par jour sans identifiant envoyé", options: ["Activée", "Désactivée"] },
-      ],
-    },
-    appearance: {
-      title: "Apparence",
-      desc: "Choisissez le thème visuel de Lectio sur votre poste de travail.",
-      rows: [
-        {
-          title: "Thème de l’application",
-          desc: theme === "light" ? "Sauge & Papier (clair)" : "Mode sombre (aperçu)",
-          options: ["Clair", "Sombre"],
-          primary: true,
-        },
-        {
-          title: "Densité de l’interface",
-          desc: "Espacement des cartes et des panneaux latéraux",
-          options: ["Confortable", "Compacte"],
-        },
-      ],
-    },
-    profile: {
-      title: "Profil local",
-      desc: "Définissez votre nom d’affichage local. Aucune donnée n’est synchronisée en ligne.",
-      rows: [],
-    },
-    "chat-models": {
-      title: "Génération de texte",
-      desc: "Choisissez le modèle local utilisé par Lectio pour répondre à vos questions et citer les pages de vos cours.",
-      rows: [
-        { title: "Modèle local actif", desc: "Exécution 100 % locale — citations rapides avec aperçu de page", options: availableModels, primary: true, isModel: true },
-        { title: "Longueur des réponses", desc: "Privilégier des synthèses courtes appuyées sur les passages cités", options: ["Concis", "Détaillé"] },
-      ],
-    },
-    studio: {
-      title: "Studio & Modules",
-      desc: "Configurez les modules utilisés par les outils du Studio dans le chat (Fiches, Quiz, Carte mentale, Podcast, export PDF).",
-      rows: [
-        {
-          title: "Studio Audio / Vidéo (Whisper + FFmpeg)",
-          desc: capabilities.audioStudioAvailable
-            ? "Outils locaux détectés et prêts pour les résumés audio"
-            : "Whisper et FFmpeg non détectés sur cet appareil",
-          options: [capabilities.audioStudioAvailable ? "Actif" : "Configurer", "Vérifier"],
-          primary: true,
-        },
-        {
-          title: "Export PDF & Fiches structurées",
-          desc: "Format de mise en page des artefacts générés dans le Studio",
-          options: ["Standard A4", "Compact"],
-        },
-        {
-          title: "OCR pages scannées (Tesseract)",
-          desc: capabilities.ocrAvailable ? "Tesseract disponible dans le PATH" : "Non détecté dans le PATH Windows",
-          options: [capabilities.ocrAvailable ? "Activé" : "Installer"],
-        },
-      ],
-    },
-    "image-models": {
-      title: "Modèles d’image",
-      desc: "Génération d’images et d’infographies en local. Aucun modèle d’image n’est configuré pour l’instant : ces formats restent indisponibles dans le catalogue Studio.",
-      rows: [
-        { title: "Modèle d’image local", desc: "Non configuré — les formats Image, Infographic et Comic sont désactivés", options: ["Configurer"], primary: true },
-      ],
-    },
-    "audio-models": {
-      title: "Modèles audio",
-      desc: "Synthèse vocale et transcription locales pour le Podcast Studio.",
-      rows: [
-        {
-          title: "Whisper + FFmpeg",
-          desc: capabilities.audioStudioAvailable ? "Outils détectés et prêts" : "Non détectés sur cet appareil",
-          options: [capabilities.audioStudioAvailable ? "Actif" : "Configurer"],
-          primary: true,
-        },
-      ],
-    },
-    "embedding-model": {
-      title: "Modèle d’embedding",
-      desc: "Modèle utilisé pour indexer vos PDF et rechercher sémantiquement. Modifiable ici ou lors de la configuration initiale.",
-      rows: [
-        { title: "Modèle d’embedding actif", desc: "Choisi lors de l’onboarding, persiste côté backend", options: ["nomic-embed-text", "bge-m3", "Par défaut Lectio"], primary: true },
-      ],
-    },
-    network: {
-      title: "Réseau",
-      desc: "Lectio fonctionne hors ligne par défaut. La recherche de sources web reste désactivée tant qu’aucun serveur n’est configuré.",
-      rows: [
-        { title: "Serveur de recherche web", desc: "Aucun serveur configuré — mode hors ligne strict", options: ["Désactivé", "Activé"], primary: true },
-      ],
-    },
-    plugins: {
-      title: "Plugins",
-      desc: "Aucun plugin installé. Les plugins externes ne sont pas encore pris en charge par cette version.",
-      rows: [
-        { title: "Plugins installés", desc: "0 plugin", options: ["Aucun"] },
-      ],
-    },
-    license: {
-      title: "Licence",
-      desc: "Lectio Desktop fonctionne avec une licence locale, sans compte ni télémétrie.",
-      rows: [
-        { title: "Licence locale", desc: "Active sur cet appareil", options: ["Active"], primary: true },
-      ],
-    },
-    access: {
-      title: "Accès",
-      desc: "Un seul utilisateur local : aucune donnée ne quitte cet appareil.",
-      rows: [
-        { title: "Utilisateur local", desc: username || "Profil local sans compte", options: ["Cet appareil uniquement"], primary: true },
-      ],
-    },
-    resources: {
-      title: "Ressources",
-      desc: "Contrôlez la mémoire vive et l’accélération GPU allouées à Lectio sur votre ordinateur.",
-      rows: [
-        { title: "Accélération matérielle", desc: "Utilisation automatique du GPU disponible (plafond 6 Go RAM)", options: ["Auto (GPU)", "CPU uniquement"], primary: true },
-        { title: "Threads CPU pour l’indexation PDF", desc: "Nombre de cœurs utilisés lors de l’importation de nouveaux cours", options: ["4 cœurs", "8 cœurs", "2 cœurs"] },
-      ],
-    },
-    storage: {
-      title: "Stockage",
-      desc: "Emplacement local de vos notebooks, PDF indexés et miniatures de pages citées.",
-      rows: [
-        {
-          title: storageStats?.dataDir ?? "~/Documents/Lectio",
-          desc: storageStats
-            ? `${(storageStats.totalBytes / (1024 * 1024)).toFixed(1)} Mo utilisés (${storageStats.documentCount} PDF indexés)`
-            : "Base SQLite locale",
-          options: ["Ouvrir", "Dossier ouvert"],
-          primary: true,
-        },
-        { title: "Cache des miniatures de pages", desc: "Accélère l’affichage des pages citées", options: ["Vider", "Vidé (0 Mo)"] },
-      ],
-    },
-    "office-support": {
-      title: "Prise en charge d’Office",
-      desc: "LibreOffice permet à Lectio d’afficher les pages Word et PowerPoint telles qu’Office les met en page, de mettre de vrais totaux dans les classeurs qu’il crée et de convertir des documents en PDF. C’est facultatif et gratuit, et rien n’est téléchargé avant que vous l’activiez.",
-      rows: [
-        { title: "Module LibreOffice local", desc: "Non installé — environ 340 Mo hors-ligne", options: ["Activer", "Activé"], primary: true },
-      ],
-    },
-    "report-issue": {
-      title: "Signaler un bug",
-      desc: "Exportez un journal technique anonymisé (sans aucun contenu de vos PDF) pour nous aider à corriger un souci.",
-      rows: [
-        { title: "Journal de diagnostic local", desc: "Dernier contrôle : aucun avertissement détecté", options: ["Exporter", "Exporté"], primary: true },
-      ],
-    },
-    about: {
-      title: "À propos",
-      desc: "Lectio — votre carnet de cours IA local, conçu pour retrouver et vérifier chaque passage cité dans vos PDF.",
-      rows: [
-        { title: "Lectio Desktop v1.0.0", desc: "Licence locale • Tous vos documents restent sur votre appareil", options: ["Vérifier", "À jour"], primary: true },
-      ],
-    },
-  };
-
-  const navGroups: { group: string; items: { id: SettingsTabKey; icon: string; label: string }[] }[] = [
-    {
-      group: "Paramètres",
-      items: [
-        { id: "general", icon: "settings", label: "Général" },
-        { id: "appearance", icon: "palette", label: "Apparence" },
-        { id: "profile", icon: "person", label: "Nom & Profil" },
-      ],
-    },
-    {
-      group: "Modèles",
-      items: [
-        { id: "chat-models", icon: "chat", label: "Modèles de chat" },
-        { id: "image-models", icon: "image", label: "Modèles d’image" },
-        { id: "audio-models", icon: "audio_file", label: "Modèles audio" },
-        { id: "embedding-model", icon: "memory", label: "Embedding" },
-        { id: "studio", icon: "tune", label: "Studio" },
-      ],
-    },
-    {
-      group: "Système",
-      items: [
-        { id: "resources", icon: "memory", label: "Ressources" },
-        { id: "storage", icon: "hard_drive", label: "Stockage" },
-        { id: "office-support", icon: "description", label: "Office" },
-        { id: "network", icon: "language", label: "Réseau" },
-        { id: "plugins", icon: "extension", label: "Plugins" },
-      ],
-    },
-    {
-      group: "Application",
-      items: [
-        { id: "license", icon: "verified", label: "Licence" },
-        { id: "access", icon: "lock", label: "Accès" },
-        { id: "report-issue", icon: "bug_report", label: "Signaler un bug" },
-        { id: "about", icon: "info", label: "À propos" },
-      ],
-    },
-  ];
-
-  const activeSection = sections[tab];
-
-  return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.16 }}
-      className="fixed inset-0 z-40 flex items-center justify-center p-gutter-xl"
-    >
-      <div onClick={close} aria-hidden="true" className="fixed inset-0 bg-light-on-surface/20 backdrop-blur-sm" />
-
-      <motion.main
-        initial={{ opacity: 0, scale: 0.97, y: 10 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.97, y: 10 }}
-        transition={{ duration: 0.2, ease: [0.2, 0, 0, 1] }}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="settings-section-title"
-        className="relative z-10 w-full max-w-4xl min-h-[640px] bg-light-surface-container-lowest rounded-xl border border-light-outline-variant/80 shadow-2xl overflow-hidden flex"
-      >
-        <aside className="w-60 shrink-0 bg-light-surface-container-low border-r border-light-outline-variant/60 p-gutter-md flex flex-col gap-gutter-md nav-scroll overflow-y-auto">
-          {navGroups.map((g) => (
-            <section key={g.group}>
-              <h2 className="text-label-sm text-light-on-surface-variant px-2.5 mb-1.5">{g.group}</h2>
-              <nav className="flex flex-col gap-0.5">
-                {g.items.map((item) => {
-                  const selected = tab === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setTab(item.id)}
-                      aria-current={selected ? "page" : undefined}
-                      className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-DEFAULT text-body-md transition-colors duration-state-change text-left ${
-                        selected
-                          ? "font-medium bg-light-surface-container text-light-on-surface"
-                          : "text-light-on-surface hover:bg-light-surface-container"
-                      }`}
-                    >
-                      <span className={`material-symbols-outlined text-[18px] ${selected ? "text-light-on-surface" : "text-light-on-surface-variant"}`}>
-                        {item.icon}
-                      </span>
-                      <span>{item.label}</span>
-                    </button>
-                  );
-                })}
-              </nav>
-            </section>
-          ))}
-        </aside>
-
-        <section className="flex-1 bg-light-surface-container-lowest p-gutter-xl relative flex flex-col">
-          <button
-            type="button"
-            onClick={close}
-            aria-label="Fermer les paramètres"
-            className="absolute top-gutter-md right-gutter-md w-8 h-8 rounded-DEFAULT flex items-center justify-center text-light-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container transition-colors duration-state-change"
+      {/* Modale Compositeur Studio */}
+      <AnimatePresence>
+        {studioComposer && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center p-gutter-lg bg-light-on-surface/20 backdrop-blur-sm"
           >
-            <span className="material-symbols-outlined text-[20px]">close</span>
-          </button>
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              transition={{ duration: 0.16 }}
+              className="w-full max-w-xl rounded-sm setup-panel p-gutter-lg flex flex-col gap-gutter-md"
+            >
+              <div className="flex items-center justify-between">
+                <h2 className="font-headline text-title-md text-light-on-surface">
+                  {studioComposer.label}
+                </h2>
+                <button
+                  type="button"
+                  aria-label="Fermer le compositeur Studio"
+                  onClick={() => setStudioComposer(null)}
+                  className="text-light-on-surface-variant hover:text-light-on-surface"
+                >
+                  <span className="material-symbols-outlined text-body-lg">close</span>
+                </button>
+              </div>
 
-          <div className="pt-gutter-sm pr-gutter-md flex flex-col gap-gutter-lg max-w-2xl">
-            <header className="space-y-1.5">
-              <h1 id="settings-section-title" className="font-headline text-title-md text-light-on-surface">
-                {activeSection.title}
-              </h1>
-              <p className="text-body-md text-light-on-surface-variant leading-relaxed">
-                {activeSection.desc}
-              </p>
-            </header>
-
-            <div className="flex flex-col gap-gutter-sm">
-              {tab === "profile" && (
-                <div className="bg-light-surface-container-low rounded-md p-gutter-md flex flex-col gap-2 border border-light-outline-variant/50">
-                  <label htmlFor="settings-username" className="text-label-lg text-light-on-surface">
-                    Nom ou pseudonyme
-                  </label>
-                  <input
-                    id="settings-username"
-                    type="text"
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    placeholder="Ex. Euloge"
-                    className="w-full px-3 py-2 rounded-DEFAULT bg-light-surface-container-lowest border border-light-outline-variant font-body text-body-md text-light-on-surface focus:border-light-primary focus:ring-0 focus:outline-none"
-                  />
-                </div>
-              )}
-
-              {activeSection.rows.map((row, idx) => {
-                const key = `${tab}-${idx}`;
-                const currentIdx = rowIndices[key] ?? 0;
-                const label = row.isModel
-                  ? chatModel
-                  : tab === "appearance" && idx === 0
-                    ? theme === "light"
-                      ? "Clair"
-                      : "Sombre"
-                    : row.options[currentIdx];
-
-                return (
-                  <div
-                    key={row.title}
-                    className="bg-light-surface-container-low rounded-md p-gutter-md flex items-center justify-between gap-gutter-md border border-light-outline-variant/50"
-                  >
-                    <div className="space-y-0.5">
-                      <p className="text-label-lg text-light-on-surface">{row.title}</p>
-                      <p className="text-body-md text-light-on-surface-variant">{row.desc}</p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const next = (currentIdx + 1) % row.options.length;
-                        setRowIndices((prev) => ({ ...prev, [key]: next }));
-                        onPersistSetting(`pref_${key}`, row.options[next]);
-                        if (row.isModel) {
-                          setChatModel(row.options[next]);
-                        } else if (tab === "embedding-model" && idx === 0) {
-                          onPersistSetting(
-                            "embed_model",
-                            row.options[next] === "Par défaut Lectio" ? "" : row.options[next]
-                          );
-                        } else if (tab === "appearance" && idx === 0) {
-                          setTheme(theme === "light" ? "dark" : "light");
+              <div>
+                <p className="font-label text-label-sm text-light-on-surface mb-1.5">
+                  Sources ({selectedIds.length} sélectionnée{selectedIds.length > 1 ? "s" : ""})
+                </p>
+                <div className="flex flex-col gap-1.5 max-h-44 overflow-y-auto workspace-scroll pr-1">
+                  {documents.map((doc) => (
+                    <label key={doc.id} className="flex items-center gap-2 text-body-md text-light-on-surface cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.includes(doc.id)}
+                        onChange={() =>
+                          setSelectedIds((prev) =>
+                            prev.includes(doc.id) ? prev.filter((x) => x !== doc.id) : [...prev, doc.id]
+                          )
                         }
-                      }}
-                      className={
-                        row.primary
-                          ? "px-4 py-1.5 rounded-full bg-light-primary text-light-on-primary text-label-sm hover:bg-light-primary-container transition-colors duration-state-change shrink-0"
-                          : "px-3.5 py-1.5 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-label-sm text-light-on-surface hover:bg-light-surface-container transition-colors duration-state-change shrink-0"
-                      }
-                    >
-                      {label}
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </section>
-      </motion.main>
-    </motion.div>
+                        className="rounded-sm border-light-outline text-light-primary focus:ring-light-primary"
+                      />
+                      <span className="truncate">{doc.title}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              <input
+                type="text"
+                value={studioPrompt}
+                onChange={(e) => setStudioPrompt(e.target.value)}
+                placeholder="Prompt (optionnel) — ex. insister sur les risques"
+                className="w-full px-3 py-2 rounded-sm bg-light-surface-container-low border border-light-outline-variant font-body text-body-md text-light-on-surface focus:border-light-primary focus:ring-0 focus:outline-none"
+              />
+              <input
+                type="text"
+                value={studioOption}
+                onChange={(e) => setStudioOption(e.target.value)}
+                placeholder="Option du format (optionnel)"
+                className="w-full px-3 py-2 rounded-sm bg-light-surface-container-low border border-light-outline-variant font-body text-body-md text-light-on-surface focus:border-light-primary focus:ring-0 focus:outline-none"
+              />
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setStudioComposer(null)}
+                  className="px-4 py-1.5 rounded-full border border-light-outline-variant text-label-sm text-light-on-surface hover:bg-light-surface-container"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedIds.length === 0 || studioLoading}
+                  onClick={() => void createStudioJob()}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm disabled:opacity-50 hover:bg-light-primary-container transition-colors"
+                >
+                  <span className="material-symbols-outlined text-body-md">auto_awesome</span>
+                  {studioLoading ? "Mise en file…" : "Générer"}
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
   );
 }
 
