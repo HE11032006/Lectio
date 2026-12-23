@@ -2,10 +2,8 @@ import React from "react";
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 import { ArrowUp, ChevronDown, Cpu, Globe, Mic, Sparkles, Square, StopCircle } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
+import { cn } from "@/lib/utils";
 
-const cn = (...classes: (string | undefined | null | false)[]) => classes.filter(Boolean).join(" ");
-
-const TooltipProvider = TooltipPrimitive.Provider;
 const Tooltip = TooltipPrimitive.Root;
 const TooltipTrigger = TooltipPrimitive.Trigger;
 const TooltipContent = React.forwardRef<
@@ -75,6 +73,29 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
     const [isRecording, setIsRecording] = React.useState(false);
     const [recordTime, setRecordTime] = React.useState(0);
     const textareaRef = React.useRef<HTMLTextAreaElement>(null);
+    const rootRef = React.useRef<HTMLDivElement | null>(null);
+    const setRootRef = React.useCallback(
+      (node: HTMLDivElement | null) => {
+        rootRef.current = node;
+        if (typeof ref === "function") ref(node);
+        else if (ref) ref.current = node;
+      },
+      [ref]
+    );
+
+    // Ferme les popovers au clic extérieur.
+    React.useEffect(() => {
+      if (!slashOpen && !modelOpen && !effortOpen) return;
+      const onPointerDown = (event: PointerEvent) => {
+        if (!rootRef.current?.contains(event.target as Node)) {
+          setSlashOpen(false);
+          setModelOpen(false);
+          setEffortOpen(false);
+        }
+      };
+      document.addEventListener("pointerdown", onPointerDown);
+      return () => document.removeEventListener("pointerdown", onPointerDown);
+    }, [slashOpen, modelOpen, effortOpen]);
 
     React.useEffect(() => {
       const el = textareaRef.current;
@@ -106,12 +127,12 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
         .padStart(2, "0")}:${(s % 60).toString().padStart(2, "0")}`;
 
     return (
-      <TooltipProvider delayDuration={250}>
-        <div ref={ref} className={cn("relative w-full", className)}>
+        <div ref={setRootRef} className={cn("relative w-full", className)}>
           {/* Slash Command Popover (/résumer, /citer) */}
           <AnimatePresence>
             {slashOpen && (
               <motion.div
+                key="slash"
                 initial={{ opacity: 0, y: 6, scale: 0.98 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: 4, scale: 0.98 }}
@@ -149,7 +170,7 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
 
           <div
             className={cn(
-              "rounded-sm soft-field bg-light-surface-container-lowest/95 p-2.5 transition-all duration-200 focus-within:border-light-primary focus-within:shadow-[0_10px_24px_-18px_rgba(59,82,73,0.35)]",
+              "rounded-sm soft-field bg-light-surface-container-lowest/95 p-2 transition-all duration-200 focus-within:border-light-primary focus-within:shadow-[0_10px_24px_-18px_rgba(59,82,73,0.35)]",
               isLoading && "border-light-primary/60",
               isRecording && "border-light-error/70"
             )}
@@ -190,7 +211,7 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
             ) : (
               <textarea
                 ref={textareaRef}
-                rows={2}
+                rows={1}
                 value={value}
                 disabled={disabled || isLoading}
                 onChange={(e) => {
@@ -211,12 +232,12 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
                 }}
                 aria-label="Posez une question sur vos cours PDF"
                 placeholder={placeholder}
-                className="flex w-full min-h-[52px] max-h-[220px] resize-none border-0 bg-transparent px-2.5 py-2 font-body text-body-lg text-light-on-surface placeholder:text-light-on-surface-variant focus:ring-0 focus:outline-none leading-relaxed"
+                className="flex w-full min-h-[44px] max-h-[180px] resize-none border-0 bg-transparent px-2.5 py-2 font-body text-body-lg text-light-on-surface placeholder:text-light-on-surface-variant focus:ring-0 focus:outline-none leading-relaxed"
               />
             )}
 
             {/* Bottom Actions Toolbar */}
-            <div className="px-1.5 pt-2 mt-1 flex items-center justify-between gap-2 border-t border-light-outline-variant/50">
+            <div className="px-1 pt-1.5 mt-1 flex items-center justify-between gap-1.5 border-t border-light-outline-variant/50">
               <div className="flex items-center gap-1.5 flex-wrap">
                 {/* Slash trigger */}
                 <Tooltip>
@@ -226,7 +247,7 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
                       onClick={() => setSlashOpen((v) => !v)}
                       aria-label="Commandes rapides"
                       className={cn(
-                        "inline-flex items-center justify-center w-8 h-8 rounded-sm font-mono text-mono-xs font-medium transition-colors duration-state-change",
+                        "inline-flex items-center justify-center w-7 h-7 rounded-sm font-mono text-mono-xs font-medium transition-colors duration-state-change",
                         slashOpen
                           ? "bg-light-primary text-light-on-primary"
                           : "text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface"
@@ -268,6 +289,7 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
                     onClick={() => {
                       setModelOpen((v) => !v);
                       setEffortOpen(false);
+                      setSlashOpen(false);
                     }}
                     className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm bg-light-surface-container-low hover:bg-light-surface-container border border-light-outline-variant/60 font-mono text-mono-xs text-light-on-surface transition-colors duration-state-change"
                   >
@@ -279,6 +301,7 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
                   <AnimatePresence>
                     {modelOpen && (
                       <motion.div
+                        key="model"
                         initial={{ opacity: 0, y: 6, scale: 0.96 }}
                         animate={{ opacity: 1, y: 0, scale: 1 }}
                         exit={{ opacity: 0, y: 4, scale: 0.96 }}
@@ -315,7 +338,11 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
                 <div className="relative">
                   <button
                     type="button"
-                    onClick={() => setEffortOpen((v) => !v)}
+                    onClick={() => {
+                      setEffortOpen((v) => !v);
+                      setModelOpen(false);
+                      setSlashOpen(false);
+                    }}
                     className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm bg-light-surface-container-low hover:bg-light-surface-container border border-light-outline-variant/60 font-label text-label-sm text-light-on-surface transition-colors duration-state-change"
                   >
                     <Sparkles className="w-3.5 h-3.5 text-light-primary" />
@@ -326,6 +353,7 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
                   <AnimatePresence>
                     {effortOpen && (
                       <motion.div
+                        key="effort"
                         initial={{ opacity: 0, y: 6, scale: 0.96 }}
                         animate={{ opacity: 1, y: 0, scale: 1 }}
                         exit={{ opacity: 0, y: 4, scale: 0.96 }}
@@ -375,7 +403,7 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
                       }
                     }}
                     className={cn(
-                      "inline-flex items-center justify-center w-9 h-9 rounded-sm transition-all duration-150 shrink-0",
+                      "inline-flex items-center justify-center w-8 h-8 rounded-sm transition-all duration-150 shrink-0",
                       isRecording
                         ? "bg-light-error/15 text-light-error hover:bg-light-error/25"
                         : hasContent
@@ -401,7 +429,6 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
             </div>
           </div>
         </div>
-      </TooltipProvider>
     );
   }
 );
