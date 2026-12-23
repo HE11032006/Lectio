@@ -758,7 +758,8 @@ function SettingsDialog({
       <div
         onClick={close}
         aria-hidden="true"
-        className="fixed inset-0 bg-light-on-surface/25"
+        style={{ backdropFilter: "blur(3px)", WebkitBackdropFilter: "blur(3px)" }}
+        className="fixed inset-0 bg-light-on-surface/20 backdrop-blur-[3px]"
       />
 
       <motion.main

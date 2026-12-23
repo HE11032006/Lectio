@@ -926,31 +926,29 @@ function App() {
         />
       )}
 
-      <AnimatePresence>
-        {settingsOpen && (
-          <SettingsDialog
-            initialTab={settingsTab}
-            chatModel={chatModel}
-            setChatModel={updateChatModel}
-            embedModel={embedModel}
-            setEmbedModel={updateEmbedModel}
-            username={username}
-            setUsername={updateUsername}
-            theme={theme}
-            setTheme={updateTheme}
-            capabilities={capabilities}
-            storageStats={storageStats}
-            onPersistSetting={persistSetting}
-            onLocalModelsDetected={(models) => {
-              const chatModels = models
-                .filter((model) => !isEmbeddingModel(model))
-                .map((model) => model.name);
-              if (chatModels.length > 0) setAvailableModels(chatModels);
-            }}
-            close={() => setSettingsOpen(false)}
-          />
-        )}
-      </AnimatePresence>
+      {settingsOpen && (
+        <SettingsDialog
+          initialTab={settingsTab}
+          chatModel={chatModel}
+          setChatModel={updateChatModel}
+          embedModel={embedModel}
+          setEmbedModel={updateEmbedModel}
+          username={username}
+          setUsername={updateUsername}
+          theme={theme}
+          setTheme={updateTheme}
+          capabilities={capabilities}
+          storageStats={storageStats}
+          onPersistSetting={persistSetting}
+          onLocalModelsDetected={(models) => {
+            const chatModels = models
+              .filter((model) => !isEmbeddingModel(model))
+              .map((model) => model.name);
+            if (chatModels.length > 0) setAvailableModels(chatModels);
+          }}
+          close={() => setSettingsOpen(false)}
+        />
+      )}
     </>
   );
 }

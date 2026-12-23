@@ -101,7 +101,9 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
       const el = textareaRef.current;
       if (!el) return;
       el.style.height = "auto";
-      el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
+      const maxHeight = 180;
+      el.style.height = `${Math.min(el.scrollHeight, maxHeight)}px`;
+      el.style.overflowY = el.scrollHeight > maxHeight ? "auto" : "hidden";
     }, [value]);
 
     React.useEffect(() => {
@@ -232,7 +234,7 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
                 }}
                 aria-label="Posez une question sur vos cours PDF"
                 placeholder={placeholder}
-                className="flex w-full min-h-[44px] max-h-[180px] resize-none border-0 bg-transparent px-2.5 py-2 font-body text-body-lg text-light-on-surface placeholder:text-light-on-surface-variant focus:ring-0 focus:outline-none leading-relaxed"
+                className="flex w-full min-h-[44px] max-h-[180px] resize-none overflow-y-auto whitespace-pre-wrap break-words workspace-scroll border-0 bg-transparent px-2.5 py-2 font-body text-body-lg text-light-on-surface placeholder:text-light-on-surface-variant focus:ring-0 focus:outline-none leading-relaxed"
               />
             )}
 
