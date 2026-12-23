@@ -2905,7 +2905,7 @@ function WorkspaceScreen({
       </header>
 
       {/* Main 3-Column Desktop Workspace */}
-      <div className="relative z-10 flex-1 min-h-0 flex min-w-0 overflow-hidden">
+      <div className="relative z-10 flex-1 min-h-0 flex min-w-0 overflow-hidden p-2 gap-2">
         {/* 1. Left Sidebar: Sources Panel */}
         <AnimatePresence initial={false}>
           {leftOpen && (
@@ -2916,7 +2916,7 @@ function WorkspaceScreen({
               exit={{ width: 0, opacity: 0, x: -16 }}
               transition={{ duration: 0.22, ease: [0.2, 0, 0, 1] }}
               aria-label="Sources du notebook"
-              className="shrink-0 h-full min-h-0 overflow-hidden bg-light-surface-container-low/75 backdrop-blur-sm border-r soft-divider-r flex flex-col"
+              className="shrink-0 h-full min-h-0 overflow-hidden bg-light-surface-container-low/55 backdrop-blur-sm rounded-xl flex flex-col"
             >
             <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
               <div className="shrink-0">
@@ -3155,7 +3155,7 @@ function WorkspaceScreen({
         </AnimatePresence>
 
         {/* 2. Center Main Chat Pane */}
-        <main className="flex-1 min-w-0 min-h-0 overflow-hidden bg-light-surface-container-lowest/85 backdrop-blur-sm flex flex-col">
+        <main className="flex-1 min-w-0 min-h-0 overflow-hidden bg-light-surface-container-lowest/85 backdrop-blur-sm rounded-2xl border border-light-outline-variant/50 shadow-[0_8px_28px_-14px_rgba(59,82,73,0.16)] flex flex-col">
           <div className="shrink-0 px-gutter-lg pt-gutter-md pb-gutter-sm flex items-center justify-between gap-gutter-md">
             {editingTitle ? (
               <input
@@ -3291,7 +3291,7 @@ function WorkspaceScreen({
               exit={{ width: 0, opacity: 0, x: 16 }}
               transition={{ duration: 0.22, ease: [0.2, 0, 0, 1] }}
               aria-label="Studio et aperçu des sources"
-              className="shrink-0 h-full min-h-0 overflow-hidden bg-light-surface-container-low/75 backdrop-blur-sm border-l soft-divider-l flex flex-col"
+              className="shrink-0 h-full min-h-0 overflow-hidden bg-light-surface-container-low/55 backdrop-blur-sm rounded-xl flex flex-col"
             >
               {previewPage ? (
                 <div className="flex-1 min-h-0 flex flex-col justify-between overflow-hidden">
