@@ -1,12 +1,11 @@
 .material-symbols-outlined,
 .material-symbols-rounded,
-.material-symbols-sharp,
-.material-icons {
+.material-symbols-sharp {
   display: inline-block;
   width: 1em;
   height: 1em;
-  line-height: 1 !important;
-  box-sizing: content-box;
+  line-height: 1;
+  box-sizing: border-box;
   overflow: hidden;
   white-space: nowrap;
   direction: ltr;
@@ -98,7 +97,7 @@ html.dark .paper-wash {
 
 .soft-menu {
   border: 1px solid rgba(196, 199, 199, 0.45);
-  background-color: var(--c-surface-lowest);
+  background-color: var(--c-surface-lowest, #FFFFFF);
   box-shadow:
     0 2px 6px rgba(59, 82, 73, 0.06),
     0 16px 34px -24px rgba(59, 82, 73, 0.35);
@@ -106,7 +105,7 @@ html.dark .paper-wash {
 
 .notebook-card {
   border: 1px solid rgba(196, 199, 199, 0.45);
-  background-color: var(--c-surface-lowest);
+  background-color: var(--c-surface-lowest, #FFFFFF);
   box-shadow:
     0 1px 2px rgba(59, 82, 73, 0.05),
     0 8px 18px -16px rgba(59, 82, 73, 0.25);
@@ -128,14 +127,24 @@ html.dark .paper-wash {
   }
 }
 
+@media (hover: hover) {
+  html.dark .notebook-card:hover {
+    border-color: rgba(143, 168, 156, 0.5);
+    background-color: var(--c-surface-bright, #24302B);
+    box-shadow:
+      0 14px 28px -20px rgba(0, 0, 0, 0.6),
+      0 2px 4px rgba(0, 0, 0, 0.25);
+  }
+}
+
 .notebook-card:focus-visible {
   border-color: rgba(160, 126, 92, 0.45);
-  outline: 2px solid var(--c-primary);
+  outline: 2px solid var(--c-primary, #3B5249);
   outline-offset: 2px;
 }
 
 .notebook-icon {
-  background-color: var(--c-surface-container);
+  background-color: var(--c-surface-container, #EBE7E7);
   transition:
     background-color 180ms ease-out,
     border-color 180ms ease-out;
@@ -146,12 +155,16 @@ html.dark .paper-wash {
     background-color: #F3E9DF;
     border-color: rgba(160, 126, 92, 0.35);
   }
+  html.dark .notebook-card:hover .notebook-icon {
+    background-color: var(--c-surface-container-high, #31403A);
+    border-color: rgba(143, 168, 156, 0.4);
+  }
 }
 
 
 .soft-card {
   border: 1px solid rgba(196, 199, 199, 0.45);
-  background-color: var(--c-surface-lowest);
+  background-color: var(--c-surface-lowest, #FFFFFF);
   box-shadow:
     0 1px 2px rgba(59, 82, 73, 0.05),
     0 8px 18px -16px rgba(59, 82, 73, 0.22);
@@ -172,10 +185,11 @@ html.dark .paper-wash {
 }
 
 html.dark .soft-row:hover {
-  background-color: var(--c-surface-container-high);
+  background-color: var(--c-surface-container-high, #E5E2E1);
 }
 
-/* Survol des boutons : légère élévation chaude accordée au fond sauge & papier. */
+/* Survol des boutons secondaires : légère élévation chaude accordée au fond sauge & papier.
+   Les boutons primaires / d'erreur conservent leur teinte propre. */
 button:not(:disabled) {
   transition:
     background-color 160ms ease-out,
@@ -186,10 +200,61 @@ button:not(:disabled) {
 }
 
 @media (hover: hover) {
-  button:not(:disabled):hover {
+  button:not(:disabled):not(.bg-light-primary):not(.bg-light-error):hover {
     box-shadow:
       inset 0 0 0 9999px rgba(150, 116, 82, 0.075),
       0 4px 10px -6px rgba(104, 77, 52, 0.32),
       0 1px 2px rgba(104, 77, 52, 0.14);
   }
+  html.dark button:not(:disabled):not(.bg-light-primary):not(.bg-light-error):hover {
+    box-shadow:
+      inset 0 0 0 9999px rgba(143, 168, 156, 0.08),
+      0 4px 10px -6px rgba(0, 0, 0, 0.45);
+  }
+}
+
+/* ============================================================================
+   Barres de défilement indépendantes par colonne (workspace chat).
+   Aucune barre globale pour toute la page : chaque colonne gère son propre scroll.
+   ============================================================================ */
+
+/* Scrollbar fine et discrète, teinte sauge/papier. */
+.workspace-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #C4C7C7 transparent;
+}
+
+.workspace-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.workspace-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.workspace-scroll::-webkit-scrollbar-thumb {
+  background: #C4C7C7;
+  border-radius: 9999px;
+}
+
+.workspace-scroll::-webkit-scrollbar-thumb:hover {
+  background: #A67C52;
+}
+
+html.dark .workspace-scroll::-webkit-scrollbar-thumb {
+  background: #6E8277;
+}
+
+html.dark .workspace-scroll::-webkit-scrollbar-thumb:hover {
+  background: #8FA89C;
+}
+
+/* Nœud sentinelle hors flux : ne crée ni espace ni cible de focus. */
+.collapse-sentinel {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
 }
