@@ -612,7 +612,7 @@ type Artifact = {
 type NoteItem = {
   id: number;
   documentId: number | null;
-  kind: "note" | "quiz" | "report" | "mindmap";
+  kind: "note" | "quiz" | "report";
   title: string;
   content: string;
   createdAt: number;
@@ -2116,6 +2116,11 @@ function WorkspaceScreen({
   const [studioToast, setStudioToast] = useState<string | null>(null);
   const artifactStatusSeen = useRef<Record<number, string>>({});
   const [noteModalOpen, setNoteModalOpen] = useState(false);
+  const [activeArtifactId, setActiveArtifactId] = useState<number | null>(null);
+  const [rightWidth, setRightWidth] = useState<number>(384);
+  const [isResizingRight, setIsResizingRight] = useState(false);
+  const [quizLevel, setQuizLevel] = useState<"Facile" | "Intermédiaire" | "Difficile">("Intermédiaire");
+  const [quizCount, setQuizCount] = useState<number>(5);
   const [noteTitle, setNoteTitle] = useState("");
   const [noteBody, setNoteBody] = useState("");
   const [previewPage, setPreviewPage] = useState<{ pageNo: number; src: string | null } | null>(null);
@@ -2544,11 +2549,17 @@ function WorkspaceScreen({
     if (!isTauri() || !studioComposer || selectedIds.length === 0 || studioLoading) return;
     setStudioLoading(true);
     try {
+      const options: Record<string, unknown> = {};
+      if (studioOption.trim()) options.note = studioOption.trim();
+      if (studioComposer.key === "quiz") {
+        options.difficulty = quizLevel;
+        options.questionCount = quizCount;
+      }
       await invoke<Artifact>("create_studio_job", {
         documentIds: selectedIds,
         format: studioComposer.key,
         prompt: studioPrompt.trim() || null,
-        options: studioOption.trim() ? { note: studioOption.trim() } : null,
+        options: Object.keys(options).length > 0 ? options : null,
         chatModel,
       });
       setStudioComposer(null);
@@ -2653,45 +2664,36 @@ function WorkspaceScreen({
   const studioFormatIcons: Record<string, string> = {
     summary: "article",
     docx: "description",
-    pptx: "slideshow",
     xlsx: "table_chart",
-    html: "language",
     pdf: "picture_as_pdf",
-    mindmap: "account_tree",
     flashcards: "style",
     quiz: "quiz",
     podcast: "podcasts",
-    image: "image",
-    infographic: "insights",
-    comic: "auto_stories",
   };
   const fallbackStudioFormats: StudioFormat[] = [
     "summary",
     "docx",
-    "pptx",
     "xlsx",
-    "html",
     "pdf",
-    "mindmap",
     "flashcards",
     "quiz",
     "podcast",
-    "image",
-    "infographic",
-    "comic",
   ].map((key) => ({
     key,
     label: key,
-    requiresModelTypes: key === "image" || key === "infographic" || key === "comic" ? ["text_gen", "image_gen"] : ["text_gen"],
+    requiresModelTypes: ["text_gen"],
     available: true,
     unavailableReason: null,
   }));
-  const studioTiles = (studioFormats.length > 0 ? studioFormats : fallbackStudioFormats).map((format) => ({
-    icon: studioFormatIcons[format.key] ?? "description",
-    label: format.label ?? format.key,
-    format,
-    configured: format.available,
-  }));
+  const hiddenStudioFormats = new Set(["mindmap", "html", "image", "infographic", "comic", "pptx"]);
+  const studioTiles = (studioFormats.length > 0 ? studioFormats : fallbackStudioFormats)
+    .filter((format) => !hiddenStudioFormats.has(format.key))
+    .map((format) => ({
+      icon: studioFormatIcons[format.key] ?? "description",
+      label: format.label ?? format.key,
+      format,
+      configured: format.available,
+    }));
 
   const sourceCount = documents.length > 0 ? selectedIds.length : 3;
 
@@ -3282,14 +3284,48 @@ function WorkspaceScreen({
         </main>
 
         {/* 3. Right Panel: Studio & Visual Preview */}
+        {rightOpen && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Redimensionner le panneau Studio"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              setIsResizingRight(true);
+              const startX = e.clientX;
+              const startWidth = rightWidth;
+              const onMouseMove = (moveEvent: MouseEvent) => {
+                const maxW = Math.min(760, Math.floor(window.innerWidth * 0.58));
+                const next = Math.max(384, Math.min(maxW, startWidth + (startX - moveEvent.clientX)));
+                setRightWidth(next);
+              };
+              const onMouseUp = () => {
+                setIsResizingRight(false);
+                window.removeEventListener("mousemove", onMouseMove);
+                window.removeEventListener("mouseup", onMouseUp);
+              };
+              window.addEventListener("mousemove", onMouseMove);
+              window.addEventListener("mouseup", onMouseUp);
+            }}
+            className="shrink-0 w-1.5 -mx-0.5 cursor-col-resize flex items-center justify-center group z-20 select-none"
+          >
+            <div
+              className={`w-0.5 h-12 rounded-full transition-colors ${
+                isResizingRight
+                  ? "bg-light-primary"
+                  : "bg-transparent group-hover:bg-light-primary/50"
+              }`}
+            />
+          </div>
+        )}
         <AnimatePresence initial={false}>
           {rightOpen && (
             <motion.aside
               key="right-sidebar"
               initial={{ width: 0, opacity: 0, x: 16 }}
-              animate={{ width: 384, opacity: 1, x: 0 }}
+              animate={{ width: rightWidth, opacity: 1, x: 0 }}
               exit={{ width: 0, opacity: 0, x: 16 }}
-              transition={{ duration: 0.22, ease: [0.2, 0, 0, 1] }}
+              transition={{ duration: isResizingRight ? 0 : 0.22, ease: [0.2, 0, 0, 1] }}
               aria-label="Studio et aperçu des sources"
               className="shrink-0 h-full min-h-0 overflow-hidden bg-light-surface-container-low/55 backdrop-blur-sm rounded-xl flex flex-col"
             >
@@ -3328,6 +3364,106 @@ function WorkspaceScreen({
                     </div>
                   </div>
                 </div>
+              ) : activeArtifactId !== null && artifacts.some((a) => a.id === activeArtifactId) ? (
+                (() => {
+                  const openArtifact = artifacts.find((a) => a.id === activeArtifactId)!;
+                  return (
+                    <motion.div
+                      key={`artifact-${openArtifact.id}`}
+                      initial={{ opacity: 0, x: 10 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      transition={{ duration: 0.16, ease: [0.2, 0, 0, 1] }}
+                      className="flex-1 min-h-0 flex flex-col overflow-hidden"
+                    >
+                      <div className="shrink-0 px-gutter-md py-gutter-sm border-b soft-divider-b flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          {(openArtifact.status === "pending" || openArtifact.status === "processing") && (
+                            <Loader variant="classic" size="sm" className="shrink-0" />
+                          )}
+                          <h2 className="font-headline text-title-md text-light-on-surface truncate">
+                            {openArtifact.title}
+                            {openArtifact.generation > 1 ? ` · v${openArtifact.generation}` : ""}
+                          </h2>
+                        </div>
+                        <button
+                          type="button"
+                          aria-label="Fermer l’artefact"
+                          onClick={() => setActiveArtifactId(null)}
+                          className="w-8 h-8 rounded-full flex items-center justify-center text-light-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container transition-colors shrink-0"
+                        >
+                          <span className="material-symbols-outlined text-[18px]">close</span>
+                        </button>
+                      </div>
+
+                      <div className="flex-1 min-h-0 overflow-y-auto workspace-scroll p-gutter-md flex flex-col gap-3">
+                        {openArtifact.status === "failed" && openArtifact.errorMessage && (
+                          <p className="text-label-sm text-light-error">{openArtifact.errorMessage}</p>
+                        )}
+                        {(openArtifact.status === "pending" || openArtifact.status === "processing") && (
+                          <p className="text-body-md text-light-on-surface-variant">
+                            Génération locale en cours…
+                          </p>
+                        )}
+                        {openArtifact.status === "ready" && (
+                          <StudioArtifactView
+                            kind={
+                              openArtifact.format === "flashcards"
+                                ? "report"
+                                : openArtifact.format === "quiz"
+                                  ? "quiz"
+                                  : "note"
+                            }
+                            content={openArtifact.content}
+                            onJumpPage={(p) => void openPagePreview(p)}
+                          />
+                        )}
+                      </div>
+
+                      <div className="shrink-0 px-gutter-md py-gutter-sm border-t soft-divider-t flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {openArtifact.files.some((f) => f.role === "primary") && (
+                            <button
+                              type="button"
+                              onClick={() => void downloadArtifact(openArtifact.id, "primary")}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm"
+                            >
+                              <span className="material-symbols-outlined text-[14px]">download</span>
+                              Télécharger
+                            </button>
+                          )}
+                          {(openArtifact.status === "pending" || openArtifact.status === "processing") ? (
+                            <button
+                              type="button"
+                              onClick={() => void cancelArtifact(openArtifact.id)}
+                              className="px-2.5 py-1 rounded-full border border-light-outline-variant font-label text-label-sm text-light-on-surface hover:bg-light-surface-container"
+                            >
+                              Annuler
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => void regenerateArtifact(openArtifact.id)}
+                              className="px-2.5 py-1 rounded-full border border-light-outline-variant font-label text-label-sm text-light-on-surface hover:bg-light-surface-container"
+                            >
+                              Régénérer
+                            </button>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          aria-label="Supprimer l’artefact"
+                          onClick={() => {
+                            setActiveArtifactId(null);
+                            void deleteArtifact(openArtifact.id);
+                          }}
+                          className="text-light-on-surface-variant hover:text-light-error transition-colors"
+                        >
+                          <span className="material-symbols-outlined text-[16px]">delete</span>
+                        </button>
+                      </div>
+                    </motion.div>
+                  );
+                })()
               ) : (
                 <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
                   {/* Studio : en-tête et outils, fixés en haut (pas de scroll propre) */}
@@ -3354,7 +3490,7 @@ function WorkspaceScreen({
                         title={tile.format.unavailableReason ?? tile.label}
                         aria-disabled={!tile.configured || undefined}
                         style={!tile.configured ? { opacity: 0.5 } : undefined}
-                        className="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-sm soft-field bg-light-surface-container-lowest hover:bg-[#F3E9DF] dark:hover:bg-[#31403A] hover:border-light-primary/35 transition-colors duration-state-change ease-state-change"
+                        className="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-sm soft-field bg-light-surface-container-lowest hover:bg-[#E7EDE9] dark:hover:bg-[#31403A] hover:border-light-primary/35 transition-colors duration-state-change ease-state-change"
                       >
                         <span className="material-symbols-outlined text-body-lg text-light-on-surface" aria-hidden="true">{tile.icon}</span>
                         <span className="font-label text-label-sm text-light-on-surface">{tile.label}</span>
@@ -3403,90 +3539,47 @@ function WorkspaceScreen({
                     </div>
 
                   {artifacts.length > 0 && (
-                    <div className="px-gutter-md pb-gutter-md flex flex-col gap-gutter-sm">
+                    <div className="px-gutter-md pb-gutter-md flex flex-col gap-1.5">
                       {artifacts.map((artifact) => (
-                        <div key={artifact.id} className="p-gutter-sm rounded-sm soft-card">
-                          <div className="flex items-center justify-between gap-2 mb-1">
-                            <div className="flex items-center gap-2 min-w-0">
-                              {(artifact.status === "pending" || artifact.status === "processing") && (
-                                <Loader variant="classic" size="sm" className="shrink-0" />
-                              )}
+                        <div
+                          key={artifact.id}
+                          onClick={() => setActiveArtifactId(artifact.id)}
+                          role="button"
+                          tabIndex={0}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              setActiveArtifactId(artifact.id);
+                            }
+                          }}
+                          className="p-2.5 rounded-xl soft-card cursor-pointer hover:bg-light-surface-container transition-colors flex items-center justify-between gap-2"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            {(artifact.status === "pending" || artifact.status === "processing") && (
+                              <Loader variant="classic" size="sm" className="shrink-0" />
+                            )}
+                            <div className="min-w-0 flex flex-col">
                               <span className="font-label text-label-sm text-light-on-surface font-semibold truncate">
                                 {artifact.title}
                                 {artifact.generation > 1 ? ` · v${artifact.generation}` : ""}
                               </span>
+                              <span className="font-mono text-mono-xs text-light-on-surface-variant">
+                                {artifact.format} · {artifact.status}
+                              </span>
                             </div>
-                            <span className="font-mono text-mono-xs text-light-on-surface-variant shrink-0">
-                              {artifact.status}
-                            </span>
                           </div>
-                          {artifact.status === "failed" && artifact.errorMessage && (
-                            <p className="text-label-sm text-light-error mb-2">{artifact.errorMessage}</p>
-                          )}
-                          {(artifact.status === "pending" || artifact.status === "processing") && (
-                            <p className="text-body-md text-light-on-surface-variant mb-2">
-                              Génération locale en cours…
-                            </p>
-                          )}
-                          {artifact.status === "ready" &&
-                            (artifact.format === "html" ? (
-                              <iframe
-                                title={artifact.title}
-                                sandbox=""
-                                srcDoc={artifact.content}
-                                className="w-full h-64 rounded-sm border border-light-outline-variant bg-white"
-                              />
-                            ) : (
-                              <StudioArtifactView
-                                kind={
-                                  artifact.format === "flashcards"
-                                    ? "report"
-                                    : artifact.format === "quiz"
-                                      ? "quiz"
-                                      : artifact.format === "mindmap"
-                                        ? "mindmap"
-                                        : "note"
-                                }
-                                content={artifact.content}
-                                onJumpPage={(p) => void openPagePreview(p)}
-                              />
-                            ))}
-                          <div className="flex flex-wrap items-center gap-2 mt-2">
-                            {artifact.files.some((f) => f.role === "primary") && (
-                              <button
-                                type="button"
-                                onClick={() => void downloadArtifact(artifact.id, "primary")}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm"
-                              >
-                                <span className="material-symbols-outlined text-[14px]">download</span>
-                                Télécharger
-                              </button>
-                            )}
-                            {(artifact.status === "pending" || artifact.status === "processing") ? (
-                              <button
-                                type="button"
-                                onClick={() => void cancelArtifact(artifact.id)}
-                                className="px-2.5 py-1 rounded-full border border-light-outline-variant font-label text-label-sm text-light-on-surface hover:bg-light-surface-container"
-                              >
-                                Annuler
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => void regenerateArtifact(artifact.id)}
-                                className="px-2.5 py-1 rounded-full border border-light-outline-variant font-label text-label-sm text-light-on-surface hover:bg-light-surface-container"
-                              >
-                                Régénérer
-                              </button>
-                            )}
+                          <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
                             <button
                               type="button"
                               aria-label="Supprimer l’artefact"
                               onClick={() => void deleteArtifact(artifact.id)}
-                              className="text-light-on-surface-variant hover:text-light-error transition-colors"
+                              className="p-1 text-light-on-surface-variant hover:text-light-error transition-colors"
                             >
                               <span className="material-symbols-outlined text-[16px]">delete</span>
                             </button>
+                            <span className="material-symbols-outlined text-[18px] text-light-on-surface-variant">
+                              chevron_right
+                            </span>
                           </div>
                         </div>
                       ))}
@@ -3713,6 +3806,53 @@ function WorkspaceScreen({
                 </div>
               </div>
 
+              {studioComposer.key === "quiz" && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-label text-label-sm text-light-on-surface mb-1">
+                      Niveau
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(["Facile", "Intermédiaire", "Difficile"] as const).map((lvl) => (
+                        <button
+                          key={lvl}
+                          type="button"
+                          onClick={() => setQuizLevel(lvl)}
+                          className={`px-2.5 py-1 rounded-full font-label text-mono-xs border transition-colors ${
+                            quizLevel === lvl
+                              ? "bg-light-primary text-light-on-primary border-light-primary"
+                              : "bg-light-surface-container-low text-light-on-surface-variant border-light-outline-variant"
+                          }`}
+                        >
+                          {lvl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block font-label text-label-sm text-light-on-surface mb-1">
+                      Nombre de questions
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[5, 10, 15].map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => setQuizCount(n)}
+                          className={`px-2.5 py-1 rounded-full font-mono text-mono-xs border transition-colors ${
+                            quizCount === n
+                              ? "bg-light-primary text-light-on-primary border-light-primary"
+                              : "bg-light-surface-container-low text-light-on-surface-variant border-light-outline-variant"
+                          }`}
+                        >
+                          {n}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
               <input
                 type="text"
                 value={studioPrompt}
@@ -3742,7 +3882,11 @@ function WorkspaceScreen({
                   onClick={() => void createStudioJob()}
                   className="inline-flex items-center justify-center gap-1.5 px-4 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm disabled:opacity-50 hover:bg-light-primary-container transition-colors"
                 >
-                  <span className="material-symbols-outlined text-body-md">auto_awesome</span>
+                  {studioLoading ? (
+                    <Loader variant="classic" size="sm" className="[&_div]:bg-white" />
+                  ) : (
+                    <span className="material-symbols-outlined text-body-md">auto_awesome</span>
+                  )}
                   {studioLoading ? "Mise en file…" : "Générer"}
                 </button>
               </div>
