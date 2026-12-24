@@ -34,6 +34,14 @@ CREATE TABLE IF NOT EXISTS workspaces (
     updated_at INTEGER NOT NULL DEFAULT (unixepoch())
 );
 
+CREATE TABLE IF NOT EXISTS library_folders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    workspace_id INTEGER NOT NULL DEFAULT 1,
+    parent_id INTEGER,
+    name TEXT NOT NULL,
+    created_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+
 CREATE TABLE IF NOT EXISTS embedding_indexes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     spec TEXT NOT NULL,
@@ -252,6 +260,21 @@ impl DocumentStatus {
             other => Err(CoreError::InvalidData(format!("unknown document status: {other}"))),
         }
     }
+}
+
+/// A library folder grouping documents inside a workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderRecord {
+    /// Folder identifier.
+    pub id: i64,
+    /// Owning workspace.
+    pub workspace_id: i64,
+    /// Parent folder, `None` at the workspace root.
+    pub parent_id: Option<i64>,
+    /// Display name.
+    pub name: String,
+    /// Unix timestamp (seconds) when the folder was created.
+    pub created_at: i64,
 }
 
 /// Persistent metadata for an indexed document.
@@ -1548,6 +1571,123 @@ impl Store {
         Ok(paths)
     }
 
+    /// Lists folders of a workspace, parents first then name.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if reading fails.
+    pub fn folders(&self, workspace_id: i64) -> Result<Vec<FolderRecord>, CoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, workspace_id, parent_id, name, created_at
+             FROM library_folders WHERE workspace_id = ?1
+             ORDER BY parent_id IS NOT NULL, name COLLATE NOCASE",
+        )?;
+        let rows = stmt.query_map([workspace_id], map_folder_row)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    /// Creates a folder at the workspace root or under `parent_id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::InvalidData`] if the name is blank.
+    pub fn create_folder(
+        &self,
+        workspace_id: i64,
+        name: &str,
+        parent_id: Option<i64>,
+    ) -> Result<FolderRecord, CoreError> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err(CoreError::InvalidData(
+                "le nom du dossier ne peut pas être vide".to_owned(),
+            ));
+        }
+        if self.workspace(workspace_id)?.is_none() {
+            return Err(CoreError::InvalidData(format!(
+                "workspace introuvable : {workspace_id}"
+            )));
+        }
+        self.conn.execute(
+            "INSERT INTO library_folders (workspace_id, parent_id, name) VALUES (?1, ?2, ?3)",
+            params![workspace_id, parent_id, trimmed],
+        )?;
+        let id = self.conn.last_insert_rowid();
+        self.folder(id)?
+            .ok_or_else(|| CoreError::InvalidData("dossier could not be read back".to_owned()))
+    }
+
+    /// Fetches one folder.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if reading fails.
+    pub fn folder(&self, id: i64) -> Result<Option<FolderRecord>, CoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, workspace_id, parent_id, name, created_at FROM library_folders WHERE id = ?1",
+        )?;
+        stmt.query_row([id], map_folder_row)
+            .optional()
+            .map_err(CoreError::from)
+    }
+
+    /// Renames a folder.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::InvalidData`] if the name is blank.
+    pub fn rename_folder(&self, id: i64, name: &str) -> Result<(), CoreError> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err(CoreError::InvalidData(
+                "le nom du dossier ne peut pas être vide".to_owned(),
+            ));
+        }
+        self.conn.execute(
+            "UPDATE library_folders SET name = ?1 WHERE id = ?2",
+            params![trimmed, id],
+        )?;
+        Ok(())
+    }
+
+    /// Deletes a folder. Documents inside are moved to the workspace root.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if the update fails.
+    pub fn delete_folder(&self, id: i64) -> Result<(), CoreError> {
+        self.conn.execute(
+            "UPDATE documents SET folder_id = NULL WHERE folder_id = ?1",
+            [id],
+        )?;
+        self.conn
+            .execute("UPDATE library_folders SET parent_id = NULL WHERE parent_id = ?1", [id])?;
+        self.conn
+            .execute("DELETE FROM library_folders WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Moves a document to a folder (`None` = workspace root).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if the update fails.
+    pub fn set_document_folder(
+        &self,
+        document_id: DocumentId,
+        folder_id: Option<i64>,
+    ) -> Result<(), CoreError> {
+        self.conn.execute(
+            "UPDATE documents SET folder_id = ?1 WHERE id = ?2",
+            params![folder_id, document_id.get()],
+        )?;
+        Ok(())
+    }
+
     /// Records an active embedding index spec, retiring the previous active one when it changes.
     /// Reuses the current active index when the spec and vector table are unchanged.
     ///
@@ -1929,6 +2069,16 @@ fn map_document_row(row: &Row<'_>) -> rusqlite::Result<DocumentRecord> {
     })
 }
 
+fn map_folder_row(row: &Row<'_>) -> rusqlite::Result<FolderRecord> {
+    Ok(FolderRecord {
+        id: row.get(0)?,
+        workspace_id: row.get(1)?,
+        parent_id: row.get(2)?,
+        name: row.get(3)?,
+        created_at: row.get(4)?,
+    })
+}
+
 fn map_workspace_row(row: &Row<'_>) -> rusqlite::Result<WorkspaceRecord> {
     Ok(WorkspaceRecord {
         id: row.get(0)?,
@@ -2240,6 +2390,28 @@ mod tests {
         let removed = store.delete_document(doc_id)?;
         assert_eq!(removed.as_deref(), Some("/data/reseaux.pdf"));
         assert!(store.document(doc_id)?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn folders_crud_and_document_move() -> Result<(), CoreError> {
+        let mut store = Store::open_in_memory()?;
+        assert!(store.folders(1)?.is_empty());
+        assert!(store.create_folder(1, "  ", None).is_err());
+        let folder = store.create_folder(1, "  Droit  ", None)?;
+        assert_eq!(folder.name, "Droit");
+        store.rename_folder(folder.id, "Droit public")?;
+        assert_eq!(
+            store.folder(folder.id)?.map(|f| f.name),
+            Some("Droit public".to_owned())
+        );
+
+        let (doc_id, _) = store.insert_document(&sample_doc(), &[], &[], 5)?;
+        store.set_document_folder(doc_id, Some(folder.id))?;
+        assert_eq!(store.document(doc_id)?.and_then(|d| d.folder_id), Some(folder.id));
+        store.delete_folder(folder.id)?;
+        assert!(store.folder(folder.id)?.is_none());
+        assert_eq!(store.document(doc_id)?.and_then(|d| d.folder_id), None);
         Ok(())
     }
 

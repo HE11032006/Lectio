@@ -3,6 +3,7 @@
 use std::{
     io::Cursor,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 use image::{ImageFormat, RgbaImage};
@@ -55,6 +56,14 @@ impl Default for PdfiumBackend {
 
 impl PdfBackend for PdfiumBackend {
     fn extract_pages(&self, path: &Path) -> Result<Vec<ExtractedPage>, CoreError> {
+        self.extract_pages_with_cancel(path, None)
+    }
+
+    fn extract_pages_with_cancel(
+        &self,
+        path: &Path,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Vec<ExtractedPage>, CoreError> {
         let pdfium = self.bind()?;
         let document = pdfium
             .load_pdf_from_file(path, None)
@@ -62,6 +71,9 @@ impl PdfBackend for PdfiumBackend {
 
         let mut pages = Vec::with_capacity(usize::from(document.pages().len()));
         for (index, page) in document.pages().iter().enumerate() {
+            if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                return Err(CoreError::Cancelled);
+            }
             let page_num_u32 = u32::try_from(index + 1)
                 .map_err(|_| CoreError::PdfBackend("nombre de pages hors limites".to_owned()))?;
             let page_no = PageNumber::new(page_num_u32)?;

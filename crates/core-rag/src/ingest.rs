@@ -4,6 +4,7 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 use crate::{
@@ -56,13 +57,52 @@ pub fn ingest_pdf_in_workspace(
     library_dir: &Path,
     workspace_id: i64,
 ) -> Result<IngestReport, CoreError> {
+    ingest_pdf_in_workspace_cancellable(
+        store,
+        backend,
+        source_path,
+        library_dir,
+        workspace_id,
+        None,
+    )
+}
+
+/// Like [`ingest_pdf_in_workspace`], stopping when `cancel` is set.
+///
+/// # Errors
+///
+/// Returns [`CoreError::Cancelled`] if the flag is set, or the usual ingest errors.
+pub fn ingest_pdf_in_workspace_cancellable(
+    store: &mut Store,
+    backend: &dyn PdfBackend,
+    source_path: &Path,
+    library_dir: &Path,
+    workspace_id: i64,
+    cancel: Option<&AtomicBool>,
+) -> Result<IngestReport, CoreError> {
     let tesseract = TesseractOcr::new();
     let ocr: Option<&dyn OcrBackend> = if TesseractOcr::is_available() {
         Some(&tesseract)
     } else {
         None
     };
-    ingest_pdf_with_ocr_in_workspace(store, backend, ocr, source_path, library_dir, workspace_id)
+    ingest_pdf_with_ocr_in_workspace(
+        store,
+        backend,
+        ocr,
+        source_path,
+        library_dir,
+        workspace_id,
+        cancel,
+    )
+}
+
+fn throw_if_cancelled(cancel: Option<&AtomicBool>) -> Result<(), CoreError> {
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        Err(CoreError::Cancelled)
+    } else {
+        Ok(())
+    }
 }
 
 /// Imports a PDF atomically using an explicit optional [`OcrBackend`] for poor-text pages
@@ -78,7 +118,7 @@ pub fn ingest_pdf_with_ocr(
     source_path: &Path,
     library_dir: &Path,
 ) -> Result<IngestReport, CoreError> {
-    ingest_pdf_with_ocr_in_workspace(store, backend, ocr, source_path, library_dir, 1)
+    ingest_pdf_with_ocr_in_workspace(store, backend, ocr, source_path, library_dir, 1, None)
 }
 
 /// Imports a PDF atomically into a workspace using an explicit optional [`OcrBackend`].
@@ -93,6 +133,7 @@ pub fn ingest_pdf_with_ocr_in_workspace(
     source_path: &Path,
     library_dir: &Path,
     workspace_id: i64,
+    cancel: Option<&AtomicBool>,
 ) -> Result<IngestReport, CoreError> {
     if !source_path.is_file() {
         return Err(CoreError::PdfBackend(format!(
@@ -101,14 +142,18 @@ pub fn ingest_pdf_with_ocr_in_workspace(
         )));
     }
 
+    throw_if_cancelled(cancel)?;
     validate_pdf_extension(source_path)?;
     validate_pdf_signature(source_path)?;
+    throw_if_cancelled(cancel)?;
     if store.workspace(workspace_id)?.is_none() {
         return Err(CoreError::InvalidData(format!(
             "workspace introuvable : {workspace_id}"
         )));
     }
+    throw_if_cancelled(cancel)?;
     let source_hash = hash_file_blake3(source_path)?;
+    throw_if_cancelled(cancel)?;
 
     // Déduplication : le même contenu dans le même workspace ne crée pas de doublon.
     if let Some(existing) = store.document_by_dedup_key(workspace_id, &source_hash)? {
@@ -156,6 +201,7 @@ pub fn ingest_pdf_with_ocr_in_workspace(
         created_managed = true;
     }
 
+    throw_if_cancelled(cancel)?;
     let result = index_managed_pdf(
         store,
         backend,
@@ -164,6 +210,7 @@ pub fn ingest_pdf_with_ocr_in_workspace(
         &managed_path,
         workspace_id,
         source_hash,
+        cancel,
     );
     if result.is_err() && created_managed {
         let _ = fs::remove_file(&managed_path);
@@ -179,10 +226,13 @@ fn index_managed_pdf(
     managed_path: &Path,
     workspace_id: i64,
     source_hash: String,
+    cancel: Option<&AtomicBool>,
 ) -> Result<IngestReport, CoreError> {
-    let mut pages = backend.extract_pages(managed_path)?;
+    throw_if_cancelled(cancel)?;
+    let mut pages = backend.extract_pages_with_cancel(managed_path, cancel)?;
     if let Some(ocr_engine) = ocr {
         for page in &mut pages {
+            throw_if_cancelled(cancel)?;
             if page.text.trim().chars().count() < DEFAULT_POOR_TEXT_THRESHOLD_CHARS {
                 if let Ok(png) = backend.render_page(managed_path, page.page_no, 1600) {
                     if let Ok(ocr_text) = ocr_engine.recognize_png(&png) {
@@ -197,6 +247,7 @@ fn index_managed_pdf(
     let page_count = u32::try_from(pages.len())
         .map_err(|_| CoreError::PdfBackend("nombre de pages hors limites".to_owned()))?;
 
+    throw_if_cancelled(cancel)?;
     let config = ChunkConfig::new(180, 30)?;
     let mut chunks = Vec::new();
     for page in &pages {

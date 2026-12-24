@@ -23,4 +23,7 @@ pub enum CoreError {
     /// A local LLM or embedding service call failed.
     #[error("local model error: {0}")]
     Llm(String),
+    /// The user cancelled a long-running local job (import).
+    #[error("opération annulée")]
+    Cancelled,
 }

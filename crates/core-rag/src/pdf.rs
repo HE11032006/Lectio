@@ -1,6 +1,6 @@
 //! PDF extraction and rendering abstractions.
 
-use std::{num::NonZeroU32, path::Path};
+use std::{num::NonZeroU32, path::Path, sync::atomic::AtomicBool};
 
 use crate::CoreError;
 
@@ -44,6 +44,20 @@ pub trait PdfBackend: Send + Sync {
     ///
     /// Returns [`CoreError::PdfBackend`] when the PDF cannot be read or extracted.
     fn extract_pages(&self, path: &Path) -> Result<Vec<ExtractedPage>, CoreError>;
+
+    /// Like [`PdfBackend::extract_pages`], stopping between pages if `cancel` is set.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Cancelled`] when the flag is set, or [`CoreError::PdfBackend`].
+    fn extract_pages_with_cancel(
+        &self,
+        path: &Path,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Vec<ExtractedPage>, CoreError> {
+        let _ = cancel;
+        self.extract_pages(path)
+    }
 
     /// Renders one PDF page to PNG bytes at the requested pixel width.
     ///
