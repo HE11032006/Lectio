@@ -1,5 +1,6 @@
 import React from "react";
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { ArrowUp, ChevronDown, Cpu, Globe, Mic, Sparkles, Square, StopCircle } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import { cn } from "@/lib/utils";
@@ -39,6 +40,8 @@ export interface PromptInputBoxProps {
   onEffortChange: (effort: ReasoningEffort) => void;
   activeSourcesCount: number;
   className?: string;
+  whisperAvailable?: boolean;
+  onDictationNotice?: (message: string) => void;
 }
 
 const SLASH_COMMANDS = [
@@ -63,6 +66,8 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
       onEffortChange,
       activeSourcesCount,
       className,
+      whisperAvailable = false,
+      onDictationNotice,
     },
     ref
   ) => {
@@ -72,6 +77,13 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
     const [effortOpen, setEffortOpen] = React.useState(false);
     const [isRecording, setIsRecording] = React.useState(false);
     const [recordTime, setRecordTime] = React.useState(0);
+    const [dictating, setDictating] = React.useState(false);
+    const captureRef = React.useRef<{
+      stream: MediaStream;
+      ctx: AudioContext;
+      chunks: Float32Array[];
+      processor: ScriptProcessorNode;
+    } | null>(null);
     const textareaRef = React.useRef<HTMLTextAreaElement>(null);
     const rootRef = React.useRef<HTMLDivElement | null>(null);
     const setRootRef = React.useCallback(
@@ -114,6 +126,68 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
       const id = window.setInterval(() => setRecordTime((t) => t + 1), 1000);
       return () => window.clearInterval(id);
     }, [isRecording]);
+
+    const stopCapture = React.useCallback(async (): Promise<string | null> => {
+      const capture = captureRef.current;
+      captureRef.current = null;
+      setIsRecording(false);
+      if (!capture) return null;
+      capture.processor.disconnect();
+      capture.stream.getTracks().forEach((track) => track.stop());
+      const length = capture.chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+      const samples = new Float32Array(length);
+      let offset = 0;
+      for (const chunk of capture.chunks) {
+        samples.set(chunk, offset);
+        offset += chunk.length;
+      }
+      const wav = encodeWav(samples, capture.ctx.sampleRate || 16000);
+      await capture.ctx.close().catch(() => undefined);
+      return arrayBufferToBase64(wav);
+    }, []);
+
+    const startCapture = React.useCallback(async () => {
+      if (!isTauri() || !whisperAvailable) {
+        onDictationNotice?.(
+          "Whisper n'est pas installé. Installez-le pour dicter en local."
+        );
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const ctx = new AudioContext({ sampleRate: 16000 });
+        const source = ctx.createMediaStreamSource(stream);
+        const processor = ctx.createScriptProcessor(4096, 1, 1);
+        const chunks: Float32Array[] = [];
+        processor.onaudioprocess = (event) => {
+          chunks.push(new Float32Array(event.inputBuffer.getChannelData(0)));
+        };
+        const mute = ctx.createGain();
+        mute.gain.value = 0;
+        source.connect(processor);
+        processor.connect(mute);
+        mute.connect(ctx.destination);
+        captureRef.current = { stream, ctx, chunks, processor };
+        setIsRecording(true);
+      } catch {
+        onDictationNotice?.("Le microphone est indisponible ou a été refusé.");
+      }
+    }, [onDictationNotice, whisperAvailable]);
+
+    const finishDictation = React.useCallback(async () => {
+      const audio = await stopCapture();
+      if (!audio) return;
+      setDictating(true);
+      try {
+        const text = await invoke<string>("transcribe_audio", { audioBase64: audio });
+        const next = value.trim() ? `${value.trim()} ${text}` : text;
+        onValueChange(next);
+      } catch (error) {
+        onDictationNotice?.(String(error));
+      } finally {
+        setDictating(false);
+      }
+    }, [onDictationNotice, onValueChange, stopCapture, value]);
 
     const handleSubmit = () => {
       const trimmed = value.trim();
@@ -391,17 +465,17 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
                 <TooltipTrigger asChild>
                   <button
                     type="button"
-                    aria-label={isLoading ? "Arrêter la génération" : hasContent ? "Envoyer la question" : "Dicter"}
-                    disabled={disabled}
+                    aria-label={isLoading ? "Arrêter la génération" : isRecording ? "Arrêter la dictée" : hasContent ? "Envoyer la question" : "Dicter"}
+                    disabled={disabled || dictating}
                     onClick={() => {
                       if (isLoading && onStop) {
                         onStop();
                       } else if (isRecording) {
-                        setIsRecording(false);
+                        void finishDictation();
                       } else if (hasContent) {
                         handleSubmit();
                       } else {
-                        setIsRecording(true);
+                        void startCapture();
                       }
                     }}
                     className={cn(
@@ -425,7 +499,17 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
                   </button>
                 </TooltipTrigger>
                 <TooltipContent>
-                  {isLoading ? "Arrêter la génération" : isRecording ? "Arrêter" : hasContent ? "Envoyer (Entrée)" : "Message vocal"}
+                  {isLoading
+                    ? "Arrêter la génération"
+                    : dictating
+                      ? "Transcription…"
+                      : isRecording
+                        ? "Arrêter la dictée"
+                        : hasContent
+                          ? "Envoyer (Entrée)"
+                          : whisperAvailable
+                            ? "Dicter (Whisper local)"
+                            : "Dictée indisponible (Whisper absent)"}
                 </TooltipContent>
               </Tooltip>
             </div>
@@ -435,3 +519,43 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
   }
 );
 PromptInputBox.displayName = "PromptInputBox";
+
+function encodeWav(samples: Float32Array, sampleRate: number): ArrayBuffer {
+  const buffer = new ArrayBuffer(44 + samples.length * 2);
+  const view = new DataView(buffer);
+  const writeString = (offset: number, value: string) => {
+    for (let i = 0; i < value.length; i += 1) {
+      view.setUint8(offset + i, value.charCodeAt(i));
+    }
+  };
+  writeString(0, "RIFF");
+  view.setUint32(4, 36 + samples.length * 2, true);
+  writeString(8, "WAVE");
+  writeString(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeString(36, "data");
+  view.setUint32(40, samples.length * 2, true);
+  let offset = 44;
+  for (let i = 0; i < samples.length; i += 1) {
+    const sample = Math.max(-1, Math.min(1, samples[i]));
+    view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+    offset += 2;
+  }
+  return buffer;
+}
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}

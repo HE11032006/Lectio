@@ -406,7 +406,7 @@ function SettingsDialog({
   setUsername: (name: string) => void;
   theme: "light" | "dark";
   setTheme: (next: "light" | "dark") => void;
-  capabilities: { ocrAvailable: boolean; audioStudioAvailable: boolean };
+  capabilities: { ocrAvailable: boolean; audioStudioAvailable: boolean; whisperAvailable?: boolean };
   storageStats: { dataDir: string; totalBytes: number; documentCount: number } | null;
   onPersistSetting: (key: string, value: string) => void;
   onLocalModelsDetected: (models: LocalModelInfo[]) => void;

@@ -2,7 +2,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { AnimatePresence, motion } from "framer-motion";
-import { FileText, Lightbulb, MessageSquareText, Search } from "lucide-react";
+import { MessageSquareText } from "lucide-react";
 import {
   createContext,
   useContext,
@@ -25,18 +25,11 @@ import {
 } from "./components/empty-state";
 import { ErrorState } from "./components/error-state";
 import { PromptInputBox, type ReasoningEffort } from "./components/ui/ai-prompt-box";
-import {
-  ChainOfThought,
-  ChainOfThoughtContent,
-  ChainOfThoughtItem,
-  ChainOfThoughtStep,
-  ChainOfThoughtTrigger,
-} from "./components/ui/chain-of-thought";
 import { FeedbackBar } from "./components/ui/feedback-bar";
 import { Loader } from "./components/ui/loader";
 import { Source, SourceContent, SourceTrigger } from "./components/ui/source";
 import { StreamingText } from "./components/streaming-text";
-import { TypingIndicator } from "./components/typing-indicator";
+import { TextShimmer } from "./components/ui/text-shimmer";
 import { Citation as InlineCitation } from "./components/inline-citation";
 import SettingsDialog, {
   ModelSettingsPanel,
@@ -278,37 +271,6 @@ function MessageActions({ content, createdAt }: { content: string; createdAt: nu
   );
 }
 
-function ChatThinking({ hasSources }: { hasSources: boolean }) {
-  return (
-    <ChainOfThought className="w-full">
-      <ChainOfThoughtStep defaultOpen={false}>
-        <ChainOfThoughtTrigger
-          leftIcon={<Lightbulb className="size-4" />}
-          swapIconOnHover
-        >
-          {hasSources ? "Analyse des sources et rédaction…" : "Réflexion…"}
-        </ChainOfThoughtTrigger>
-        <ChainOfThoughtContent>
-          <ChainOfThoughtItem className="flex items-center gap-2">
-            <Search className="size-3.5 shrink-0 text-light-primary" />
-            <span>
-              {hasSources
-                ? "Passages pertinents retrouvés dans vos documents."
-                : "Préparation de la réponse locale…"}
-            </span>
-          </ChainOfThoughtItem>
-          {hasSources && (
-            <ChainOfThoughtItem className="flex items-center gap-2">
-              <FileText className="size-3.5 shrink-0 text-light-primary" />
-              <span>Vérification des citations et synthèse.</span>
-            </ChainOfThoughtItem>
-          )}
-        </ChainOfThoughtContent>
-      </ChainOfThoughtStep>
-    </ChainOfThought>
-  );
-}
-
 function UserMessage({ msg, highlight }: { msg: Message; highlight?: string }) {
   return (
     <div className="flex justify-end">
@@ -341,9 +303,6 @@ function AssistantMessage({
   return (
     <CitationProvider citations={msg.citations} onOpen={onOpen}>
       <article aria-label="Réponse de Lectio" className="flex flex-col gap-gutter-md">
-        {thinking && msg.content.trim() === "" && (
-          <ChatThinking hasSources={msg.citations.length > 0} />
-        )}
         {thinking && msg.content.trim().length > 0 && !/\[citation:\d+\]/.test(msg.content) ? (
           <StreamingText
             segments={[{ text: msg.content }]}
@@ -421,21 +380,6 @@ function ChatViewport({
     [messages]
   );
   const mapKey = mapEntries.map((entry) => entry.id).join("|");
-
-  // Mémorise qu'une citation a déjà été reçue pendant ce run (évite le flash
-  // « Recherche… » → « Rédaction… » si les citations arrivent par lots).
-  const citationsSeenRef = useRef<{ assistantId: number; seen: boolean }>({
-    assistantId: 0,
-    seen: false,
-  });
-  const liveAssistantId = livePair?.[1].id ?? 0;
-  if (citationsSeenRef.current.assistantId !== liveAssistantId) {
-    citationsSeenRef.current = { assistantId: liveAssistantId, seen: false };
-  }
-  if (livePair && livePair[1].citations.length > 0) {
-    citationsSeenRef.current.seen = true;
-  }
-  const hasAnyCitations = Boolean(livePair && citationsSeenRef.current.seen);
 
   useEffect(() => {
     const node = containerRef.current;
@@ -526,10 +470,11 @@ function ChatViewport({
           </div>
         ))}
         {loading && (!livePair || livePair[1].content.trim() === "") && (
-          <article aria-label="Réflexion de Lectio" className="flex flex-col gap-gutter-sm">
-            <ChatThinking hasSources={hasAnyCitations} />
-            <TypingIndicator />
-          </article>
+          <p role="status" aria-label="Rédaction" className="font-label text-[13px]">
+            <TextShimmer duration={2.2} spread={16} className="font-label text-[13px]">
+              Rédaction
+            </TextShimmer>
+          </p>
         )}
         {error && (
           <ErrorState
@@ -655,9 +600,14 @@ function App() {
   const [theme, setTheme] = useState<"light" | "dark">(
     () => (window.localStorage.getItem("lectio_theme") === "dark" ? "dark" : "light")
   );
-  const [capabilities, setCapabilities] = useState<{ ocrAvailable: boolean; audioStudioAvailable: boolean }>({
+  const [capabilities, setCapabilities] = useState<{
+    ocrAvailable: boolean;
+    audioStudioAvailable: boolean;
+    whisperAvailable: boolean;
+  }>({
     ocrAvailable: false,
     audioStudioAvailable: false,
+    whisperAvailable: false,
   });
   const [availableModels, setAvailableModels] = useState<string[]>([
     "qwen2.5:3b",
@@ -725,7 +675,11 @@ function App() {
         if (!status.completed) setView("welcome");
       })
       .catch(() => undefined);
-    void invoke<{ ocrAvailable: boolean; audioStudioAvailable: boolean }>("check_capabilities")
+    void invoke<{
+      ocrAvailable: boolean;
+      audioStudioAvailable: boolean;
+      whisperAvailable: boolean;
+    }>("check_capabilities")
       .then(setCapabilities)
       .catch(() => undefined);
     void invoke<LocalModelInfo[]>("list_local_models")
@@ -932,6 +886,7 @@ function App() {
           availableModels={availableModels}
           onModelChange={updateChatModel}
           audioStudioAvailable={capabilities.audioStudioAvailable}
+          whisperAvailable={capabilities.whisperAvailable}
           onImportPdf={() => void handleImportPdf()}
           goHome={() => {
             refreshDocuments();
@@ -1037,7 +992,7 @@ function InitialSetupScreen({
   onThemePreview,
 }: {
   onFinish: (cfg: SetupResult) => void;
-  capabilities: { ocrAvailable: boolean; audioStudioAvailable: boolean };
+  capabilities: { ocrAvailable: boolean; audioStudioAvailable: boolean; whisperAvailable?: boolean };
   initialTheme: "light" | "dark";
   onThemePreview: (next: "light" | "dark") => void;
 }) {
@@ -2061,6 +2016,7 @@ function WorkspaceScreen({
   availableModels,
   onModelChange,
   audioStudioAvailable: _audioStudioAvailable,
+  whisperAvailable,
   onImportPdf,
   goHome,
   openSettings,
@@ -2075,6 +2031,7 @@ function WorkspaceScreen({
   availableModels: string[];
   onModelChange: (model: string) => void;
   audioStudioAvailable: boolean;
+  whisperAvailable: boolean;
   onImportPdf: () => void;
   goHome: () => void;
   openSettings: (tab?: SettingsTabKey) => void;
@@ -2867,6 +2824,8 @@ function WorkspaceScreen({
       effort={effort}
       onEffortChange={setEffort}
       activeSourcesCount={sourceCount}
+      whisperAvailable={whisperAvailable}
+      onDictationNotice={(message) => setStudioToast(message)}
     />
   );
 
