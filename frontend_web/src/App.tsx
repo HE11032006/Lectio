@@ -140,7 +140,7 @@ function CitationAwareText({
             source={{
               domain: "Source locale",
               title: `Page ${cit.pageNo}`,
-              snippet: `Passage n°${cit.rank} — cliquez pour ouvrir l'aperçu de la page ${cit.pageNo}.`,
+              snippet: `Passage n°${cit.rank} - cliquez pour ouvrir l'aperçu de la page ${cit.pageNo}.`,
             }}
             onClick={() => effectiveOnOpen?.(cit.pageNo, cit.documentId, cit.chunkId)}
             className="mx-0.5 align-baseline"
@@ -387,7 +387,7 @@ function AssistantMessage({
                   onClick={() => onOpen(cit.pageNo, cit.documentId, cit.chunkId)}
                 />
                 <SourceContent
-                  title={`${documentTitle} — page ${cit.pageNo}`}
+                  title={`${documentTitle} - page ${cit.pageNo}`}
                   description={`Passage n°${cit.rank} · source locale`}
                   onClick={() => onOpen(cit.pageNo, cit.documentId, cit.chunkId)}
                 />
@@ -959,7 +959,7 @@ function App() {
 }
 
 /* ============================================================================
-   ÉCRAN 1 : Accueil — Fond Sauge & Papier (1_accueil.raw.html)
+   ÉCRAN 1 : Accueil - Fond Sauge & Papier (1_accueil.raw.html)
 ============================================================================ */
 function WelcomeScreen({ onNext }: { onNext: () => void }) {
   return (
@@ -1489,7 +1489,7 @@ function InitialSetupScreen({
 }
 
 /* ============================================================================
-   ÉCRAN 3 : Mes notebooks — Lectio (3_notebooks.raw.html)
+   ÉCRAN 3 : Mes notebooks - Lectio (3_notebooks.raw.html)
 ============================================================================ */
 type NotebookSort = "recent" | "alpha-asc" | "alpha-desc" | "pages";
 
@@ -1607,7 +1607,7 @@ function NotebooksScreen({
         </div>
 
         <div className="flex items-center gap-gutter-md">
-          {/* Bouton temporaire de dev — à retirer à la fin */}
+          {/* Bouton temporaire de dev - à retirer à la fin */}
           <button
             type="button"
             onClick={onReplayWelcome}
@@ -2020,7 +2020,7 @@ function NotebooksScreen({
 }
 
 /* ============================================================================
-   ÉCRAN 4 : Espace de travail — Lectio (4_workspace.raw.html)
+   ÉCRAN 4 : Espace de travail - Lectio (4_workspace.raw.html)
 ============================================================================ */
 function WorkspaceScreen({
   activeDoc,
@@ -3140,7 +3140,7 @@ function WorkspaceScreen({
                       <li>
                         <button type="button" className="w-full flex items-center gap-gutter-sm px-gutter-sm py-2 rounded-sm text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface">
                           <MessageSquareText className="w-4 h-4 shrink-0" aria-hidden="true" />
-                          <span className="font-body text-body-md truncate">Correction TD — Graphes orientés</span>
+                          <span className="font-body text-body-md truncate">Correction TD - Graphes orientés</span>
                         </button>
                       </li>
                     </>
@@ -3864,7 +3864,7 @@ function WorkspaceScreen({
                 type="text"
                 value={studioPrompt}
                 onChange={(e) => setStudioPrompt(e.target.value)}
-                placeholder="Prompt (optionnel) — ex. insister sur les risques"
+                placeholder="Prompt (optionnel) - ex. insister sur les risques"
                 className="w-full px-3.5 py-2.5 rounded-xl bg-light-surface-container-lowest border border-light-outline-variant font-body text-[15px] text-light-on-surface focus:border-light-primary focus:ring-0 focus:outline-none"
               />
               <input

@@ -125,7 +125,7 @@ export function isEmbeddingModel(model: { name: string; capabilities?: string[] 
 }
 
 function formatModelSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "—";
+  if (!Number.isFinite(bytes) || bytes <= 0) return "-";
   const mb = bytes / (1024 * 1024);
   if (mb >= 1024) return `${(mb / 1024).toFixed(1)} Go`;
   return `${Math.round(mb)} Mo`;
@@ -305,7 +305,7 @@ export function ModelSettingsPanel({
         </p>
         {pullingModel && (
           <p className="mt-3 font-body text-[13px] leading-5 text-light-on-surface-variant">
-            Téléchargement de {pullingModel} en cours — gardez Lectio ouvert.
+            Téléchargement de {pullingModel} en cours - gardez Lectio ouvert.
           </p>
         )}
         {pullError && (
@@ -503,7 +503,7 @@ function SettingsDialog({
         setUpdateStatus({
           kind: "result",
           available: true,
-          text: `Version ${result.latestVersion} disponible${result.releaseUrl ? ` — ${result.releaseUrl}` : ""}`,
+          text: `Version ${result.latestVersion} disponible${result.releaseUrl ? ` - ${result.releaseUrl}` : ""}`,
         });
       } else if (result.latestVersion) {
         setUpdateStatus({
@@ -554,10 +554,10 @@ function SettingsDialog({
       title: "Général",
       desc: "Réglez la langue de l’interface, le comportement à l’ouverture et l’affichage automatique des pages citées dans vos cours.",
       rows: [
-        { title: "Langue de l’interface", desc: "Français (FR) — interface et résumés de cours", options: ["Français", "English"] },
+        { title: "Langue de l’interface", desc: "Français (FR) - interface et résumés de cours", options: ["Français", "English"] },
         { title: "À l’ouverture de Lectio", desc: "Afficher la liste de mes notebooks ou reprendre le dernier cours", options: ["Mes notebooks", "Dernier cours"] },
         { title: "Aperçu automatique de la page citée", desc: "Ouvrir la miniature du PDF dès qu’une citation est sélectionnée", options: ["Activé", "Désactivé"], primary: true },
-        { title: "Mises à jour", desc: "Vérification manuelle dans l’onglet À propos — aucune requête automatique.", options: ["Ouvrir"] },
+        { title: "Mises à jour", desc: "Vérification manuelle dans l’onglet À propos - aucune requête automatique.", options: ["Ouvrir"] },
       ],
     },
     appearance: {
@@ -591,7 +591,7 @@ function SettingsDialog({
       title: "Modèles d’image",
       desc: "Génération d’images et d’infographies en local. Aucun modèle d’image n’est configuré pour l’instant : ces formats restent indisponibles dans le catalogue Studio.",
       rows: [
-        { title: "Modèle d’image local", desc: "Non configuré — les formats Image, Infographic et Comic sont désactivés", options: ["Configurer"], primary: true },
+        { title: "Modèle d’image local", desc: "Non configuré - les formats Image, Infographic et Comic sont désactivés", options: ["Configurer"], primary: true },
       ],
     },
     "audio-models": {
@@ -639,7 +639,7 @@ function SettingsDialog({
       title: "Réseau",
       desc: "Lectio fonctionne hors ligne par défaut. La recherche de sources web reste désactivée tant qu’aucun serveur n’est configuré.",
       rows: [
-        { title: "Serveur de recherche web", desc: "Aucun serveur configuré — mode hors ligne strict", options: ["Désactivé", "Activé"], primary: true },
+        { title: "Serveur de recherche web", desc: "Aucun serveur configuré - mode hors ligne strict", options: ["Désactivé", "Activé"], primary: true },
       ],
     },
     plugins: {
@@ -690,7 +690,7 @@ function SettingsDialog({
       title: "Prise en charge d’Office",
       desc: "LibreOffice permet à Lectio d’afficher les pages Word et PowerPoint telles qu’Office les met en page, de mettre de vrais totaux dans les classeurs qu’il crée et de convertir des documents en PDF. C’est facultatif et gratuit, et rien n’est téléchargé avant que vous l’activiez.",
       rows: [
-        { title: "Module LibreOffice local", desc: "Non installé — environ 340 Mo hors-ligne", options: ["Activer", "Activé"], primary: true },
+        { title: "Module LibreOffice local", desc: "Non installé - environ 340 Mo hors-ligne", options: ["Activer", "Activé"], primary: true },
       ],
     },
     "report-issue": {
@@ -702,7 +702,7 @@ function SettingsDialog({
     },
     about: {
       title: "À propos",
-      desc: "Lectio — votre carnet de cours IA local, conçu pour retrouver et vérifier chaque passage cité dans vos PDF.",
+      desc: "Lectio - votre carnet de cours IA local, conçu pour retrouver et vérifier chaque passage cité dans vos PDF.",
       rows: [],
     },
   };
