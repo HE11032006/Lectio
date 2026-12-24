@@ -52,6 +52,7 @@ import "./App.css";
 
 const TESSERACT_GUIDE_URL = "https://github.com/UB-Mannheim/tesseract/wiki";
 const WHISPER_GUIDE_URL = "https://github.com/openai/whisper#setup";
+const OLLAMA_GUIDE_URL = "https://ollama.com/download";
 
 async function openExternalGuide(url: string) {
   if (isTauri()) {
@@ -666,7 +667,7 @@ function App() {
     () => window.localStorage.getItem("lectio_chat_model") || "qwen2.5:3b"
   );
   const [embedModel, setEmbedModel] = useState<string>(
-    () => window.localStorage.getItem("lectio_embed_model") || "bge-m3"
+    () => window.localStorage.getItem("lectio_embed_model") || "onnx:multilingual-e5-small"
   );
   const [username, setUsername] = useState<string>(
     () => window.localStorage.getItem("lectio_username") || ""
@@ -678,10 +679,12 @@ function App() {
     ocrAvailable: boolean;
     audioStudioAvailable: boolean;
     whisperAvailable: boolean;
+    ollamaAvailable: boolean;
   }>({
     ocrAvailable: false,
     audioStudioAvailable: false,
     whisperAvailable: false,
+    ollamaAvailable: false,
   });
   const [availableModels, setAvailableModels] = useState<string[]>([
     "qwen2.5:3b",
@@ -760,6 +763,7 @@ function App() {
       ocrAvailable: boolean;
       audioStudioAvailable: boolean;
       whisperAvailable: boolean;
+      ollamaAvailable: boolean;
     }>("check_capabilities")
       .then(setCapabilities)
       .catch(() => undefined);
@@ -999,6 +1003,7 @@ function App() {
               ocrAvailable: boolean;
               audioStudioAvailable: boolean;
               whisperAvailable: boolean;
+              ollamaAvailable: boolean;
             }>("check_capabilities")
               .then(setCapabilities)
               .catch(() => undefined);
@@ -1008,13 +1013,13 @@ function App() {
             updateUsername(cfg.username);
             updateTheme(cfg.theme);
             updateChatModel(cfg.chatModel);
-            updateEmbedModel(cfg.embedModel || "bge-m3");
+            updateEmbedModel(cfg.embedModel || "onnx:multilingual-e5-small");
             persistSetting("models_dir", cfg.modelsDir);
             if (isTauri()) {
               void invoke("set_library_dir", { path: cfg.libraryDir })
                 .then(() =>
                   invoke("complete_onboarding", {
-                    embeddingModel: cfg.embedModel || "bge-m3",
+                    embeddingModel: cfg.embedModel || "onnx:multilingual-e5-small",
                   })
                 )
                 .catch(() => undefined);
@@ -1048,6 +1053,19 @@ function App() {
           onSetDocIcon={(id, icon) => void handleSetDocumentIcon(id, icon)}
           onReindexDoc={(id) => void handleReindexDocument(id)}
           onDeleteDoc={(id) => void handleDeleteDocument(id)}
+          ollamaAvailable={capabilities.ollamaAvailable}
+          onInstallOllama={() => void openExternalGuide(OLLAMA_GUIDE_URL)}
+          onRecheckOllama={() => {
+            if (!isTauri()) return;
+            void invoke<{
+              ocrAvailable: boolean;
+              audioStudioAvailable: boolean;
+              whisperAvailable: boolean;
+              ollamaAvailable: boolean;
+            }>("check_capabilities")
+              .then(setCapabilities)
+              .catch(() => undefined);
+          }}
           openDocument={(doc) => {
             setActiveDoc(doc);
             setView("workspace");
@@ -1095,6 +1113,7 @@ function App() {
               ocrAvailable: boolean;
               audioStudioAvailable: boolean;
               whisperAvailable: boolean;
+              ollamaAvailable: boolean;
             }>("check_capabilities")
               .then(setCapabilities)
               .catch(() => undefined);
@@ -1184,7 +1203,12 @@ function InitialSetupScreen({
   onRecheckCapabilities,
 }: {
   onFinish: (cfg: SetupResult) => void;
-  capabilities: { ocrAvailable: boolean; audioStudioAvailable: boolean; whisperAvailable?: boolean };
+  capabilities: {
+    ocrAvailable: boolean;
+    audioStudioAvailable: boolean;
+    whisperAvailable?: boolean;
+    ollamaAvailable?: boolean;
+  };
   initialTheme: "light" | "dark";
   onThemePreview: (next: "light" | "dark") => void;
   onRecheckCapabilities: () => void;
@@ -1195,7 +1219,7 @@ function InitialSetupScreen({
   const [libraryDir, setLibraryDir] = useState("~/Documents/Lectio/Cours");
   const [modelsDir, setModelsDir] = useState("~/Documents/Lectio/Modeles");
   const [chatModel, setChatModel] = useState("qwen2.5:3b");
-  const [embedModel, setEmbedModel] = useState("bge-m3");
+  const [embedModel, setEmbedModel] = useState("onnx:multilingual-e5-small");
   const [localModels, setLocalModels] = useState<LocalModelInfo[]>([]);
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelsError, setModelsError] = useState<string | null>(null);
@@ -1600,6 +1624,34 @@ function InitialSetupScreen({
                   <div className="py-5 soft-divider-b flex items-start justify-between gap-8">
                     <div className="min-w-0">
                       <p className="font-body text-[14px] leading-5 font-medium text-light-on-surface">
+                        Ollama (chat)
+                      </p>
+                      <p className="mt-1 font-body text-[13px] leading-5 text-light-on-surface-variant">
+                        {capabilities.ollamaAvailable
+                          ? "Ollama répond sur localhost:11434. Vous pouvez poser des questions sur vos PDF."
+                          : "Ollama n’est pas détecté. Sans lui, Lectio importe et cherche (embedder embarqué), mais ne rédige pas de réponses. Installez Ollama, démarrez-le, puis revérifiez. Lectio ne télécharge pas Ollama lui-même."}
+                      </p>
+                      {!capabilities.ollamaAvailable && (
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            className={secondaryButton}
+                            onClick={() => void openExternalGuide(OLLAMA_GUIDE_URL)}
+                          >
+                            Télécharger Ollama
+                          </button>
+                          <button type="button" className={secondaryButton} onClick={onRecheckCapabilities}>
+                            Revérifier
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                    <Tag>{capabilities.ollamaAvailable ? "Détecté" : "Indisponible"}</Tag>
+                  </div>
+
+                  <div className="py-5 soft-divider-b flex items-start justify-between gap-8">
+                    <div className="min-w-0">
+                      <p className="font-body text-[14px] leading-5 font-medium text-light-on-surface">
                         OCR pour PDF scannés (Tesseract)
                       </p>
                       <p className="mt-1 font-body text-[13px] leading-5 text-light-on-surface-variant">
@@ -1733,6 +1785,9 @@ function NotebooksScreen({
   onDeleteFolder,
   onMoveDoc,
   onMoveFolder,
+  ollamaAvailable = true,
+  onInstallOllama,
+  onRecheckOllama,
   onRenameDoc,
   onSetDocIcon,
   onReindexDoc,
@@ -1754,6 +1809,9 @@ function NotebooksScreen({
   onDeleteFolder: (id: number) => void;
   onMoveDoc: (id: number, folderId: number | null) => void;
   onMoveFolder: (id: number, parentId: number | null) => void;
+  ollamaAvailable?: boolean;
+  onInstallOllama?: () => void;
+  onRecheckOllama?: () => void;
   onRenameDoc: (id: number, title: string) => void;
   onSetDocIcon: (id: number, icon: string) => void;
   onReindexDoc: (id: number) => void;
@@ -1942,6 +2000,29 @@ function NotebooksScreen({
       </header>
 
       <main className="relative z-10 flex-1 w-full max-w-6xl mx-auto px-page-margin py-gutter-xl flex flex-col gap-gutter-lg">
+        {!ollamaAvailable && (
+          <div
+            role="status"
+            className="flex items-start justify-between gap-gutter-md px-4 py-3 rounded-sm border border-light-outline-variant/55 bg-light-surface-container-lowest"
+          >
+            <div className="min-w-0">
+              <p className="font-label text-label-sm font-semibold text-light-on-surface">
+                Ollama n’est pas détecté
+              </p>
+              <p className="mt-0.5 font-body text-body-md text-light-on-surface-variant">
+                Import et recherche restent disponibles. Le chat a besoin d’Ollama installé et lancé sur cet appareil.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button type="button" className={secondaryButton} onClick={onRecheckOllama}>
+                Revérifier
+              </button>
+              <button type="button" className={primaryButton} onClick={onInstallOllama}>
+                Télécharger Ollama
+              </button>
+            </div>
+          </div>
+        )}
         <div className="flex items-center justify-between gap-gutter-md">
           <div className="relative flex items-center gap-gutter-sm">
             <h1 className="font-headline text-headline-md text-light-on-surface">Mes notebooks</h1>

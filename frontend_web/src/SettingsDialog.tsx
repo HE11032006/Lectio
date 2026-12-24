@@ -248,9 +248,11 @@ export function ModelSettingsPanel({
         </p>
         <p className="font-body text-[13px] leading-5 text-light-on-surface-variant">
           {activeInstalled
-            ? activeModel.startsWith("onnx:")
-              ? "Bundle ONNX détecté dans le dossier des modèles (model.onnx + tokenizer.json)."
-              : "Installé et détecté sur cet appareil."
+            ? activeModel === "onnx:multilingual-e5-small"
+              ? "Livré avec Lectio (tract, CPU). Indexation et recherche sans Ollama."
+              : activeModel.startsWith("onnx:")
+                ? "Bundle ONNX détecté (model.onnx + tokenizer.json)."
+                : "Installé et détecté sur cet appareil."
             : kind === "embedding"
               ? "Ce modèle n’est pas détecté (Ollama ou bundle ONNX). Installez-le ou choisissez-en un autre."
               : "Ce modèle n’est pas détecté dans Ollama. Installez-le ci-dessous ou choisissez-en un autre."}
@@ -440,7 +442,12 @@ function SettingsDialog({
   setUsername: (name: string) => void;
   theme: "light" | "dark";
   setTheme: (next: "light" | "dark") => void;
-  capabilities: { ocrAvailable: boolean; audioStudioAvailable: boolean; whisperAvailable?: boolean };
+  capabilities: {
+    ocrAvailable: boolean;
+    audioStudioAvailable: boolean;
+    whisperAvailable?: boolean;
+    ollamaAvailable?: boolean;
+  };
   onRecheckCapabilities?: () => void;
   storageStats: { dataDir: string; totalBytes: number; documentCount: number } | null;
   onPersistSetting: (key: string, value: string) => void;
@@ -921,7 +928,7 @@ function SettingsDialog({
                         Réindexer la bibliothèque
                       </p>
                       <p className="mt-1 font-body text-[13px] leading-5 text-light-on-surface-variant">
-                        Changer de modèle d’embedding ne met pas à jour les vecteurs des documents déjà importés. Relancez l’indexation pour qu’ils utilisent {embedModel}. Un bundle ONNX se nomme <span className="font-mono">onnx:&lt;dossier&gt;</span> : Lectio l’exécute avec tract (CPU, sans DLL). Tous les graphes prévus pour ONNX Runtime ne passent pas. Aucun modèle n’est livré dans l’application.
+                        Changer de modèle d’embedding ne met pas à jour les vecteurs des documents déjà importés. Relancez l’indexation pour qu’ils utilisent {embedModel}. Lectio embarque <span className="font-mono">onnx:multilingual-e5-small</span> (tract, CPU, ~130 Mo) : l’indexation et la recherche marchent sans Ollama. Le chat, lui, a toujours besoin d’Ollama.
                       </p>
                     </div>
                     <div className="flex items-center gap-4 flex-wrap">
