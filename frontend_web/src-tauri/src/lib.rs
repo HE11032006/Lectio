@@ -5,16 +5,19 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
-    sync::{Mutex, OnceLock},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, OnceLock,
+    },
     time::Duration,
 };
 
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use core_rag::{
-    ingest_pdf_in_workspace, rerank_hits, CitationRecord, DocumentId, LocalLlmClient,
-    LocalLlmConfig, LocalModelInfo, MessageRecord, MessageRole, NoteKind, NoteRecord, PageNumber,
-    PdfBackend, PdfiumBackend, SearchHit, SessionId, SessionRecord, Store, StudioKind,
-    TesseractOcr,
+    discover_onnx_embedders, ingest_pdf_in_workspace_cancellable, rerank_hits, CitationRecord,
+    DocumentId, FolderRecord, LocalLlmClient, LocalLlmConfig, LocalModelInfo, MessageRecord,
+    MessageRole, NoteKind, NoteRecord, OnnxEmbedder, PageNumber, PdfiumBackend, SearchHit,
+    SessionId, SessionRecord, Store, StudioKind, TesseractOcr,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -27,6 +30,7 @@ struct LibraryDocument {
     title: String,
     page_count: u32,
     icon: Option<String>,
+    folder_id: Option<i64>,
 }
 
 /// Search hit exposed to the React interface.
@@ -193,6 +197,32 @@ fn apply_llm_settings(config: &mut LocalLlmConfig, settings: &HashMap<String, St
     }
 }
 
+fn models_dir_from(app: &AppHandle, store: &Store) -> PathBuf {
+    if let Ok(settings) = store.get_settings() {
+        if let Some(dir) = settings
+            .get("models_dir")
+            .map(|value| value.trim())
+            .filter(|value| !value.is_empty())
+        {
+            return PathBuf::from(dir);
+        }
+    }
+    data_dir(app)
+        .map(|dir| dir.join("models"))
+        .unwrap_or_else(|_| PathBuf::from("models"))
+}
+
+static IMPORT_CANCEL: OnceLock<Mutex<Arc<AtomicBool>>> = OnceLock::new();
+
+fn begin_import_cancel() -> Arc<AtomicBool> {
+    let flag = Arc::new(AtomicBool::new(false));
+    let slot = IMPORT_CANCEL.get_or_init(|| Mutex::new(Arc::clone(&flag)));
+    if let Ok(mut guard) = slot.lock() {
+        *guard = Arc::clone(&flag);
+    }
+    flag
+}
+
 fn llm_config_from_store(store: &Store, chat_override: Option<String>) -> LocalLlmConfig {
     let mut config = LocalLlmConfig::default();
     if let Ok(settings) = store.get_settings() {
@@ -204,10 +234,18 @@ fn llm_config_from_store(store: &Store, chat_override: Option<String>) -> LocalL
     config
 }
 
-fn index_document_embeddings(store: &mut Store, doc_id: DocumentId) -> Result<usize, String> {
+fn index_document_embeddings(
+    store: &mut Store,
+    doc_id: DocumentId,
+    models_dir: &Path,
+) -> Result<usize, String> {
     let config = llm_config_from_store(store, None);
-    let llm = LocalLlmClient::new(config.clone());
-    let spec = core_rag::EmbedderSpec::ollama(config.embed_model.clone());
+    let is_onnx = config.embed_model.starts_with("onnx:");
+    let spec = if is_onnx {
+        core_rag::EmbedderSpec::onnx(config.embed_model.clone())
+    } else {
+        core_rag::EmbedderSpec::ollama(config.embed_model.clone())
+    };
     let spec_json = serde_json::to_string(&spec).unwrap_or_else(|_| "{}".to_owned());
     let index_record = store
         .set_active_embedding_spec(&spec_json, "chunk_embeddings")
@@ -216,10 +254,33 @@ fn index_document_embeddings(store: &mut Store, doc_id: DocumentId) -> Result<us
         .document_chunks(doc_id, 500)
         .map_err(|error| error.to_string())?;
     let mut total = 0_usize;
+    let batch_size = if is_onnx { 8 } else { 32 };
 
-    for batch in chunks.chunks(32) {
+    let onnx = if is_onnx {
+        let folder = config.embed_model.trim_start_matches("onnx:");
+        Some(OnnxEmbedder::open(&models_dir.join(folder)).map_err(|error| error.to_string())?)
+    } else {
+        None
+    };
+    let llm = if is_onnx {
+        None
+    } else {
+        Some(LocalLlmClient::new(config.clone()))
+    };
+
+    for batch in chunks.chunks(batch_size) {
         let texts: Vec<&str> = batch.iter().map(|(_, _, text)| text.as_str()).collect();
-        let vectors = llm.embed_documents(&texts).map_err(|error| error.to_string())?;
+        let vectors = if let Some(embedder) = onnx.as_ref() {
+            embedder
+                .embed_documents(&texts)
+                .map_err(|error| error.to_string())?
+        } else if let Some(client) = llm.as_ref() {
+            client
+                .embed_documents(&texts)
+                .map_err(|error| error.to_string())?
+        } else {
+            return Err("aucun embedder configuré".to_owned());
+        };
         let pairs: Vec<_> = batch
             .iter()
             .zip(vectors)
@@ -253,39 +314,66 @@ fn list_library_documents(app: AppHandle) -> Result<Vec<LibraryDocument>, String
                     title: document.title,
                     page_count: document.page_count,
                     icon: document.icon,
+                    folder_id: document.folder_id,
                 })
                 .collect()
         })
 }
 
 /// Imports a PDF atomically into the selected workspace (default 1) and indexes its text
-/// (and vectors if Ollama is running).
+/// (and vectors if Ollama or a bundle ONNX is available). Cancellable via [`cancel_import`].
 #[tauri::command]
-fn import_pdf(
+async fn import_pdf(
     app: AppHandle,
     path: String,
     workspace_id: Option<i64>,
+    folder_id: Option<i64>,
 ) -> Result<LibraryDocument, String> {
-    let lib_dir = data_dir(&app)?;
-    let mut store = Store::open(lib_dir.join("textocr.db")).map_err(|error| error.to_string())?;
-    let backend = PdfiumBackend::new();
-    let report = ingest_pdf_in_workspace(
-        &mut store,
-        &backend,
-        &PathBuf::from(path),
-        &lib_dir,
-        workspace_id.unwrap_or(1),
-    )
-    .map_err(|error| error.to_string())?;
+    let cancel = begin_import_cancel();
+    tauri::async_runtime::spawn_blocking(move || {
+        let lib_dir = data_dir(&app)?;
+        let mut store = Store::open(lib_dir.join("textocr.db")).map_err(|error| error.to_string())?;
+        let models_dir = models_dir_from(&app, &store);
+        let backend = PdfiumBackend::new();
+        let report = ingest_pdf_in_workspace_cancellable(
+            &mut store,
+            &backend,
+            &PathBuf::from(path),
+            &lib_dir,
+            workspace_id.unwrap_or(1),
+            Some(cancel.as_ref()),
+        )
+        .map_err(|error| error.to_string())?;
 
-    let _ = index_document_embeddings(&mut store, report.document_id);
+        if let Some(folder) = folder_id {
+            store
+                .set_document_folder(report.document_id, Some(folder))
+                .map_err(|error| error.to_string())?;
+        }
 
-    Ok(LibraryDocument {
-        id: report.document_id.get(),
-        title: report.title,
-        page_count: report.page_count,
-        icon: None,
+        let _ = index_document_embeddings(&mut store, report.document_id, &models_dir);
+
+        Ok(LibraryDocument {
+            id: report.document_id.get(),
+            title: report.title,
+            page_count: report.page_count,
+            icon: None,
+            folder_id,
+        })
     })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Stops a PDF import in progress (no-op if none is running).
+#[tauri::command]
+fn cancel_import() -> Result<(), String> {
+    if let Some(slot) = IMPORT_CANCEL.get() {
+        if let Ok(guard) = slot.lock() {
+            guard.store(true, Ordering::Relaxed);
+        }
+    }
+    Ok(())
 }
 
 /// Updates the custom icon or emoji of a notebook in SQLite.
@@ -301,7 +389,8 @@ fn set_document_icon(app: AppHandle, document_id: i64, icon: String) -> Result<(
 #[tauri::command]
 fn reindex_document_vectors(app: AppHandle, document_id: i64) -> Result<usize, String> {
     let mut store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
-    index_document_embeddings(&mut store, DocumentId::new(document_id))
+    let models_dir = models_dir_from(&app, &store);
+    index_document_embeddings(&mut store, DocumentId::new(document_id), &models_dir)
 }
 
 /// Renames a document in the local library.
@@ -383,6 +472,85 @@ fn delete_workspace(app: AppHandle, workspace_id: i64) -> Result<(), String> {
         let _ = fs::remove_dir_all(workspace_root);
     }
     Ok(())
+}
+
+/// Library folder exposed to the React interface.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FolderDto {
+    id: i64,
+    workspace_id: i64,
+    parent_id: Option<i64>,
+    name: String,
+    created_at: i64,
+}
+
+impl From<FolderRecord> for FolderDto {
+    fn from(record: FolderRecord) -> Self {
+        Self {
+            id: record.id,
+            workspace_id: record.workspace_id,
+            parent_id: record.parent_id,
+            name: record.name,
+            created_at: record.created_at,
+        }
+    }
+}
+
+/// Lists folders of a workspace.
+#[tauri::command]
+fn list_folders(app: AppHandle, workspace_id: i64) -> Result<Vec<FolderDto>, String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    let folders = store
+        .folders(workspace_id)
+        .map_err(|error| error.to_string())?;
+    Ok(folders.into_iter().map(FolderDto::from).collect())
+}
+
+/// Creates a folder in a workspace.
+#[tauri::command]
+fn create_folder(
+    app: AppHandle,
+    workspace_id: i64,
+    name: String,
+    parent_id: Option<i64>,
+) -> Result<FolderDto, String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    let record = store
+        .create_folder(workspace_id, &name, parent_id)
+        .map_err(|error| error.to_string())?;
+    Ok(FolderDto::from(record))
+}
+
+/// Renames a folder.
+#[tauri::command]
+fn rename_folder(app: AppHandle, folder_id: i64, name: String) -> Result<(), String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    store
+        .rename_folder(folder_id, &name)
+        .map_err(|error| error.to_string())
+}
+
+/// Deletes a folder; documents go back to the workspace root.
+#[tauri::command]
+fn delete_folder(app: AppHandle, folder_id: i64) -> Result<(), String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    store
+        .delete_folder(folder_id)
+        .map_err(|error| error.to_string())
+}
+
+/// Moves a document into a folder (`None` = workspace root).
+#[tauri::command]
+fn set_document_folder(
+    app: AppHandle,
+    document_id: i64,
+    folder_id: Option<i64>,
+) -> Result<(), String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    store
+        .set_document_folder(DocumentId::new(document_id), folder_id)
+        .map_err(|error| error.to_string())
 }
 
 /// Searches passages across one or more documents using BM25.
@@ -2419,16 +2587,28 @@ fn transcribe_audio(audio_base64: String) -> Result<String, String> {
     text
 }
 
-/// Lists models installed on the local Ollama server, with their capabilities.
+/// Lists Ollama models plus ONNX embedding bundles under `models_dir`.
 #[tauri::command]
 async fn list_local_models(app: AppHandle) -> Result<Vec<LocalModelInfo>, String> {
     let db_path = database_path(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         let store = Store::open(&db_path).map_err(|error| error.to_string())?;
+        let models_dir = models_dir_from(&app, &store);
         let config = llm_config_from_store(&store, None);
-        LocalLlmClient::new(config)
+        let mut models = LocalLlmClient::new(config)
             .list_local_models()
-            .map_err(|error| error.to_string())
+            .unwrap_or_default();
+        for bundle in discover_onnx_embedders(&models_dir) {
+            let size = fs::metadata(bundle.path.join("model.onnx"))
+                .map(|meta| meta.len())
+                .unwrap_or(0);
+            models.push(LocalModelInfo {
+                name: bundle.id,
+                size,
+                capabilities: vec!["embedding".to_owned()],
+            });
+        }
+        Ok(models)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -2540,10 +2720,11 @@ fn check_for_updates(app: AppHandle) -> Result<UpdateCheckResult, String> {
 #[tauri::command]
 fn reindex_all_documents_vectors(app: AppHandle) -> Result<usize, String> {
     let mut store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    let models_dir = models_dir_from(&app, &store);
     let documents = store.documents().map_err(|error| error.to_string())?;
     let mut total = 0_usize;
     for document in documents {
-        total += index_document_embeddings(&mut store, document.id)?;
+        total += index_document_embeddings(&mut store, document.id, &models_dir)?;
     }
     Ok(total)
 }
@@ -2651,7 +2832,13 @@ pub fn run() {
             create_workspace,
             rename_workspace,
             delete_workspace,
+            list_folders,
+            create_folder,
+            rename_folder,
+            delete_folder,
+            set_document_folder,
             import_pdf,
+            cancel_import,
             set_document_icon,
             reindex_document_vectors,
             rename_document,
