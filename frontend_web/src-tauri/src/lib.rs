@@ -16,8 +16,9 @@ use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use core_rag::{
     discover_onnx_embedders, ingest_pdf_in_workspace_cancellable, rerank_hits, CitationRecord,
     DocumentId, FolderRecord, LocalLlmClient, LocalLlmConfig, LocalModelInfo, MessageRecord,
-    MessageRole, NoteKind, NoteRecord, OnnxEmbedder, PageNumber, PdfBackend, PdfiumBackend,
-    SearchHit, SessionId, SessionRecord, Store, StudioKind, TesseractOcr,
+    MessageRole, NoteKind, NoteRecord, OnnxEmbedder, OnnxEmbedderInfo, PageNumber, PdfBackend,
+    PdfiumBackend, SearchHit, SessionId, SessionRecord, Store, StudioKind, TesseractOcr,
+    BUNDLED_EMBEDDER_ID, BUNDLED_EMBEDDER_NAME,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -227,6 +228,42 @@ fn apply_llm_settings(config: &mut LocalLlmConfig, settings: &HashMap<String, St
     }
 }
 
+fn bundled_embedder_dir(app: &AppHandle) -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(resource) = app.path().resource_dir() {
+        candidates.push(resource.join("models").join(BUNDLED_EMBEDDER_NAME));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            candidates.push(parent.join("models").join(BUNDLED_EMBEDDER_NAME));
+            candidates.push(
+                parent
+                    .join("resources")
+                    .join("models")
+                    .join(BUNDLED_EMBEDDER_NAME),
+            );
+        }
+    }
+    candidates.push(PathBuf::from("models").join(BUNDLED_EMBEDDER_NAME));
+    candidates.into_iter().find(|path| {
+        path.join("model.onnx").is_file() && path.join("tokenizer.json").is_file()
+    })
+}
+
+fn onnx_bundle_path(app: &AppHandle, models_dir: &Path, embed_id: &str) -> PathBuf {
+    let folder = embed_id.trim_start_matches("onnx:");
+    let custom = models_dir.join(folder);
+    if custom.join("model.onnx").is_file() {
+        return custom;
+    }
+    if folder == BUNDLED_EMBEDDER_NAME {
+        if let Some(bundled) = bundled_embedder_dir(app) {
+            return bundled;
+        }
+    }
+    custom
+}
+
 fn models_dir_from(app: &AppHandle, store: &Store) -> PathBuf {
     if let Ok(settings) = store.get_settings() {
         if let Some(dir) = settings
@@ -254,13 +291,13 @@ fn begin_import_cancel() -> Arc<AtomicBool> {
 }
 
 fn embed_query_vector(
+    app: &AppHandle,
     config: &LocalLlmConfig,
     models_dir: &Path,
     query: &str,
 ) -> Result<Vec<f32>, String> {
     if config.embed_model.starts_with("onnx:") {
-        let folder = config.embed_model.trim_start_matches("onnx:");
-        OnnxEmbedder::open(&models_dir.join(folder))
+        OnnxEmbedder::open(&onnx_bundle_path(app, models_dir, &config.embed_model))
             .map_err(|error| error.to_string())?
             .embed_query(query)
             .map_err(|error| error.to_string())
@@ -281,7 +318,7 @@ fn retrieve_passages(
     let limit = limit.max(1);
     let models_dir = models_dir_from(app, store);
     let config = llm_config_from_store(store, None);
-    if let Ok(vector) = embed_query_vector(&config, &models_dir, query) {
+    if let Ok(vector) = embed_query_vector(app, &config, &models_dir, query) {
         if !vector.is_empty() {
             if let Ok(hits) = store.search_hybrid(doc_ids, query, &vector, limit) {
                 if !hits.is_empty() {
@@ -305,6 +342,7 @@ fn llm_config_from_store(store: &Store, chat_override: Option<String>) -> LocalL
 }
 
 fn index_document_embeddings(
+    app: &AppHandle,
     store: &mut Store,
     doc_id: DocumentId,
     models_dir: &Path,
@@ -327,8 +365,10 @@ fn index_document_embeddings(
     let batch_size = if is_onnx { 8 } else { 32 };
 
     let onnx = if is_onnx {
-        let folder = config.embed_model.trim_start_matches("onnx:");
-        Some(OnnxEmbedder::open(&models_dir.join(folder)).map_err(|error| error.to_string())?)
+        Some(
+            OnnxEmbedder::open(&onnx_bundle_path(app, models_dir, &config.embed_model))
+                .map_err(|error| error.to_string())?,
+        )
     } else {
         None
     };
@@ -421,7 +461,7 @@ async fn import_pdf(
                 .map_err(|error| error.to_string())?;
         }
 
-        let _ = index_document_embeddings(&mut store, report.document_id, &models_dir);
+        let _ = index_document_embeddings(&app, &mut store, report.document_id, &models_dir);
 
         Ok(LibraryDocument {
             id: report.document_id.get(),
@@ -460,7 +500,7 @@ fn set_document_icon(app: AppHandle, document_id: i64, icon: String) -> Result<(
 fn reindex_document_vectors(app: AppHandle, document_id: i64) -> Result<usize, String> {
     let mut store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
     let models_dir = models_dir_from(&app, &store);
-    index_document_embeddings(&mut store, DocumentId::new(document_id), &models_dir)
+    index_document_embeddings(&app, &mut store, DocumentId::new(document_id), &models_dir)
 }
 
 /// Renames a document in the local library.
@@ -2637,9 +2677,20 @@ struct LocalCapabilities {
     ocr_available: bool,
     audio_studio_available: bool,
     whisper_available: bool,
+    ollama_available: bool,
 }
 
-/// Checks whether optional local tools (Tesseract OCR, Whisper/FFmpeg) are available.
+fn ollama_reachable() -> bool {
+    ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(1))
+        .timeout_read(Duration::from_secs(2))
+        .build()
+        .get("http://127.0.0.1:11434/api/tags")
+        .call()
+        .is_ok()
+}
+
+/// Checks whether optional local tools (Ollama, Tesseract, Whisper/FFmpeg) are available.
 #[tauri::command]
 fn check_capabilities() -> LocalCapabilities {
     let ocr_available = TesseractOcr::is_available();
@@ -2650,6 +2701,7 @@ fn check_capabilities() -> LocalCapabilities {
         ocr_available,
         audio_studio_available: whisper_ok && ffmpeg_ok,
         whisper_available: whisper_ok,
+        ollama_available: ollama_reachable(),
     }
 }
 
@@ -2689,7 +2741,11 @@ async fn list_local_models(app: AppHandle) -> Result<Vec<LocalModelInfo>, String
         let mut models = LocalLlmClient::new(config)
             .list_local_models()
             .unwrap_or_default();
-        for bundle in discover_onnx_embedders(&models_dir) {
+        let mut seen = std::collections::HashSet::new();
+        let mut push_onnx = |bundle: OnnxEmbedderInfo| {
+            if !seen.insert(bundle.id.clone()) {
+                return;
+            }
             let size = fs::metadata(bundle.path.join("model.onnx"))
                 .map(|meta| meta.len())
                 .unwrap_or(0);
@@ -2697,6 +2753,15 @@ async fn list_local_models(app: AppHandle) -> Result<Vec<LocalModelInfo>, String
                 name: bundle.id,
                 size,
                 capabilities: vec!["embedding".to_owned()],
+            });
+        };
+        for bundle in discover_onnx_embedders(&models_dir) {
+            push_onnx(bundle);
+        }
+        if let Some(path) = bundled_embedder_dir(&app) {
+            push_onnx(OnnxEmbedderInfo {
+                id: BUNDLED_EMBEDDER_ID.to_owned(),
+                path,
             });
         }
         Ok(models)
@@ -2833,7 +2898,7 @@ fn reindex_all_documents_vectors(app: AppHandle) -> Result<usize, String> {
     let documents = store.documents().map_err(|error| error.to_string())?;
     let mut total = 0_usize;
     for document in documents {
-        total += index_document_embeddings(&mut store, document.id, &models_dir)?;
+        total += index_document_embeddings(&app, &mut store, document.id, &models_dir)?;
     }
     Ok(total)
 }
