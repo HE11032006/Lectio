@@ -253,87 +253,176 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
     }
     .hero-showcase {
       display: grid;
-      grid-template-columns: 196px minmax(0, 1fr);
-      gap: 14px;
+      grid-template-columns: 232px minmax(0, 1fr);
       align-items: stretch;
       width: 100%;
+      position: relative;
+      padding: 14px 0 0 14px;
+      border-radius: 26px 26px 0 0;
+      background: linear-gradient(180deg, rgba(10, 11, 15, 0.86) 0%, rgba(10, 11, 15, 0.96) 60%, #0A0B0F 100%);
+      -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 68%, transparent 100%);
+      mask-image: linear-gradient(180deg, #000 0%, #000 68%, transparent 100%);
     }
     .hero-rail {
+      position: relative;
+      z-index: 1;
       display: flex;
       flex-direction: column;
-      gap: 4px;
-      padding: 10px 8px;
-      border-radius: 18px;
-      background: rgba(10, 11, 15, 0.72);
-      border: 1px solid rgba(255, 255, 255, 0.06);
-      box-shadow: 0 18px 40px -24px rgba(0, 0, 0, 0.7);
+      gap: 2px;
+      margin-right: -28px;
+      padding: 10px 40px 10px 8px;
+      border-radius: 18px 0 0 0;
+      background: linear-gradient(180deg, rgba(242, 237, 226, 0.075) 0%, rgba(242, 237, 226, 0.03) 50%, rgba(242, 237, 226, 0) 100%);
+      box-shadow: inset 1px 1px 0 rgba(242, 237, 226, 0.06);
+    }
+    .hero-rail-head {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      align-self: flex-start;
+      margin: 2px 0 12px 4px;
+      padding: 6px 12px 6px 8px;
+      border-radius: 12px;
+      background: rgba(242, 237, 226, 0.07);
+      box-shadow: inset 0 0 0 1px rgba(242, 237, 226, 0.08);
+      color: #F2EDE2;
+    }
+    .hero-rail-head svg {
+      width: 18px;
+      height: 18px;
+      color: #8CA891;
     }
     .hero-rail-tab {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 12px;
       width: 100%;
-      padding: 8px 8px;
+      padding: 10px 10px;
       border: 0;
-      border-radius: 10px;
+      border-radius: 12px;
       background: transparent;
-      color: rgba(242, 237, 226, 0.62);
+      color: rgba(242, 237, 226, 0.6);
       text-align: left;
       cursor: pointer;
-      transition: background-color 0.18s ease, color 0.18s ease;
+      transition: background-color 0.2s ease, color 0.2s ease;
+    }
+    .hero-rail-tab > span:last-child {
+      position: relative;
+      padding-bottom: 3px;
+    }
+    .hero-rail-tab > span:last-child::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: -2px;
+      height: 1.5px;
+      border-radius: 2px;
+      background: linear-gradient(90deg, #F2EDE2, rgba(242, 237, 226, 0));
+      transform: scaleX(0);
+      transform-origin: left;
+      transition: transform 0.3s ease;
     }
     .hero-rail-tab:hover {
-      background: rgba(255, 255, 255, 0.05);
+      background: rgba(242, 237, 226, 0.04);
       color: #F2EDE2;
     }
     .hero-rail-tab[aria-pressed="true"] {
-      background: rgba(242, 237, 226, 0.12);
+      background: rgba(242, 237, 226, 0.08);
       color: #F2EDE2;
     }
+    .hero-rail-tab[aria-pressed="true"] > span:last-child::after {
+      transform: scaleX(1);
+    }
     .hero-rail-icon {
-      width: 22px;
-      height: 22px;
-      border-radius: 6px;
+      width: 26px;
+      height: 26px;
+      border-radius: 8px;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
-      background: rgba(125, 155, 130, 0.22);
-      color: #F2EDE2;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 4px 10px -4px rgba(0, 0, 0, 0.6);
+      opacity: 0.82;
+      transition: transform 0.2s ease, opacity 0.2s ease;
     }
+    .hero-rail-tab:hover .hero-rail-icon,
     .hero-rail-tab[aria-pressed="true"] .hero-rail-icon {
-      background: #7D9B82;
-      color: #0A0B0F;
+      opacity: 1;
     }
+    .hero-rail-tab:hover .hero-rail-icon {
+      transform: translateY(-1px);
+    }
+    .hero-rail-icon svg {
+      width: 15px;
+      height: 15px;
+      display: block;
+    }
+    .hero-rail-icon--ask { background: linear-gradient(145deg, #D8B4FE 0%, #9333EA 100%); }
+    .hero-rail-icon--cite { background: linear-gradient(145deg, #FDE68A 0%, #EAB308 100%); }
+    .hero-rail-icon--note { background: linear-gradient(145deg, #D9F99D 0%, #65A30D 100%); }
+    .hero-rail-icon--quiz { background: linear-gradient(145deg, #C7D2FE 0%, #8B7CF6 100%); }
+    .hero-rail-icon--cast { background: linear-gradient(145deg, #FBCFE8 0%, #DB2777 100%); }
+    .hero-rail-icon--import { background: linear-gradient(145deg, #99F6E4 0%, #0F9F8A 100%); }
     .hero-stage {
       position: relative;
-      min-height: 420px;
-      border-radius: 18px;
+      z-index: 2;
+      min-height: 460px;
+      border-radius: 18px 0 0 0;
       overflow: hidden;
       background:
-        radial-gradient(ellipse 80% 70% at 50% 40%, #2E4032 0%, #14151C 62%, #0A0B0F 100%);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      box-shadow: 0 28px 70px -18px rgba(0, 0, 0, 0.85);
+        radial-gradient(ellipse 80% 70% at 50% 35%, #2E4032 0%, #14151C 60%, #0A0B0F 100%);
+      border: 1px solid rgba(242, 237, 226, 0.1);
+      border-right: 0;
+      border-bottom: 0;
+      box-shadow:
+        inset 0 1px 0 rgba(242, 237, 226, 0.06),
+        -30px 0 50px -26px rgba(0, 0, 0, 0.9),
+        0 -20px 60px -30px rgba(140, 168, 145, 0.35);
+    }
+    .hero-stage-mark {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      color: rgba(242, 237, 226, 0.12);
+    }
+    .hero-stage-mark svg {
+      width: 72px;
+      height: 72px;
     }
     .hero-stage video {
+      position: relative;
+      z-index: 1;
       display: block;
       width: 100%;
       height: 100%;
-      min-height: 420px;
+      min-height: 460px;
       object-fit: cover;
+      object-position: top left;
       background: transparent;
+      transition: opacity 0.35s ease;
     }
-    .hero-stage video:not([src]) {
+    .hero-stage video:not([src]),
+    .hero-stage video.is-switching {
       opacity: 0;
     }
     @media (max-width: 1023px) {
       .hero-showcase {
         grid-template-columns: 1fr;
+        padding: 10px 0 0 10px;
       }
       .hero-rail {
         flex-direction: row;
         overflow-x: auto;
-        padding: 8px;
+        margin: 0 0 -14px;
+        padding: 8px 8px 22px;
+        border-radius: 16px 0 0 0;
+      }
+      .hero-rail-head {
+        display: none;
       }
       .hero-rail-tab {
         width: auto;
@@ -457,33 +546,58 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
           <!-- Showcase: thin job rail + matching Lectio clip. Drop files in web/media/. -->
           <div class="hero-showcase w-full mt-gutter-lg text-left rise rise-5">
             <aside class="hero-rail" aria-label="Démonstrations Lectio">
+              <div class="hero-rail-head">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                  <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v17H6.5A2.5 2.5 0 0 0 4 22.5v-17Z" stroke-linejoin="round"></path>
+                  <path d="M20 5.5A2.5 2.5 0 0 0 17.5 3H12v17h5.5a2.5 2.5 0 0 1 2.5 2.5v-17Z" stroke-linejoin="round"></path>
+                </svg>
+                <span class="font-label text-label-md">Lectio</span>
+              </div>
               <button type="button" class="hero-rail-tab" data-demo="interroger" data-src="media/interroger.mp4" aria-pressed="true">
-                <span class="hero-rail-icon"><span class="material-symbols-outlined text-[15px]" aria-hidden="true">chat</span></span>
+                <span class="hero-rail-icon hero-rail-icon--ask" aria-hidden="true">
+                  <svg viewBox="0 0 16 16" fill="none"><path d="M3 4.4A2.2 2.2 0 0 1 5.2 2.2h5.6A2.2 2.2 0 0 1 13 4.4v3.9a2.2 2.2 0 0 1-2.2 2.2H8.2L5.4 12.8v-2.3h-.2A2.2 2.2 0 0 1 3 8.3V4.4Z" fill="#fff" fill-opacity=".95"/><path d="M5.6 5.4h4.8M5.6 7.4h3" stroke="#7E22CE" stroke-width="1.2" stroke-linecap="round"/></svg>
+                </span>
                 <span class="font-label text-label-md">Interroger tes PDF</span>
               </button>
               <button type="button" class="hero-rail-tab" data-demo="citation" data-src="media/citation.mp4" aria-pressed="false">
-                <span class="hero-rail-icon"><span class="material-symbols-outlined text-[15px]" aria-hidden="true">find_in_page</span></span>
+                <span class="hero-rail-icon hero-rail-icon--cite" aria-hidden="true">
+                  <svg viewBox="0 0 16 16" fill="none"><rect x="3.4" y="2.2" width="9.2" height="11.6" rx="1.6" fill="#fff" fill-opacity=".95"/><path d="M5.4 5h5.2M5.4 7.2h5.2" stroke="#A16207" stroke-width="1.15" stroke-linecap="round"/><rect x="5.2" y="9" width="4.2" height="2.4" rx=".7" fill="#EAB308"/></svg>
+                </span>
                 <span class="font-label text-label-md">Ouvrir la page citée</span>
               </button>
               <button type="button" class="hero-rail-tab" data-demo="note" data-src="media/note.mp4" aria-pressed="false">
-                <span class="hero-rail-icon"><span class="material-symbols-outlined text-[15px]" aria-hidden="true">article</span></span>
+                <span class="hero-rail-icon hero-rail-icon--note" aria-hidden="true">
+                  <svg viewBox="0 0 16 16" fill="none"><path d="M10.9 2.6a1.5 1.5 0 0 1 2.1 2.1L7 10.7l-2.8.7.7-2.8 6-6Z" fill="#fff" fill-opacity=".95"/><path d="M3.4 13.4h9.2" stroke="#fff" stroke-opacity=".95" stroke-width="1.3" stroke-linecap="round"/></svg>
+                </span>
                 <span class="font-label text-label-md">Écrire une note</span>
               </button>
               <button type="button" class="hero-rail-tab" data-demo="fiches-quiz" data-src="media/fiches-quiz.mp4" aria-pressed="false">
-                <span class="hero-rail-icon"><span class="material-symbols-outlined text-[15px]" aria-hidden="true">quiz</span></span>
+                <span class="hero-rail-icon hero-rail-icon--quiz" aria-hidden="true">
+                  <svg viewBox="0 0 16 16" fill="none"><rect x="2.4" y="4" width="8" height="9.4" rx="1.4" fill="#fff" fill-opacity=".5"/><rect x="5.4" y="2.4" width="8.2" height="9.4" rx="1.4" fill="#fff" fill-opacity=".97"/><path d="m7.6 7.2 1.3 1.3 2.6-2.7" stroke="#6D5AE6" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </span>
                 <span class="font-label text-label-md">Fiches et quiz</span>
               </button>
               <button type="button" class="hero-rail-tab" data-demo="podcast" data-src="media/podcast.mp4" aria-pressed="false">
-                <span class="hero-rail-icon"><span class="material-symbols-outlined text-[15px]" aria-hidden="true">podcasts</span></span>
+                <span class="hero-rail-icon hero-rail-icon--cast" aria-hidden="true">
+                  <svg viewBox="0 0 16 16" fill="none"><rect x="6" y="2.2" width="4" height="7" rx="2" fill="#fff" fill-opacity=".97"/><path d="M4.2 7.6a3.8 3.8 0 0 0 7.6 0M8 11.4v2.2" stroke="#fff" stroke-opacity=".95" stroke-width="1.3" stroke-linecap="round"/></svg>
+                </span>
                 <span class="font-label text-label-md">Faire un podcast</span>
               </button>
               <button type="button" class="hero-rail-tab" data-demo="import" data-src="media/import.mp4" aria-pressed="false">
-                <span class="hero-rail-icon"><span class="material-symbols-outlined text-[15px]" aria-hidden="true">upload_file</span></span>
+                <span class="hero-rail-icon hero-rail-icon--import" aria-hidden="true">
+                  <svg viewBox="0 0 16 16" fill="none"><path d="M4.8 2.2h4.4l3.4 3.4v7.2a1.4 1.4 0 0 1-1.4 1.4H4.8a1.4 1.4 0 0 1-1.4-1.4V3.6a1.4 1.4 0 0 1 1.4-1.4Z" fill="#fff" fill-opacity=".95"/><path d="M8 11.4V7.2M6.2 9 8 7.2 9.8 9" stroke="#0F766E" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </span>
                 <span class="font-label text-label-md">Importer un PDF</span>
               </button>
             </aside>
 
             <div class="hero-stage">
+              <div class="hero-stage-mark" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4">
+                  <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v17H6.5A2.5 2.5 0 0 0 4 22.5v-17Z" stroke-linejoin="round"></path>
+                  <path d="M20 5.5A2.5 2.5 0 0 0 17.5 3H12v17h5.5a2.5 2.5 0 0 1 2.5 2.5v-17Z" stroke-linejoin="round"></path>
+                </svg>
+              </div>
               <video id="hero-demo-video" muted loop playsinline autoplay preload="metadata" aria-label="Démonstration Lectio"></video>
             </div>
           </div>
@@ -770,15 +884,37 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
         heroTabs.forEach(function (t) {
           t.setAttribute('aria-pressed', t === tab ? 'true' : 'false');
         });
-        if (!src) return;
-        if (heroVideo.getAttribute('src') !== src) {
+        if (!src || heroVideo.getAttribute('src') === src) return;
+        heroVideo.classList.add('is-switching');
+        window.setTimeout(function () {
           heroVideo.setAttribute('src', src);
           heroVideo.load();
-        }
-        var playAttempt = heroVideo.play();
-        if (playAttempt && typeof playAttempt.catch === 'function') {
-          playAttempt.catch(function () {});
-        }
+          var playAttempt = heroVideo.play();
+          if (playAttempt && typeof playAttempt.catch === 'function') {
+            playAttempt.catch(function () {});
+          }
+        }, 180);
+      }
+
+      if (heroVideo) {
+        heroVideo.addEventListener('loadeddata', function () {
+          heroVideo.classList.remove('is-switching');
+        });
+      }
+
+      var heroRail = document.querySelector('.hero-rail');
+      if (heroRail) {
+        heroRail.addEventListener('keydown', function (e) {
+          if (['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].indexOf(e.key) === -1) return;
+          var list = Array.prototype.slice.call(heroTabs);
+          var i = list.indexOf(document.activeElement);
+          if (i === -1) return;
+          e.preventDefault();
+          var step = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : -1;
+          var next = list[(i + step + list.length) % list.length];
+          next.focus();
+          playDemo(next);
+        });
       }
 
       if (heroVideo) {
