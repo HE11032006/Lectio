@@ -130,12 +130,12 @@ function InteractiveQuiz({
                 const isPicked = picked === oIdx;
                 const isRight = q.answerIndex === oIdx;
                 let style =
-                  "border-light-outline-variant/60 bg-light-surface-container-lowest text-light-on-surface hover:border-light-primary/45 hover:bg-[#E7EDE9]";
+                  "border-light-outline-variant/60 bg-light-surface-container-lowest text-light-on-surface hover:border-light-primary/45 hover:bg-[#E7EDE9] dark:hover:bg-[#31403A]";
                 if (isAnswered) {
                   if (isRight) {
-                    style = "bg-emerald-50 border-emerald-500 text-emerald-900";
+                    style = "bg-emerald-50 border-emerald-500 text-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-200";
                   } else if (isPicked) {
-                    style = "bg-red-50 border-red-400 text-red-900";
+                    style = "bg-red-50 border-red-400 text-red-900 dark:bg-red-950/50 dark:text-red-200";
                   }
                 }
                 return (

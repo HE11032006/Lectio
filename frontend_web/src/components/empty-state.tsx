@@ -60,7 +60,7 @@ export function EmptyStateSuggestion({
       style={{ animationDelay: `${120 + index * 70}ms`, ...style }}
       className={cn(
         paper,
-        "fade-in slide-in-from-bottom-2 animate-in fill-mode-both rounded-full px-4 py-2 font-body text-[13px] leading-5 text-light-on-surface outline-none transition-all duration-300 hover:-translate-y-px hover:border-light-primary/35 hover:bg-[#E7EDE9] focus-visible:ring-1 focus-visible:ring-light-primary/30 active:scale-[0.98] motion-reduce:animate-none",
+        "fade-in slide-in-from-bottom-2 animate-in fill-mode-both rounded-full px-4 py-2 font-body text-[13px] leading-5 text-light-on-surface outline-none transition-all duration-300 hover:-translate-y-px hover:border-light-primary/35 hover:bg-[#E7EDE9] dark:hover:bg-[#31403A] focus-visible:ring-1 focus-visible:ring-light-primary/30 active:scale-[0.98] motion-reduce:animate-none",
         className,
       )}
       {...props}

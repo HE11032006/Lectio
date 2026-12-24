@@ -719,6 +719,10 @@ function App() {
     persistSetting("theme", next);
   };
 
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", theme === "dark");
+  }, [theme]);
+
   const refreshDocuments = () => {
     if (!isTauri()) return;
     void invoke<LibraryDocument[]>("list_library_documents")
@@ -918,6 +922,8 @@ function App() {
           onModelChange={updateChatModel}
           audioStudioAvailable={capabilities.audioStudioAvailable}
           onImportPdf={() => void handleImportPdf()}
+          theme={theme}
+          onToggleTheme={() => updateTheme(theme === "light" ? "dark" : "light")}
           goHome={() => {
             refreshDocuments();
             setView("library");
@@ -962,7 +968,7 @@ function WelcomeScreen({ onNext }: { onNext: () => void }) {
       <SageShaderBg animated />
       <div
         aria-hidden="true"
-        className="pointer-events-none select-none absolute inset-0"
+        className="paper-wash pointer-events-none select-none absolute inset-0"
         style={{
           background:
             "radial-gradient(55% 48% at 50% 48%, rgba(246, 247, 244, 0.78) 0%, rgba(246, 247, 244, 0.28) 60%, rgba(246, 247, 244, 0) 100%)",
@@ -1120,7 +1126,7 @@ function InitialSetupScreen({
       <SageShaderBg />
       <div
         aria-hidden="true"
-        className="pointer-events-none select-none absolute inset-0"
+        className="paper-wash pointer-events-none select-none absolute inset-0"
         style={{
           background:
             "radial-gradient(60% 54% at 50% 50%, rgba(246, 247, 244, 0.72) 0%, rgba(246, 247, 244, 0.28) 65%, rgba(246, 247, 244, 0) 100%)",
@@ -1588,7 +1594,7 @@ function NotebooksScreen({
       <SageShaderBg />
       <div
         aria-hidden="true"
-        className="pointer-events-none select-none absolute inset-0"
+        className="paper-wash pointer-events-none select-none absolute inset-0"
         style={{
           background:
             "radial-gradient(64% 58% at 50% 45%, rgba(246, 247, 244, 0.68) 0%, rgba(246, 247, 244, 0.25) 65%, rgba(246, 247, 244, 0) 100%)",
@@ -2029,6 +2035,8 @@ function WorkspaceScreen({
   onModelChange,
   audioStudioAvailable: _audioStudioAvailable,
   onImportPdf,
+  theme,
+  onToggleTheme,
   goHome,
   openSettings,
 }: {
@@ -2043,6 +2051,8 @@ function WorkspaceScreen({
   onModelChange: (model: string) => void;
   audioStudioAvailable: boolean;
   onImportPdf: () => void;
+  theme: "light" | "dark";
+  onToggleTheme: () => void;
   goHome: () => void;
   openSettings: (tab?: SettingsTabKey) => void;
 }) {
@@ -2859,7 +2869,7 @@ function WorkspaceScreen({
       <SageShaderBg />
       <div
         aria-hidden="true"
-        className="pointer-events-none select-none absolute inset-0"
+        className="paper-wash pointer-events-none select-none absolute inset-0"
         style={{
           background:
             "radial-gradient(64% 58% at 50% 45%, rgba(246, 247, 244, 0.72) 0%, rgba(246, 247, 244, 0.30) 65%, rgba(246, 247, 244, 0) 100%)",
@@ -2888,6 +2898,17 @@ function WorkspaceScreen({
         </div>
 
         <div className="flex items-center gap-gutter-xs">
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            aria-label={theme === "light" ? "Passer en thème sombre" : "Passer en thème clair"}
+            title={theme === "light" ? "Thème sombre" : "Thème clair"}
+            className="inline-flex items-center justify-center w-9 h-9 rounded-sm text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change"
+          >
+            <span className="material-symbols-outlined text-body-md" aria-hidden="true">
+              {theme === "light" ? "dark_mode" : "light_mode"}
+            </span>
+          </button>
           <button
             type="button"
             aria-label="Mises à jour locales"

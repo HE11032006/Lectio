@@ -566,7 +566,7 @@ function SettingsDialog({
       rows: [
         {
           title: "Thème de l’application",
-          desc: theme === "light" ? "Sauge & Papier (clair)" : "Mode sombre (aperçu)",
+          desc: theme === "light" ? "Sauge & Papier (clair)" : "Sauge & Nuit (sombre)",
           options: ["Clair", "Sombre"],
           primary: true,
         },
