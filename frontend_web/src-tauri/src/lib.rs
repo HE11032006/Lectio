@@ -2127,7 +2127,7 @@ fn markdown_to_docx_paragraphs(content: &str) -> String {
     paragraphs
 }
 
-/// Builds a `.docx` from Markdown (headings and lists), in the same spirit as SurfSense's markdown path.
+/// Builds a `.docx` from Markdown (headings and lists).
 fn make_docx(content: &str) -> Vec<u8> {
     let paragraphs = markdown_to_docx_paragraphs(content);
     let document = format!(
