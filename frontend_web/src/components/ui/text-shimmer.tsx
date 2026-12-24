@@ -21,12 +21,13 @@ export function TextShimmer({
   return (
     <Component
       className={cn(
-        "bg-size-[200%_auto] bg-clip-text font-medium text-transparent",
-        "animate-[shimmer_4s_infinite_linear]",
+        "bg-clip-text font-medium text-transparent",
+        "animate-[lectio-shimmer_1.6s_linear_infinite]",
         className
       )}
       style={{
-        backgroundImage: `linear-gradient(to right, var(--c-on-surface-variant) ${50 - dynamicSpread}%, var(--c-primary) 50%, var(--c-on-surface-variant) ${50 + dynamicSpread}%)`,
+        backgroundImage: `linear-gradient(90deg, var(--c-on-surface-variant) ${46 - dynamicSpread}%, var(--c-on-surface) 48%, var(--c-surface-bright, #FFFFFF) 50%, var(--c-on-surface) 52%, var(--c-on-surface-variant) ${54 + dynamicSpread}%)`,
+        backgroundSize: "220% 100%",
         animationDuration: `${duration}s`,
       }}
       {...props}

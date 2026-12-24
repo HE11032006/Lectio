@@ -105,6 +105,18 @@ type Message = {
   citations: Citation[];
   thought?: string;
 };
+
+function uniqueCitationPages(citations: Citation[]): Citation[] {
+  const seen = new Set<string>();
+  const unique: Citation[] = [];
+  for (const citation of citations) {
+    const key = `${citation.documentId ?? 0}:${citation.pageNo}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(citation);
+  }
+  return unique;
+}
 type ChatStreamEvent =
   | { type: "accepted"; payload: { userMessageId: number; assistantMessageId: number } }
   | { type: "delta"; payload: { text: string } }
@@ -325,14 +337,27 @@ function MessageActions({ content, createdAt }: { content: string; createdAt: nu
   );
 }
 
+function ThoughtPulse() {
+  return (
+    <span className="thought-pulse" aria-hidden="true">
+      {Array.from({ length: 9 }, (_, i) => (
+        <span key={i} style={{ animationDelay: `${(i % 3) * 90 + Math.floor(i / 3) * 70}ms` }} />
+      ))}
+    </span>
+  );
+}
+
 function ChatThought({ text, active }: { text: string; active: boolean }) {
   if (!active && !text.trim()) return null;
   return (
     <ChainOfThought className="w-full">
       <ChainOfThoughtStep defaultOpen={false}>
-        <ChainOfThoughtTrigger leftIcon={<Lightbulb className="size-4" />} swapIconOnHover>
+        <ChainOfThoughtTrigger
+          leftIcon={active ? <ThoughtPulse /> : <Lightbulb className="size-4" />}
+          swapIconOnHover={!active}
+        >
           {active ? (
-            <TextShimmer duration={2.2} spread={16} className="font-label text-[13px]">
+            <TextShimmer duration={1.6} spread={22} className="font-label text-[13px]">
               Réflexion
             </TextShimmer>
           ) : (
@@ -391,17 +416,17 @@ function AssistantMessage({
             streaming={true}
             className="min-h-0 max-w-none font-body text-body-lg text-light-on-surface whitespace-pre-wrap"
           />
-        ) : (
+        ) : msg.content.trim() ? (
           <p className="font-body text-body-lg text-light-on-surface text-pretty whitespace-pre-wrap">
             <CitationAwareText content={msg.content} highlight={highlight} />
           </p>
-        )}
-        {msg.citations.length > 0 && (
+        ) : null}
+        {!thinking && msg.citations.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-label text-label-sm text-light-on-surface-variant">Sources :</span>
-            {msg.citations.map((cit) => (
+            {uniqueCitationPages(msg.citations).map((cit) => (
               <Source
-                key={cit.chunkId}
+                key={`${cit.documentId ?? 0}-${cit.pageNo}`}
                 href={`lectio://document/${cit.documentId ?? 0}/page/${cit.pageNo}`}
                 domain={documentTitle}
               >
@@ -719,6 +744,9 @@ function App() {
     setChatModel(model);
     window.localStorage.setItem("lectio_chat_model", model);
     persistSetting("chat_model", model);
+    if (isTauri()) {
+      void invoke("warmup_chat_model", { model }).catch(() => undefined);
+    }
   };
 
   const updateEmbedModel = (model: string) => {

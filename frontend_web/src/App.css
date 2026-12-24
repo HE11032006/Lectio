@@ -165,6 +165,42 @@ html.dark .soft-menu {
   }
 }
 
+@keyframes lectio-shimmer {
+  0% { background-position: 120% 50%; }
+  100% { background-position: -20% 50%; }
+}
+
+@keyframes lectio-grid-pulse {
+  0%, 100% { opacity: 0.22; transform: scale(0.75); }
+  50% { opacity: 1; transform: scale(1); }
+}
+
+.thought-pulse {
+  display: grid;
+  grid-template-columns: repeat(3, 3.5px);
+  grid-template-rows: repeat(3, 3.5px);
+  gap: 1.5px;
+  width: 14px;
+  height: 14px;
+}
+
+.thought-pulse span {
+  display: block;
+  border-radius: 1px;
+  background: var(--c-primary, #3B5249);
+  animation: lectio-grid-pulse 0.95s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thought-pulse span,
+  .animate-\[lectio-shimmer_1\.6s_linear_infinite\] {
+    animation: none;
+  }
+  .thought-pulse span {
+    opacity: 0.7;
+  }
+}
+
 .notebook-card:focus-visible {
   border-color: rgba(160, 126, 92, 0.45);
   outline: 2px solid var(--c-primary, #3B5249);
