@@ -659,124 +659,230 @@ async fn run_chat_stream(
         },
     );
 
+    let normalized_q = question.trim().to_lowercase();
+    let is_small_talk = matches!(
+        normalized_q.trim_end_matches(|c: char| !c.is_alphanumeric()),
+        "salut"
+            | "bonjour"
+            | "bonsoir"
+            | "coucou"
+            | "hello"
+            | "hi"
+            | "hey"
+            | "ca va"
+            | "ça va"
+            | "salut ca va"
+            | "salut ça va"
+            | "merci"
+            | "ok"
+            | "d'accord"
+    );
+
+    // Petit volume : si les documents sélectionnés ont au plus 10 chunks au total,
+    // on passe directement tout le contenu au modèle en 1 seul appel LLM (sauf small talk).
+    let mut small_volume_chunks: Vec<SearchHit> = Vec::new();
+    let mut is_small_volume = !doc_ids.is_empty();
+    if is_small_volume && !is_small_talk {
+        for doc_id in &doc_ids {
+            if let Ok(chunks) = store.document_chunks(*doc_id, 11) {
+                for (chunk_id, page_no, text) in chunks {
+                    small_volume_chunks.push(SearchHit {
+                        chunk_id,
+                        document_id: *doc_id,
+                        page_no,
+                        score: 1.0,
+                        text,
+                    });
+                }
+            }
+            if small_volume_chunks.len() > 10 {
+                is_small_volume = false;
+                break;
+            }
+        }
+    } else {
+        is_small_volume = false;
+    }
+
     let mut collected_hits: Vec<SearchHit> = Vec::new();
     let mut raw_answer = String::new();
     let app_for_stream = app.clone();
 
-    let agent_result = llm.synthesize_with_tools_stream(
-        &question,
-        &prompt_history,
-        |token| {
-            if is_run_stopped(session_id) {
-                return false;
-            }
-            add_frame(
-                &app_for_stream,
-                session_id,
-                ChatStreamEvent::Delta {
-                    text: token.to_owned(),
-                },
-            );
-            raw_answer.push_str(token);
-            true
-        },
-        |tool_name, args| {
-            let mut batch: Vec<SearchHit> = Vec::new();
-            match tool_name {
-                "search_sources" => {
-                    let query = args
-                        .get("query")
-                        .and_then(|v| v.as_str())
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or(question.as_str());
-                    if let Ok(candidates) = store.search_bm25(&doc_ids, query, 24) {
-                        batch = rerank_hits(query, candidates, top_k);
-                    }
-                    if batch.is_empty() {
-                        return Ok("Aucun passage exact trouvé par mots-clés. Utilise `read_document` pour lire le début du document.".to_owned());
-                    }
+    let agent_result = if is_small_volume && !small_volume_chunks.is_empty() {
+        collected_hits = small_volume_chunks;
+        let items: Vec<serde_json::Value> = collected_hits
+            .iter()
+            .enumerate()
+            .map(|(idx, hit)| {
+                serde_json::json!({
+                    "chunkId": hit.chunk_id.get(),
+                    "documentId": Some(hit.document_id.get()),
+                    "pageNo": hit.page_no.get(),
+                    "rank": idx + 1,
+                    "score": hit.score,
+                })
+            })
+            .collect();
+        add_frame(
+            &app_for_stream,
+            session_id,
+            ChatStreamEvent::Citations {
+                items: serde_json::json!(items),
+            },
+        );
+        llm.synthesize_answer_stream(
+            &question,
+            &collected_hits,
+            &prompt_history,
+            |token| {
+                if is_run_stopped(session_id) {
+                    return false;
                 }
-                "read_document" => {
-                    let limit = args
-                        .get("limit")
-                        .and_then(|v| v.as_u64())
-                        .map(|n| usize::try_from(n).unwrap_or(3).clamp(1, 5))
-                        .unwrap_or(3);
-                    for doc_id in &doc_ids {
-                        if let Ok(chunks) = store.document_chunks(*doc_id, limit) {
-                            for (chunk_id, page_no, text) in chunks {
-                                batch.push(SearchHit {
-                                    chunk_id,
-                                    document_id: *doc_id,
-                                    page_no,
-                                    score: 0.0,
-                                    text,
-                                });
+                add_frame(
+                    &app_for_stream,
+                    session_id,
+                    ChatStreamEvent::Delta {
+                        text: token.to_owned(),
+                    },
+                );
+                raw_answer.push_str(token);
+                true
+            },
+        )
+    } else {
+        llm.synthesize_with_tools_stream(
+            &question,
+            &prompt_history,
+            |token| {
+                if is_run_stopped(session_id) {
+                    return false;
+                }
+                add_frame(
+                    &app_for_stream,
+                    session_id,
+                    ChatStreamEvent::Delta {
+                        text: token.to_owned(),
+                    },
+                );
+                raw_answer.push_str(token);
+                true
+            },
+            |tool_name, args| {
+                let mut batch: Vec<SearchHit> = Vec::new();
+                match tool_name {
+                    "search_sources" => {
+                        let query = args
+                            .get("query")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or(question.as_str());
+                        if let Ok(candidates) = store.search_bm25(&doc_ids, query, 24) {
+                            batch = rerank_hits(query, candidates, top_k);
+                        }
+                        // Évite un 2e aller-retour LLM si BM25 ne trouve rien : on lit directement le début.
+                        if batch.is_empty() {
+                            let limit = top_k.min(3);
+                            for doc_id in &doc_ids {
+                                if let Ok(chunks) = store.document_chunks(*doc_id, limit) {
+                                    for (chunk_id, page_no, text) in chunks {
+                                        batch.push(SearchHit {
+                                            chunk_id,
+                                            document_id: *doc_id,
+                                            page_no,
+                                            score: 0.0,
+                                            text,
+                                        });
+                                    }
+                                }
+                                if batch.len() >= limit {
+                                    batch.truncate(limit);
+                                    break;
+                                }
                             }
                         }
-                        if batch.len() >= limit {
-                            batch.truncate(limit);
-                            break;
+                    }
+                    "read_document" => {
+                        let limit = args
+                            .get("limit")
+                            .and_then(|v| v.as_u64())
+                            .map(|n| usize::try_from(n).unwrap_or(3).clamp(1, 5))
+                            .unwrap_or(3);
+                        for doc_id in &doc_ids {
+                            if let Ok(chunks) = store.document_chunks(*doc_id, limit) {
+                                for (chunk_id, page_no, text) in chunks {
+                                    batch.push(SearchHit {
+                                        chunk_id,
+                                        document_id: *doc_id,
+                                        page_no,
+                                        score: 0.0,
+                                        text,
+                                    });
+                                }
+                            }
+                            if batch.len() >= limit {
+                                batch.truncate(limit);
+                                break;
+                            }
                         }
                     }
+                    other => {
+                        return Ok(format!("Outil inconnu : {other}"));
+                    }
                 }
-                other => {
-                    return Ok(format!("Outil inconnu : {other}"));
+
+                if batch.is_empty() {
+                    return Ok("Aucun passage disponible dans les sources sélectionnées.".to_owned());
                 }
-            }
 
-            if batch.is_empty() {
-                return Ok("Aucun passage disponible dans les sources sélectionnées.".to_owned());
-            }
+                let mut formatted = String::new();
+                for hit in batch {
+                    if let Some(existing_pos) = collected_hits
+                        .iter()
+                        .position(|h| h.chunk_id == hit.chunk_id)
+                    {
+                        let idx = existing_pos + 1;
+                        formatted.push_str(&format!(
+                            "[{idx}] [Page {}]\n{}\n\n",
+                            hit.page_no.get(),
+                            hit.text
+                        ));
+                    } else {
+                        collected_hits.push(hit.clone());
+                        let idx = collected_hits.len();
+                        formatted.push_str(&format!(
+                            "[{idx}] [Page {}]\n{}\n\n",
+                            hit.page_no.get(),
+                            hit.text
+                        ));
+                    }
+                }
 
-            let mut formatted = String::new();
-            for hit in batch {
-                if let Some(existing_pos) = collected_hits
+                let items: Vec<serde_json::Value> = collected_hits
                     .iter()
-                    .position(|h| h.chunk_id == hit.chunk_id)
-                {
-                    let idx = existing_pos + 1;
-                    formatted.push_str(&format!(
-                        "[{idx}] [Page {}]\n{}\n\n",
-                        hit.page_no.get(),
-                        hit.text
-                    ));
-                } else {
-                    collected_hits.push(hit.clone());
-                    let idx = collected_hits.len();
-                    formatted.push_str(&format!(
-                        "[{idx}] [Page {}]\n{}\n\n",
-                        hit.page_no.get(),
-                        hit.text
-                    ));
-                }
-            }
-
-            let items: Vec<serde_json::Value> = collected_hits
-                .iter()
-                .enumerate()
-                .map(|(idx, hit)| {
-                    serde_json::json!({
-                        "chunkId": hit.chunk_id.get(),
-                        "documentId": Some(hit.document_id.get()),
-                        "pageNo": hit.page_no.get(),
-                        "rank": idx + 1,
-                        "score": hit.score,
+                    .enumerate()
+                    .map(|(idx, hit)| {
+                        serde_json::json!({
+                            "chunkId": hit.chunk_id.get(),
+                            "documentId": Some(hit.document_id.get()),
+                            "pageNo": hit.page_no.get(),
+                            "rank": idx + 1,
+                            "score": hit.score,
+                        })
                     })
-                })
-                .collect();
-            add_frame(
-                &app_for_stream,
-                session_id,
-                ChatStreamEvent::Citations {
-                    items: serde_json::json!(items),
-                },
-            );
+                    .collect();
+                add_frame(
+                    &app_for_stream,
+                    session_id,
+                    ChatStreamEvent::Citations {
+                        items: serde_json::json!(items),
+                    },
+                );
 
-            Ok(formatted)
-        },
-    );
+                Ok(formatted)
+            },
+        )
+    };
 
     let hits = collected_hits;
     let citations: Vec<CitationRecord> = hits

@@ -161,10 +161,17 @@ struct ChatMessage<'a> {
 }
 
 #[derive(Serialize)]
+struct OllamaOptions {
+    num_ctx: u32,
+}
+
+#[derive(Serialize)]
 struct ChatRequest<'a> {
     model: &'a str,
     messages: Vec<ChatMessage<'a>>,
     stream: bool,
+    keep_alive: &'a str,
+    options: OllamaOptions,
 }
 
 #[derive(Deserialize)]
@@ -205,6 +212,8 @@ struct AgentChatRequest<'a> {
     model: &'a str,
     messages: &'a [AgentChatMessage],
     stream: bool,
+    keep_alive: &'a str,
+    options: OllamaOptions,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tools: Vec<serde_json::Value>,
 }
@@ -413,11 +422,12 @@ Si la question porte sur un fait précis absent des extraits, dis-le clairement 
         } else {
             let mut context = String::new();
             for (idx, hit) in hits.iter().enumerate() {
+                let snippet: String = hit.text.chars().take(1400).collect();
                 context.push_str(&format!(
                     "[{}] [Page {}]\n{}\n\n",
                     idx + 1,
                     hit.page_no.get(),
-                    hit.text
+                    snippet
                 ));
             }
             (
@@ -452,6 +462,8 @@ Si une information demandée n'est pas dans les extraits, dis-le clairement sans
                 model: &self.config.chat_model,
                 messages,
                 stream: true,
+                keep_alive: "30m",
+                options: OllamaOptions { num_ctx: 4096 },
             })
             .map_err(|err| CoreError::Llm(format!("modèle local indisponible : {err}")))?;
 
@@ -573,6 +585,8 @@ Règles :\n\
                     model: &self.config.chat_model,
                     messages: &messages,
                     stream: true,
+                    keep_alive: "30m",
+                    options: OllamaOptions { num_ctx: 4096 },
                     tools: tools.clone(),
                 })
                 .map_err(|err| CoreError::Llm(format!("modèle local indisponible : {err}")))?;
