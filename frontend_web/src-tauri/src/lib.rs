@@ -1906,22 +1906,32 @@ fn check_capabilities() -> LocalCapabilities {
 
 /// Lists models installed on the local Ollama server, with their capabilities.
 #[tauri::command]
-fn list_local_models(app: AppHandle) -> Result<Vec<LocalModelInfo>, String> {
-    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
-    let config = llm_config_from_store(&store, None);
-    LocalLlmClient::new(config)
-        .list_local_models()
-        .map_err(|error| error.to_string())
+async fn list_local_models(app: AppHandle) -> Result<Vec<LocalModelInfo>, String> {
+    let db_path = database_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = Store::open(&db_path).map_err(|error| error.to_string())?;
+        let config = llm_config_from_store(&store, None);
+        LocalLlmClient::new(config)
+            .list_local_models()
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 /// Downloads a model onto the local Ollama server.
 #[tauri::command]
-fn pull_local_model(app: AppHandle, model: String) -> Result<(), String> {
-    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
-    let config = llm_config_from_store(&store, None);
-    LocalLlmClient::new(config)
-        .pull_local_model(&model)
-        .map_err(|error| error.to_string())
+async fn pull_local_model(app: AppHandle, model: String) -> Result<(), String> {
+    let db_path = database_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = Store::open(&db_path).map_err(|error| error.to_string())?;
+        let config = llm_config_from_store(&store, None);
+        LocalLlmClient::new(config)
+            .pull_local_model(&model)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 /// Returns the application version declared in `tauri.conf.json`.
