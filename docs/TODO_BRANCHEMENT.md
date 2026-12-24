@@ -2,11 +2,17 @@
 
 Ce document résume tout ce qui reste à connecter entre le frontend (`frontend_web/src/App.tsx`, `src/components/ui/ai-prompt-box.tsx`) et le backend Rust/Tauri (`crates/core-rag`, `frontend_web/src-tauri/src/lib.rs`).
 
+> [!NOTE]
+> **État d'avancement : il ne reste plus beaucoup.**
+> - **UI & Thèmes** : layout 3 colonnes à scroll indépendant, thème clair *Sauge & Papier* et thème sombre *Sauge minéral*, modales note/Studio, flashcards style NotebookLM (flip 3D), quiz arrondi avec niveau/nombre de questions et score final, `ChainOfThought` repliable, `TypingIndicator`, `StreamingText`, `InlineCitation`, loader d'import PDF, timestamps corrigés.
+> - **Backend & RAG** : onboarding persisté en SQLite, détection et téléchargement asynchrone des modèles Ollama (`list_local_models`, `pull_local_model`), boucle agent Ollama avec outils (`search_sources`, `read_document`) et streaming + citations en direct, CLI `textocr-cli` enrichie (`settings`, `reset-onboarding`, `models`, `capabilities`).
+> - **Reste principalement** : hors vague (dossiers, embeddings ONNX, import PDF annulable).
+
 ---
 
 ## 1. Écran 1 — Accueil (`WelcomeScreen`)
-- [ ] **Retirer le bouton temporaire `Revoir 1ʳᵉ page`** dans `NotebooksScreen` une fois la validation visuelle terminée.
-- [ ] Brancher le bouton principal (*Importer mes premiers cours*) pour enchaîner sur l’onboarding (`setup`) puis l’import si aucun document n’existe.
+- [x] **Retirer le bouton temporaire `Revoir 1ʳᵉ page`** dans `NotebooksScreen`.
+- [x] Brancher le bouton principal (*Importer mes premiers cours*) : onboarding (`setup`), puis import PDF si la bibliothèque est vide.
 
 ---
 
@@ -15,8 +21,8 @@ Actuellement, les valeurs sont stockées en état React ou `localStorage`. Il fa
 - [x] **Sélecteurs de dossiers réels** : brancher les boutons *Changer* (`library_dir` et `models_dir`) sur `open({ directory: true })` de `@tauri-apps/plugin-dialog`, et utiliser `library_dir` dans `import_pdf` / `Store::open`.
 - [x] **Détection des modèles déjà présents sur le PC** : ajouter une commande Tauri `list_local_models` qui interroge Ollama (`GET http://127.0.0.1:11434/api/tags`) et/ou scanne `models_dir` pour lister les modèles réellement installés.
 - [x] **Téléchargement de modèles** : ajouter une commande Tauri `pull_local_model` (`POST http://127.0.0.1:11434/api/pull` en streaming) pour télécharger le modèle de chat + le modèle d’embedding choisis, avec barre de progression.
-- [ ] **Modules optionnels (OCR & Studio Audio/Vidéo)** : relier les choix à `check_capabilities` et proposer l’installation ou l’activation guidée de Tesseract / Whisper + FFmpeg.
-- [ ] **Profil & Thème** : persister `username`, `check_updates` et implémenter le vrai **mode sombre** (classes `dark:` Tailwind + tokens `dark-*` dans `index.html`).
+- [x] **Modules optionnels (OCR & Studio Audio/Vidéo)** : état réel via `check_capabilities`, guide d’installation (Tesseract / Whisper) et bouton Revérifier — jamais simulé.
+- [x] **Profil & Thème** : persister `username`, `check_updates` et implémenter le vrai **mode sombre** (thème *Sauge minéral* + `html.dark`).
 
 ---
 
@@ -40,9 +46,8 @@ Actuellement, les valeurs sont stockées en état React ou `localStorage`. Il fa
   - Brancher le bouton *Nouveau chat* (`create_session`), le changement de session (`get_session_messages`), et la suppression d’une session (`delete_session`).
 - [x] **Bouton `Créer une note` (colonne gauche)** :
   - Ouvrir une modale de saisie reliée à `create_note` et rafraîchir la liste des artefacts à droite.
-- [ ] **Recherche de sources & Dictée vocale** :
-  - Brancher la barre *Rechercher de nouvelles sources* (filtre local des sources ou recherche rapide).
-  - Brancher le bouton micro de `PromptInputBox` sur une transcription locale (Whisper) quand disponible.
+- [x] **Recherche de sources** : champ local qui filtre la liste des PDF importés (plus de sources de démo).
+- [x] **Dictée vocale** : le micro enregistre un WAV local puis appelle `transcribe_audio` (Whisper / whisper-cli). Absent = message honnête, pas de simulation.
 - [x] **Options du `PromptInputBox`** :
   - Brancher le sélecteur **Effort** (`Rapide`, `Équilibré`, `Approfondi`) sur `ask_document` (ajuster `top_k` du reranker et longueur de contexte/réponse).
   - Brancher le toggle **Web** (ou le désactiver clairement tant que le mode hors ligne strict est actif).
@@ -56,9 +61,9 @@ Les outils affichés sont : **Word**, **PDF**, **Carte mentale**, **Fiches**, **
 - [x] **Quiz** : rendre le QCM interactif (cliquer sur A/B/C/D pour vérifier la réponse et voir la page source).
 - [x] **Fiches** : affichage structuré (cartes recto/verso ou synthèse Markdown propre) + bouton Copier / Exporter.
 - [x] **Carte mentale** : rendu visuel arborescent (liste indentée interactive ou graphe léger).
-- [ ] **Word** : export réel au format `.docx` (ou via LibreOffice si configuré dans Paramètres → Office).
-- [ ] **PDF** : export réel d’une synthèse ou d’un quiz en PDF local.
-- [ ] **Podcast (Studio Audio / Vidéo)** : génération de script dialogue + synthèse vocale locale (TTS) / Whisper, activée uniquement si les modèles compatibles sont détectés.
+- [x] **Word** : Markdown → `.docx` (titres et listes), généré dans le shell Tauri.
+- [x] **PDF** : Markdown → PDF A4 local (Helvetica WinAnsi, titres sauge).
+- [x] **Podcast** : script JSON puis, sur Windows, synthèse SAPI vers `.wav` ; sinon le script Markdown est conservé. Whisper n’est plus un prérequis (c’est de la dictée, pas de la voix).
 - [x] **Gestion des artefacts** : permettre de supprimer ou ouvrir en grand un artefact sauvegardé dans la section *Artefacts* (sous le séparateur pointillé).
 
 ---
