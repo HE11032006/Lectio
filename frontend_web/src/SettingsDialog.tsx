@@ -131,6 +131,7 @@ const EMBEDDING_MODEL_CATALOG: ModelCatalogEntry[] = [
 ];
 
 export function isEmbeddingModel(model: { name: string; capabilities?: string[] }): boolean {
+  if (model.name.startsWith("onnx:")) return true;
   const caps = (model.capabilities ?? []).map((cap) => cap.toLowerCase());
   if (caps.includes("embedding")) return true;
   return /embed|bge|minilm|mxbai|snowflake/i.test(model.name);
@@ -207,7 +208,7 @@ export function ModelSettingsPanel({
         <div className="flex items-start justify-between gap-8 py-5 border-b border-light-outline-variant">
           <div className="min-w-0">
             <p className="font-body text-[14px] leading-5 font-medium text-light-on-surface">
-              Moteur local · Ollama
+              {kind === "embedding" ? "Moteur local · Ollama / ONNX" : "Moteur local · Ollama"}
             </p>
             <p className="mt-1 font-body text-[13px] leading-5 text-light-on-surface-variant">
               {modelsLoading
@@ -242,8 +243,12 @@ export function ModelSettingsPanel({
         </p>
         <p className="font-body text-[13px] leading-5 text-light-on-surface-variant">
           {activeInstalled
-            ? "Installé et détecté sur cet appareil."
-            : "Ce modèle n’est pas détecté dans Ollama. Installez-le ci-dessous ou choisissez-en un autre."}
+            ? activeModel.startsWith("onnx:")
+              ? "Bundle ONNX détecté dans le dossier des modèles (model.onnx + tokenizer.json)."
+              : "Installé et détecté sur cet appareil."
+            : kind === "embedding"
+              ? "Ce modèle n’est pas détecté (Ollama ou bundle ONNX). Installez-le ou choisissez-en un autre."
+              : "Ce modèle n’est pas détecté dans Ollama. Installez-le ci-dessous ou choisissez-en un autre."}
         </p>
       </div>
 
@@ -252,7 +257,9 @@ export function ModelSettingsPanel({
           Détectés sur cet appareil
         </p>
         <p className="mt-1 font-body text-[13px] leading-5 text-light-on-surface-variant">
-          Modèles trouvés automatiquement dans Ollama.
+          {kind === "embedding"
+            ? "Modèles Ollama et bundles ONNX (sous-dossier avec model.onnx et tokenizer.json)."
+            : "Modèles trouvés automatiquement dans Ollama."}
         </p>
       </div>
 
@@ -260,7 +267,7 @@ export function ModelSettingsPanel({
         <p className="p-4 rounded-xl border border-light-outline-variant/50 bg-light-surface-container-low/40 font-body text-[13px] leading-5 text-light-on-surface-variant">
           {kind === "chat"
             ? "Aucun modèle de chat installé dans Ollama."
-            : "Aucun modèle d’embedding installé dans Ollama."}
+            : "Aucun modèle d’embedding : démarrez Ollama, ou placez un bundle ONNX (model.onnx + tokenizer.json) dans le dossier des modèles."}
         </p>
       ) : (
         <div className="flex flex-col rounded-xl border border-light-outline-variant/60 bg-light-surface-container-low/40 px-4">
@@ -900,7 +907,7 @@ function SettingsDialog({
                         Réindexer la bibliothèque
                       </p>
                       <p className="mt-1 font-body text-[13px] leading-5 text-light-on-surface-variant">
-                        Changer de modèle d’embedding ne met pas à jour les vecteurs des documents déjà importés. Relancez l’indexation pour qu’ils utilisent {embedModel}.
+                        Changer de modèle d’embedding ne met pas à jour les vecteurs des documents déjà importés. Relancez l’indexation pour qu’ils utilisent {embedModel}. Un bundle ONNX se nomme <span className="font-mono">onnx:&lt;dossier&gt;</span> et s’exécute en local sans Ollama.
                       </p>
                     </div>
                     <div className="flex items-center gap-4 flex-wrap">

@@ -63,8 +63,22 @@ async function openExternalGuide(url: string) {
 
 type View = "welcome" | "setup" | "library" | "workspace";
 type Layout = "grid" | "list";
-type LibraryDocument = { id: number; title: string; pageCount: number; icon?: string | null };
+type LibraryDocument = {
+  id: number;
+  title: string;
+  pageCount: number;
+  icon?: string | null;
+  folderId?: number | null;
+};
+type LibraryFolder = {
+  id: number;
+  workspaceId: number;
+  parentId: number | null;
+  name: string;
+  createdAt: number;
+};
 type Workspace = { id: number; name: string; createdAt: number; updatedAt: number };
+type FolderFilter = "all" | "root" | number;
 type Citation = {
   chunkId: number;
   documentId?: number | null;
@@ -643,6 +657,8 @@ function App() {
     { id: 1, name: "Bibliothèque par défaut", createdAt: 0, updatedAt: 0 },
   ]);
   const [activeWorkspaceId, setActiveWorkspaceId] = useState(1);
+  const [folders, setFolders] = useState<LibraryFolder[]>([]);
+  const [folderFilter, setFolderFilter] = useState<FolderFilter>("all");
   const [activeDoc, setActiveDoc] = useState<LibraryDocument | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [chatModel, setChatModel] = useState<string>(
@@ -722,6 +738,13 @@ function App() {
       .catch((err) => setStatusError(String(err)));
   };
 
+  const refreshFolders = () => {
+    if (!isTauri()) return;
+    void invoke<LibraryFolder[]>("list_folders", { workspaceId: activeWorkspaceId })
+      .then(setFolders)
+      .catch((err) => setStatusError(String(err)));
+  };
+
   useEffect(() => {
     refreshDocuments();
     if (!isTauri()) return;
@@ -770,6 +793,10 @@ function App() {
       })
       .catch(() => undefined);
   }, []);
+
+  useEffect(() => {
+    refreshFolders();
+  }, [activeWorkspaceId]);
 
   const handleCreateWorkspace = async (name: string) => {
     if (!isTauri()) return;
@@ -840,14 +867,70 @@ function App() {
       const doc = await invoke<LibraryDocument>("import_pdf", {
         path: selected,
         workspaceId: activeWorkspaceId,
+        folderId: typeof folderFilter === "number" ? folderFilter : null,
       });
       refreshDocuments();
       setActiveDoc(doc);
       setView("workspace");
     } catch (err) {
-      setStatusError(String(err));
+      const message = String(err);
+      setStatusError(message.toLowerCase().includes("annul") ? "Import annulé." : message);
     } finally {
       setImportingPdf(false);
+    }
+  };
+
+  const handleCancelImport = () => {
+    if (!isTauri()) return;
+    void invoke("cancel_import").catch(() => undefined);
+  };
+
+  const handleCreateFolder = async () => {
+    if (!isTauri()) return;
+    const name = window.prompt("Nom du dossier");
+    if (!name?.trim()) return;
+    try {
+      const folder = await invoke<LibraryFolder>("create_folder", {
+        workspaceId: activeWorkspaceId,
+        name: name.trim(),
+        parentId: null,
+      });
+      refreshFolders();
+      setFolderFilter(folder.id);
+    } catch (err) {
+      setStatusError(String(err));
+    }
+  };
+
+  const handleRenameFolder = async (id: number, name: string) => {
+    if (!isTauri()) return;
+    try {
+      await invoke("rename_folder", { folderId: id, name });
+      refreshFolders();
+    } catch (err) {
+      setStatusError(String(err));
+    }
+  };
+
+  const handleDeleteFolder = async (id: number) => {
+    if (!isTauri()) return;
+    try {
+      await invoke("delete_folder", { folderId: id });
+      refreshFolders();
+      refreshDocuments();
+      if (folderFilter === id) setFolderFilter("all");
+    } catch (err) {
+      setStatusError(String(err));
+    }
+  };
+
+  const handleMoveDocument = async (documentId: number, folderId: number | null) => {
+    if (!isTauri()) return;
+    try {
+      await invoke("set_document_folder", { documentId, folderId });
+      refreshDocuments();
+    } catch (err) {
+      setStatusError(String(err));
     }
   };
 
@@ -861,13 +944,20 @@ function App() {
         >
           <div className="px-6 py-4 rounded-2xl setup-panel flex items-center gap-3.5">
             <Loader variant="classic" size="md" className="shrink-0" />
-            <div className="flex flex-col">
+            <div className="flex flex-col gap-2">
               <span className="font-label text-label-lg font-semibold text-light-on-surface">
                 Importation du PDF en cours…
               </span>
               <span className="font-body text-label-sm text-light-on-surface-variant">
                 Extraction du texte et indexation locale
               </span>
+              <button
+                type="button"
+                onClick={handleCancelImport}
+                className="self-start mt-1 font-label text-label-sm text-light-on-surface-variant hover:text-light-on-surface underline-offset-2 hover:underline"
+              >
+                Annuler
+              </button>
             </div>
           </div>
         </div>
@@ -926,12 +1016,19 @@ function App() {
       {view === "library" && (
         <NotebooksScreen
           documents={documents}
+          folders={folders}
+          folderFilter={folderFilter}
+          setFolderFilter={setFolderFilter}
           filter={filter}
           layout={layout}
           setFilter={setFilter}
           setLayout={setLayout}
           openSettings={() => openSettingsAt("general")}
           onNewNotebook={() => void handleImportPdf()}
+          onCreateFolder={() => void handleCreateFolder()}
+          onRenameFolder={(id, name) => void handleRenameFolder(id, name)}
+          onDeleteFolder={(id) => void handleDeleteFolder(id)}
+          onMoveDoc={(id, folderId) => void handleMoveDocument(id, folderId)}
           onRenameDoc={(id, title) => void handleRenameDocument(id, title)}
           onSetDocIcon={(id, icon) => void handleSetDocumentIcon(id, icon)}
           onReindexDoc={(id) => void handleReindexDocument(id)}
@@ -1589,12 +1686,19 @@ const EMOJI_PRESETS = ["📚", "🧠", "⚖️", "💻", "🔬", "📊", "🌐",
 
 function NotebooksScreen({
   documents,
+  folders,
+  folderFilter,
+  setFolderFilter,
   filter,
   layout,
   setFilter,
   setLayout,
   openSettings,
   onNewNotebook,
+  onCreateFolder,
+  onRenameFolder,
+  onDeleteFolder,
+  onMoveDoc,
   onRenameDoc,
   onSetDocIcon,
   onReindexDoc,
@@ -1602,12 +1706,19 @@ function NotebooksScreen({
   openDocument,
 }: {
   documents: LibraryDocument[];
+  folders: LibraryFolder[];
+  folderFilter: FolderFilter;
+  setFolderFilter: (value: FolderFilter) => void;
   filter: string;
   layout: Layout;
   setFilter: (value: string) => void;
   setLayout: (value: Layout) => void;
   openSettings: () => void;
   onNewNotebook: () => void;
+  onCreateFolder: () => void;
+  onRenameFolder: (id: number, name: string) => void;
+  onDeleteFolder: (id: number) => void;
+  onMoveDoc: (id: number, folderId: number | null) => void;
   onRenameDoc: (id: number, title: string) => void;
   onSetDocIcon: (id: number, icon: string) => void;
   onReindexDoc: (id: number) => void;
@@ -1617,6 +1728,8 @@ function NotebooksScreen({
   const [sortBy, setSortBy] = useState<NotebookSort>("recent");
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [cardMenuKey, setCardMenuKey] = useState<string | null>(null);
+  const [moveMenuKey, setMoveMenuKey] = useState<string | null>(null);
+  const [folderMenuId, setFolderMenuId] = useState<number | null>(null);
   const [demoOverrides, setDemoOverrides] = useState<Record<string, { title?: string; deleted?: boolean }>>({});
   const [iconOverrides, setIconOverrides] = useState<Record<string, string>>(() => {
     try {
@@ -1658,7 +1771,12 @@ function NotebooksScreen({
       })
       .filter((c): c is NonNullable<typeof c> => c !== null);
 
-    const filtered = base.filter((c) => c.title.toLocaleLowerCase().includes(filter.toLocaleLowerCase()));
+    const inFolder = base.filter((c) => {
+      if (folderFilter === "all") return true;
+      if (folderFilter === "root") return c.doc.folderId == null;
+      return c.doc.folderId === folderFilter;
+    });
+    const filtered = inFolder.filter((c) => c.title.toLocaleLowerCase().includes(filter.toLocaleLowerCase()));
     if (sortBy === "alpha-asc") {
       return [...filtered].sort((a, b) => a.title.localeCompare(b.title));
     }
@@ -1669,7 +1787,7 @@ function NotebooksScreen({
       return [...filtered].sort((a, b) => b.pageCount - a.pageCount);
     }
     return filtered;
-  }, [documents, filter, sortBy, demoOverrides, iconOverrides]);
+  }, [documents, filter, folderFilter, sortBy, demoOverrides, iconOverrides]);
 
   const sortLabels: { id: NotebookSort; label: string }[] = [
     { id: "recent", label: "Plus récents" },
@@ -1799,14 +1917,88 @@ function NotebooksScreen({
             </AnimatePresence>
           </div>
 
-          <button
-            type="button"
-            onClick={onNewNotebook}
-            className="inline-flex items-center justify-center gap-2 px-5 py-2 rounded-sm bg-light-primary text-light-on-primary hover:bg-light-primary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary active:scale-95 transition-colors duration-state-change ease-state-change"
-          >
-            <span className="material-symbols-outlined text-body-lg" aria-hidden="true">add</span>
-            <span className="font-label text-label-lg">Nouveau notebook</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onCreateFolder}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-sm border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container transition-colors duration-state-change ease-state-change"
+            >
+              <span className="material-symbols-outlined text-body-lg" aria-hidden="true">create_new_folder</span>
+              <span className="font-label text-label-lg">Nouveau dossier</span>
+            </button>
+            <button
+              type="button"
+              onClick={onNewNotebook}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2 rounded-sm bg-light-primary text-light-on-primary hover:bg-light-primary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary active:scale-95 transition-colors duration-state-change ease-state-change"
+            >
+              <span className="material-symbols-outlined text-body-lg" aria-hidden="true">add</span>
+              <span className="font-label text-label-lg">Nouveau notebook</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap" role="tablist" aria-label="Dossiers">
+          {(
+            [
+              { id: "all" as const, label: "Tous" },
+              { id: "root" as const, label: "Racine" },
+              ...folders.map((folder) => ({ id: folder.id as FolderFilter, label: folder.name })),
+            ]
+          ).map((chip) => {
+            const selected = folderFilter === chip.id;
+            return (
+              <div key={String(chip.id)} className="relative">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => setFolderFilter(chip.id)}
+                  onContextMenu={(e) => {
+                    if (typeof chip.id !== "number") return;
+                    e.preventDefault();
+                    setFolderMenuId(folderMenuId === chip.id ? null : chip.id);
+                  }}
+                  className={
+                    selected
+                      ? "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm bg-light-primary text-light-on-primary font-label text-label-sm"
+                      : "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm border border-light-outline-variant/55 bg-light-surface-container-lowest text-light-on-surface-variant hover:text-light-on-surface font-label text-label-sm"
+                  }
+                >
+                  {typeof chip.id === "number" && (
+                    <span className="material-symbols-outlined text-[15px]" aria-hidden="true">folder</span>
+                  )}
+                  <span>{chip.label}</span>
+                </button>
+                {typeof chip.id === "number" && folderMenuId === chip.id && (
+                  <div className="absolute top-full left-0 mt-1 z-20 w-44 rounded-sm soft-menu p-1.5 flex flex-col">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = window.prompt("Renommer le dossier", chip.label);
+                        setFolderMenuId(null);
+                        if (next?.trim()) onRenameFolder(chip.id as number, next.trim());
+                      }}
+                      className="w-full text-left px-2.5 py-1.5 rounded-sm font-label text-label-sm text-light-on-surface hover:bg-light-surface-container"
+                    >
+                      Renommer
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFolderMenuId(null);
+                        if (window.confirm(`Supprimer le dossier « ${chip.label} » ? Les notebooks reviennent à la racine.`)) {
+                          onDeleteFolder(chip.id as number);
+                        }
+                      }}
+                      className="w-full text-left px-2.5 py-1.5 rounded-sm font-label text-label-sm text-light-error hover:bg-light-error-container/50"
+                    >
+                      Supprimer
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
 
         {cards.length === 0 ? (
@@ -1929,6 +2121,47 @@ function NotebooksScreen({
                           <span className="material-symbols-outlined text-[16px]">refresh</span>
                           <span>Réindexer les vecteurs</span>
                         </button>
+                      )}
+                      {card.docId !== null && (
+                        <div className="relative">
+                          <button
+                            type="button"
+                            onClick={() => setMoveMenuKey(moveMenuKey === card.key ? null : card.key)}
+                            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-sm text-left font-label text-label-sm text-light-on-surface hover:bg-light-surface-container"
+                          >
+                            <span className="material-symbols-outlined text-[16px]">drive_file_move</span>
+                            <span>Déplacer vers…</span>
+                          </button>
+                          {moveMenuKey === card.key && (
+                            <div className="absolute left-full top-0 ml-1 w-48 rounded-sm soft-menu p-1.5 z-40 max-h-56 overflow-y-auto">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onMoveDoc(card.docId!, null);
+                                  setMoveMenuKey(null);
+                                  setCardMenuKey(null);
+                                }}
+                                className="w-full text-left px-2.5 py-1.5 rounded-sm font-label text-label-sm text-light-on-surface hover:bg-light-surface-container"
+                              >
+                                Racine
+                              </button>
+                              {folders.map((folder) => (
+                                <button
+                                  key={folder.id}
+                                  type="button"
+                                  onClick={() => {
+                                    onMoveDoc(card.docId!, folder.id);
+                                    setMoveMenuKey(null);
+                                    setCardMenuKey(null);
+                                  }}
+                                  className="w-full text-left px-2.5 py-1.5 rounded-sm font-label text-label-sm text-light-on-surface hover:bg-light-surface-container"
+                                >
+                                  {folder.name}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
                       )}
                       <div className="my-0.5 border-t border-light-outline-variant/45" />
                       <button
