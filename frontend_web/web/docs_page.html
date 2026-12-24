@@ -1,0 +1,936 @@
+<!DOCTYPE html><html lang="fr" class="dark scroll-smooth"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lectio Docs — Documentation officielle</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'accent': '#7D9B82',
+        'hero-paper-light': '#F2EDE2',
+        'hero-sage-mid': '#8CA891',
+        'hero-sage-deep': '#2E4032',
+        'canvas-black': '#0A0B0F',
+        'card-dark': '#14151C',
+        'card-border': '#272833',
+        'success': '#22C55E',
+        'warning': '#F59E0B',
+        'light-primary': '#2C4DD6',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#4A68F0',
+        'light-on-primary-container': '#FFFBFF',
+        'light-secondary': '#505B93',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#B5C0FF',
+        'light-on-secondary-container': '#424D84',
+        'light-tertiary': '#954500',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#BB5800',
+        'light-on-tertiary-container': '#FFFBFF',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#FBF8FF',
+        'light-on-background': '#1A1B23',
+        'light-surface': '#FBF8FF',
+        'light-surface-dim': '#DAD9E4',
+        'light-surface-bright': '#FBF8FF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F4F2FE',
+        'light-surface-container': '#EEEDF8',
+        'light-surface-container-high': '#E8E7F3',
+        'light-surface-container-highest': '#E2E1ED',
+        'light-on-surface': '#1A1B23',
+        'light-surface-variant': '#E1E1F3',
+        'light-on-surface-variant': '#444654',
+        'light-outline': '#747686',
+        'light-outline-variant': '#C4C5D7',
+        'light-inverse-surface': '#0A0B0F',
+        'light-inverse-on-surface': '#F1EFFB',
+        'light-inverse-primary': '#B9C3FF',
+        'dark-primary': '#B9C3FF',
+        'dark-on-primary': '#00228B',
+        'dark-primary-container': '#6F88FF',
+        'dark-on-primary-container': '#00062F',
+        'dark-secondary': '#B9C3FF',
+        'dark-on-secondary': '#212C61',
+        'dark-secondary-container': '#3A457C',
+        'dark-on-secondary-container': '#AAB5F3',
+        'dark-tertiary': '#FFB68B',
+        'dark-on-tertiary': '#522300',
+        'dark-tertiary-container': '#E1721F',
+        'dark-on-tertiary-container': '#190600',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#0A0B0F',
+        'dark-on-background': '#F4F4F8',
+        'dark-surface': '#0A0B0F',
+        'dark-surface-dim': '#0A0B0F',
+        'dark-surface-bright': '#2A2B36',
+        'dark-surface-container-lowest': '#07080B',
+        'dark-surface-container-low': '#12131A',
+        'dark-surface-container': '#161720',
+        'dark-surface-container-high': '#1E202B',
+        'dark-surface-container-highest': '#272936',
+        'dark-on-surface': '#F4F4F8',
+        'dark-surface-variant': '#272833',
+        'dark-on-surface-variant': '#A8AAB8',
+        'dark-outline': '#6E7080',
+        'dark-outline-variant': '#272833',
+        'dark-inverse-surface': '#FFFFFF',
+        'dark-inverse-on-surface': '#0A0B0F',
+        'dark-inverse-primary': '#2F50D8',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '10px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section-sm': '48px',
+        'section-md': '72px',
+        'section-lg': '96px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Space Grotesk"', 'sans-serif'],
+        'headline': ['"Space Grotesk"', 'sans-serif'],
+        'title': ['"Geist"', 'sans-serif'],
+        'body': ['"Geist"', 'sans-serif'],
+        'label': ['"Geist"', 'sans-serif'],
+        'code': ['"Geist Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['64px', { lineHeight: '70px', letterSpacing: '-1.5px', fontWeight: '500' }],
+        'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.75px', fontWeight: '500' }],
+        'display-md': ['48px', { lineHeight: '54px', letterSpacing: '-1px', fontWeight: '500' }],
+        'display-md-mobile': ['30px', { lineHeight: '36px', letterSpacing: '-0.5px', fontWeight: '500' }],
+        'headline-lg': ['36px', { lineHeight: '42px', letterSpacing: '-0.75px', fontWeight: '500' }],
+        'headline-lg-mobile': ['26px', { lineHeight: '32px', letterSpacing: '-0.5px', fontWeight: '500' }],
+        'headline-md': ['28px', { lineHeight: '34px', letterSpacing: '-0.5px', fontWeight: '500' }],
+        'headline-sm': ['22px', { lineHeight: '28px', letterSpacing: '-0.25px', fontWeight: '500' }],
+        'title-lg': ['20px', { lineHeight: '28px', letterSpacing: '-0.2px', fontWeight: '500' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '500' }],
+        'body-lg': ['18px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['15px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'code-sm': ['13px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '280ms',
+        'surface-exit': '180ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+    .docs-top-glow {
+      background: radial-gradient(ellipse 80% 45% at 50% 0%, rgba(140, 168, 145, 0.14) 0%, rgba(46, 64, 50, 0.06) 55%, transparent 100%);
+    }
+  </style>
+</head>
+<body class="bg-canvas-black text-dark-on-surface font-body antialiased selection:bg-accent/30 selection:text-hero-paper-light">
+  <div class="min-h-[1024px] flex bg-canvas-black p-gutter-xs sm:p-gutter-sm gap-gutter-sm" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Mobile Drawer Backdrop -->
+    <div id="sidebar-backdrop" hidden class="fixed inset-0 z-40 bg-canvas-black/75 lg:hidden"></div>
+
+    <!-- LEFT SIDEBAR -->
+    <aside id="docs-sidebar" class="fixed inset-y-0 left-0 z-50 w-64 shrink-0 bg-canvas-black p-gutter-md flex flex-col gap-gutter-md transition-transform duration-state-change ease-state-change -translate-x-full lg:static lg:translate-x-0 lg:min-h-[1024px] lg:p-gutter-sm lg:pt-gutter-md" data-stitch-vh="lg:min-h-[1024px]===lg:min-h-screen">
+      <!-- Sidebar Top Brand & Collapse Toggle -->
+      <div class="flex items-center justify-between gap-gutter-sm px-gutter-xs">
+        <a href="../lectio-bento/LectioBento.html" class="flex items-center gap-gutter-sm text-hero-paper-light hover:opacity-85 transition-opacity duration-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent rounded-sm">
+          <svg class="w-5 h-5 shrink-0 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+            <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v17H6.5A2.5 2.5 0 0 0 4 22.5v-17Z" stroke-linejoin="round"></path>
+            <path d="M20 5.5A2.5 2.5 0 0 0 17.5 3H12v17h5.5a2.5 2.5 0 0 1 2.5 2.5v-17Z" stroke-linejoin="round"></path>
+            <path d="M7.5 8h2M7.5 11.5h2M14.5 8h2M14.5 11.5h2" stroke-linecap="round"></path>
+          </svg>
+          <span data-design-text-token="title-md" class="font-title text-title-md text-hero-paper-light tracking-tight">Lectio Docs</span>
+        </a>
+        <button id="sidebar-collapse-btn" type="button" aria-label="Réduire le menu latéral" class="inline-flex items-center justify-center w-8 h-8 rounded-sm text-dark-on-surface-variant hover:bg-dark-surface-container hover:text-hero-paper-light transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">dock_to_left</span>
+        </button>
+      </div>
+
+      <!-- Version Selector Dropdown -->
+      <div class="relative">
+        <button id="version-btn" type="button" aria-expanded="false" class="w-full flex items-center justify-between gap-gutter-sm rounded-md bg-card-dark border border-card-border px-gutter-md py-gutter-sm text-dark-on-surface hover:border-accent/60 transition-colors duration-state-change">
+          <span class="flex items-center gap-gutter-sm min-w-0">
+            <span class="material-symbols-outlined text-[16px] text-accent shrink-0" aria-hidden="true">laptop_mac</span>
+            <span id="version-label" data-design-text-token="label-md" class="font-label text-label-md truncate">Lectio 1.0 (Tauri 2)</span>
+          </span>
+          <span class="material-symbols-outlined text-[16px] text-dark-on-surface-variant shrink-0" aria-hidden="true">unfold_more</span>
+        </button>
+        <div id="version-menu" hidden class="absolute left-0 right-0 mt-gutter-xs z-30 rounded-md bg-card-dark border border-card-border shadow-xl p-gutter-xs flex flex-col gap-gutter-xs">
+          <button type="button" data-version="Lectio 1.0 (Tauri 2)" data-target="overview" class="version-option w-full text-left flex items-center justify-between rounded-sm px-gutter-sm py-gutter-xs bg-hero-sage-deep/40 text-hero-paper-light font-label text-label-md">
+            <span>Lectio 1.0 (Tauri 2)</span>
+            <span class="material-symbols-outlined text-[16px] text-accent" aria-hidden="true">check</span>
+          </button>
+          <button type="button" data-version="CLI core-rag (Rust)" data-target="cli" class="version-option w-full text-left flex items-center justify-between rounded-sm px-gutter-sm py-gutter-xs hover:bg-dark-surface-container-high text-dark-on-surface-variant font-label text-label-md">
+            <span>CLI core-rag (Rust)</span>
+            <span class="material-symbols-outlined text-[16px] text-transparent" aria-hidden="true">check</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Search Bar Trigger (Ctrl + K) -->
+      <button id="search-trigger-btn" type="button" class="w-full flex items-center justify-between gap-gutter-sm rounded-md bg-card-dark border border-card-border px-gutter-md py-gutter-sm text-dark-on-surface-variant hover:border-accent/60 hover:text-dark-on-surface transition-colors duration-state-change">
+        <span class="flex items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[16px]" aria-hidden="true">search</span>
+          <span data-design-text-token="label-md" class="font-label text-label-md">Rechercher</span>
+        </span>
+        <span class="inline-flex items-center gap-gutter-xs">
+          <kbd class="rounded-sm border border-card-border bg-dark-surface-container-high px-gutter-xs py-0.5 font-code text-label-sm text-hero-paper-light">Ctrl</kbd>
+          <kbd class="rounded-sm border border-card-border bg-dark-surface-container-high px-gutter-xs py-0.5 font-code text-label-sm text-hero-paper-light">K</kbd>
+        </span>
+      </button>
+
+      <!-- Sidebar Navigation Groups -->
+      <nav id="sidebar-nav" class="flex-1 overflow-y-auto flex flex-col gap-gutter-lg pr-gutter-xs" aria-label="Documentation Lectio">
+        <!-- Group: Introduction -->
+        <div class="flex flex-col gap-gutter-xs">
+          <div data-design-text-token="label-sm" class="px-gutter-sm font-label text-label-sm text-accent">Introduction</div>
+          <button type="button" data-doc="overview" class="doc-nav-item w-full flex items-center justify-between gap-gutter-sm rounded-md px-gutter-sm py-gutter-sm text-left font-label text-label-md bg-hero-sage-deep/40 text-hero-paper-light border border-accent/30 transition-colors duration-state-change">
+            <span class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-[17px]" aria-hidden="true">menu_book</span>
+              <span data-design-text-token="label-md">Vue d&#39;ensemble</span>
+            </span>
+          </button>
+          <div class="flex flex-col">
+            <button type="button" data-toggle-group="guides-sub" class="w-full flex items-center justify-between gap-gutter-sm rounded-md px-gutter-sm py-gutter-sm text-left font-label text-label-md text-dark-on-surface-variant hover:bg-dark-surface-container hover:text-dark-on-surface transition-colors duration-state-change">
+              <span class="flex items-center gap-gutter-sm">
+                <span class="material-symbols-outlined text-[17px]" aria-hidden="true">play_circle</span>
+                <span data-design-text-token="label-md">Guides pas à pas</span>
+              </span>
+              <span class="material-symbols-outlined text-[16px] text-dark-on-surface-variant transition-transform duration-state-change" aria-hidden="true">chevron_right</span>
+            </button>
+            <div id="guides-sub" hidden class="pl-gutter-lg flex flex-col gap-gutter-xs pt-gutter-xs">
+              <button type="button" data-doc="quickstart" class="doc-nav-item w-full text-left rounded-md px-gutter-sm py-gutter-xs font-label text-label-md text-dark-on-surface-variant hover:text-hero-paper-light">Premier PDF indexé</button>
+              <button type="button" data-doc="studio" class="doc-nav-item w-full text-left rounded-md px-gutter-sm py-gutter-xs font-label text-label-md text-dark-on-surface-variant hover:text-hero-paper-light">Créer un QCM Studio</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Group: Installation -->
+        <div class="flex flex-col gap-gutter-xs">
+          <div data-design-text-token="label-sm" class="px-gutter-sm font-label text-label-sm text-accent">Installation</div>
+          <button type="button" data-doc="install" class="doc-nav-item w-full flex items-center justify-between gap-gutter-sm rounded-md px-gutter-sm py-gutter-sm text-left font-label text-label-md text-dark-on-surface-variant hover:bg-dark-surface-container hover:text-dark-on-surface transition-colors duration-state-change">
+            <span class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-[17px]" aria-hidden="true">download</span>
+              <span data-design-text-token="label-md">Installer Lectio</span>
+            </span>
+          </button>
+          <button type="button" data-doc="quickstart" class="doc-nav-item w-full flex items-center justify-between gap-gutter-sm rounded-md px-gutter-sm py-gutter-sm text-left font-label text-label-md text-dark-on-surface-variant hover:bg-dark-surface-container hover:text-dark-on-surface transition-colors duration-state-change">
+            <span class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-[17px]" aria-hidden="true">bolt</span>
+              <span data-design-text-token="label-md">Démarrage rapide</span>
+            </span>
+          </button>
+          <button type="button" data-doc="models" class="doc-nav-item w-full flex items-center justify-between gap-gutter-sm rounded-md px-gutter-sm py-gutter-sm text-left font-label text-label-md text-dark-on-surface-variant hover:bg-dark-surface-container hover:text-dark-on-surface transition-colors duration-state-change">
+            <span class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-[17px]" aria-hidden="true">neurology</span>
+              <span data-design-text-token="label-md">Modèles &amp; Ollama</span>
+            </span>
+            <span class="material-symbols-outlined text-[16px] text-dark-on-surface-variant" aria-hidden="true">chevron_right</span>
+          </button>
+        </div>
+
+        <!-- Group: Utiliser Lectio -->
+        <div class="flex flex-col gap-gutter-xs">
+          <div data-design-text-token="label-sm" class="px-gutter-sm font-label text-label-sm text-accent">Utiliser Lectio</div>
+          <button type="button" data-doc="architecture" class="doc-nav-item w-full flex items-center justify-between gap-gutter-sm rounded-md px-gutter-sm py-gutter-sm text-left font-label text-label-md text-dark-on-surface-variant hover:bg-dark-surface-container hover:text-dark-on-surface transition-colors duration-state-change">
+            <span class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-[17px]" aria-hidden="true">layers</span>
+              <span data-design-text-token="label-md">Architecture core-rag</span>
+            </span>
+          </button>
+          <button type="button" data-doc="studio" class="doc-nav-item w-full flex items-center justify-between gap-gutter-sm rounded-md px-gutter-sm py-gutter-sm text-left font-label text-label-md text-dark-on-surface-variant hover:bg-dark-surface-container hover:text-dark-on-surface transition-colors duration-state-change">
+            <span class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-[17px]" aria-hidden="true">auto_awesome</span>
+              <span data-design-text-token="label-md">Studio &amp; Exports</span>
+            </span>
+          </button>
+          <button type="button" data-doc="cli" class="doc-nav-item w-full flex items-center justify-between gap-gutter-sm rounded-md px-gutter-sm py-gutter-sm text-left font-label text-label-md text-dark-on-surface-variant hover:bg-dark-surface-container hover:text-dark-on-surface transition-colors duration-state-change">
+            <span class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-[17px]" aria-hidden="true">terminal</span>
+              <span data-design-text-token="label-md">CLI textocr-cli</span>
+            </span>
+          </button>
+          <button type="button" data-doc="privacy" class="doc-nav-item w-full flex items-center justify-between gap-gutter-sm rounded-md px-gutter-sm py-gutter-sm text-left font-label text-label-md text-dark-on-surface-variant hover:bg-dark-surface-container hover:text-dark-on-surface transition-colors duration-state-change">
+            <span class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-[17px]" aria-hidden="true">verified_user</span>
+              <span data-design-text-token="label-md">Confidentialité</span>
+            </span>
+          </button>
+        </div>
+      </nav>
+    </aside>
+
+    <!-- MAIN ROUNDED CONTENT SHEET -->
+    <main class="docs-top-glow flex-1 min-w-0 bg-card-dark rounded-xl border border-card-border shadow-xl flex flex-col">
+      <!-- Top Utility Bar inside Sheet -->
+      <header class="flex items-center justify-between gap-gutter-md px-gutter-md sm:px-gutter-lg pt-gutter-md pb-gutter-xs">
+        <div class="flex items-center gap-gutter-sm">
+          <!-- Open/Expand Sidebar Button (visible on mobile, or on desktop when collapsed) -->
+          <button id="sidebar-expand-btn" type="button" aria-label="Ouvrir le menu latéral" class="inline-flex lg:hidden items-center justify-center w-8 h-8 rounded-sm text-dark-on-surface-variant hover:bg-dark-surface-container-high hover:text-hero-paper-light transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">dock_to_left</span>
+          </button>
+          <a href="../lectio-bento/LectioBento.html" class="lg:hidden flex items-center gap-gutter-xs text-hero-paper-light font-title text-title-md">
+            <span data-design-text-token="title-md">Lectio Docs</span>
+          </a>
+        </div>
+
+        <!-- Top-Right Utility Icons -->
+        <div class="flex items-center gap-gutter-sm">
+          <a href="../lectio-bento/LectioBento.html" aria-label="Retour à l&#39;accueil Lectio" title="Accueil Lectio" class="inline-flex items-center justify-center w-8 h-8 rounded-sm text-dark-on-surface-variant hover:bg-dark-surface-container-high hover:text-hero-paper-light transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[19px]" aria-hidden="true">home</span>
+          </a>
+          <a href="https://github.com/HE11032006/Lectio" target="_blank" rel="noopener noreferrer" aria-label="Dépôt GitHub Lectio" title="GitHub Lectio" class="inline-flex items-center justify-center w-8 h-8 rounded-sm text-dark-on-surface-variant hover:bg-dark-surface-container-high hover:text-hero-paper-light transition-colors duration-state-change">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z"></path>
+            </svg>
+          </a>
+        </div>
+      </header>
+
+      <!-- Two-Column Content Area: Article + Right TOC -->
+      <div class="flex-1 grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_224px] gap-gutter-xl px-gutter-lg sm:px-gutter-xl py-gutter-lg max-w-6xl w-full mx-auto">
+
+        <!-- Center Article Column -->
+        <article id="doc-article" class="min-w-0 max-w-3xl w-full mx-auto flex flex-col gap-gutter-lg">
+          <!-- Article Header -->
+          <div class="flex flex-col gap-gutter-sm">
+            <h1 id="doc-title" data-component-id="typography-headline" data-component-type="typography" data-component-variant="headline" data-design-text-token="headline-lg" class="font-headline text-headline-lg-mobile md:text-headline-lg text-hero-paper-light text-balance">
+              Vue d&#39;ensemble
+            </h1>
+            <p id="doc-subtitle" data-design-text-token="body-lg" class="font-body text-body-lg text-dark-on-surface-variant text-pretty">
+              Une application desktop libre et locale pour interroger vos PDF avec citations vérifiables
+            </p>
+
+            <!-- Action Pills: Copy Markdown & Open Dropdown -->
+            <div class="flex flex-wrap items-center gap-gutter-sm pt-gutter-xs">
+              <button id="copy-md-btn" type="button" class="inline-flex items-center gap-gutter-xs rounded-md bg-dark-surface-container-high border border-card-border px-gutter-md py-gutter-xs font-label text-label-md text-dark-on-surface hover:border-accent/60 transition-colors duration-state-change">
+                <span id="copy-md-icon" class="material-symbols-outlined text-[15px] text-accent" aria-hidden="true">content_copy</span>
+                <span id="copy-md-label" data-design-text-token="label-md">Copier en Markdown</span>
+              </button>
+
+              <div class="relative">
+                <button id="open-menu-btn" type="button" aria-expanded="false" class="inline-flex items-center gap-gutter-xs rounded-md bg-dark-surface-container-high border border-card-border px-gutter-md py-gutter-xs font-label text-label-md text-dark-on-surface hover:border-accent/60 transition-colors duration-state-change">
+                  <span data-design-text-token="label-md">Ouvrir</span>
+                  <span class="material-symbols-outlined text-[16px] text-dark-on-surface-variant" aria-hidden="true">expand_more</span>
+                </button>
+                <div id="open-menu-dropdown" hidden class="absolute left-0 mt-gutter-xs w-56 z-30 rounded-md bg-dark-surface-container-high border border-card-border shadow-xl p-gutter-xs flex flex-col gap-gutter-xs">
+                  <a href="https://github.com/HE11032006/Lectio" target="_blank" rel="noopener noreferrer" class="flex items-center gap-gutter-sm rounded-sm px-gutter-sm py-gutter-xs font-label text-label-md text-dark-on-surface hover:bg-hero-sage-deep/40">
+                    <span class="material-symbols-outlined text-[16px] text-accent" aria-hidden="true">open_in_new</span>
+                    <span>Voir sur GitHub</span>
+                  </a>
+                  <a href="../lectio-bento/LectioBento.html" class="flex items-center gap-gutter-sm rounded-sm px-gutter-sm py-gutter-xs font-label text-label-md text-dark-on-surface hover:bg-hero-sage-deep/40">
+                    <span class="material-symbols-outlined text-[16px] text-accent" aria-hidden="true">web</span>
+                    <span>Page d&#39;accueil Lectio</span>
+                  </a>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <hr class="border-t border-card-border">
+
+          <!-- Dynamic Article Body -->
+          <div id="doc-body" class="flex flex-col gap-gutter-lg">
+            <!-- Rendered by JS on load & navigation -->
+          </div>
+
+          <!-- Article Footer: Last Updated & Next Page Card -->
+          <div class="pt-gutter-md flex flex-col gap-gutter-lg border-t border-card-border">
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant">
+              Dernière mise à jour le 24 décembre 2026
+            </p>
+            <div class="flex justify-end">
+              <button id="next-page-btn" type="button" data-next="install" class="w-full sm:w-72 text-left rounded-md border border-card-border bg-dark-surface-container p-gutter-md hover:border-accent/60 hover:bg-dark-surface-container-high transition-colors duration-state-change flex flex-col items-end gap-gutter-xs">
+                <span class="flex items-center gap-gutter-xs font-label text-label-sm text-accent">
+                  <span data-design-text-token="label-sm">Page suivante</span>
+                  <span class="material-symbols-outlined text-[15px]" aria-hidden="true">arrow_forward</span>
+                </span>
+                <span id="next-page-title" data-design-text-token="title-md" class="font-title text-title-md text-hero-paper-light">
+                  Installer Lectio
+                </span>
+              </button>
+            </div>
+          </div>
+        </article>
+
+        <!-- Right "On this page" TOC Column -->
+        <aside class="hidden xl:block">
+          <div class="sticky top-gutter-lg flex flex-col gap-gutter-sm">
+            <div class="flex items-center gap-gutter-sm text-dark-on-surface-variant px-gutter-sm">
+              <span class="material-symbols-outlined text-[16px] text-accent" aria-hidden="true">format_list_bulleted</span>
+              <span data-design-text-token="label-md" class="font-label text-label-md">Sur cette page</span>
+            </div>
+            <nav id="toc-nav" class="flex flex-col gap-gutter-xs" aria-label="Sommaire de la page">
+              <!-- Populated dynamically -->
+            </nav>
+          </div>
+        </aside>
+
+      </div>
+    </main>
+  </div>
+
+  <!-- Search Modal (Ctrl + K) -->
+  <div id="search-modal" hidden class="fixed inset-0 z-50 flex items-start justify-center pt-section-sm px-gutter-md bg-canvas-black/75">
+    <div class="w-full max-w-lg rounded-xl bg-card-dark border border-card-border shadow-2xl overflow-hidden flex flex-col">
+      <div class="flex items-center gap-gutter-sm px-gutter-md py-gutter-md border-b border-card-border">
+        <span class="material-symbols-outlined text-[20px] text-accent" aria-hidden="true">search</span>
+        <input id="search-input" type="text" placeholder="Rechercher dans la documentation Lectio..." class="flex-1 bg-transparent border-none focus:ring-0 font-body text-body-md text-dark-on-surface placeholder:text-dark-on-surface-variant p-0">
+        <button id="search-close-btn" type="button" class="rounded-sm border border-card-border bg-dark-surface-container-high px-gutter-sm py-0.5 font-code text-label-sm text-dark-on-surface-variant hover:text-hero-paper-light">Échap</button>
+      </div>
+      <div id="search-results" class="max-h-80 overflow-y-auto p-gutter-sm flex flex-col gap-gutter-xs">
+        <!-- Populated dynamically -->
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const DOC_PAGES = {
+        overview: {
+          title: "Vue d'ensemble",
+          subtitle: "Une application desktop libre et locale pour interroger vos PDF avec citations vérifiables",
+          next: { id: "install", title: "Installer Lectio" },
+          toc: [
+            { id: "sec-principes", label: "Principes clés", level: 1 },
+            { id: "sec-explorer", label: "Explorer les guides", level: 1 }
+          ],
+          markdown: `# Vue d'ensemble\n\nLectio est une application desktop (Windows, macOS, Linux) construite en Rust et React 19 pour réviser vos PDF longs avec recherche hybride locale et citations de page vérifiables.\n\n- **Sur votre ordinateur.** Vos PDF sont lus, découpés et indexés sur votre disque dans SQLite. Aucun compte requis.\n- **Votre choix de modèle.** L'indexation utilise l'embedder embarqué \`multilingual-e5-small\` (~130 Mo) et le chat se connecte à Ollama sur \`127.0.0.1:11434\`.\n- **Désactivé par défaut.** Aucune télémétrie, aucune clé API distante, aucun envoi de fichier.\n- **Fonctionne hors ligne.** Une fois le modèle local téléchargé, Lectio tourne sans connexion réseau.`,
+          html: `
+            <p data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface text-pretty">
+              Lectio est une application desktop pour Windows, macOS et Linux. Importez vos polycopiés, rapports ou documentations PDF, posez des questions et obtenez des réponses sourcées avec numéro de page vérifiable, puis transformez vos sources en fiches, QCM et cartes mentales dans le Studio.
+            </p>
+            <ul id="sec-principes" class="flex flex-col gap-gutter-sm pl-gutter-md list-disc marker:text-accent font-body text-body-md text-dark-on-surface">
+              <li><strong class="font-medium text-hero-paper-light">Sur votre ordinateur.</strong> Vos documents sont vérifiés (%PDF-, empreinte BLAKE3), découpés et stockés localement dans SQLite. Aucun compte n'est nécessaire.</li>
+              <li><strong class="font-medium text-hero-paper-light">Votre choix de modèle.</strong> L'indexation fonctionne sans Ollama grâce à l'embedder ONNX embarqué (<code class="font-code text-code-sm bg-dark-surface-container-high text-hero-paper-light px-gutter-xs rounded-sm border border-card-border">multilingual-e5-small</code>). Le chat utilise vos modèles Ollama locaux.</li>
+              <li><strong class="font-medium text-hero-paper-light">Désactivé par défaut.</strong> Aucune télémétrie, aucune requête externe, aucun envoi d'extraits vers le cloud.</li>
+              <li><strong class="font-medium text-hero-paper-light">Fonctionne hors ligne.</strong> En mode strict hors-ligne, Lectio bloque toute sortie réseau et travaille entièrement sur votre machine.</li>
+            </ul>
+
+            <div class="rounded-md border border-accent/30 bg-hero-sage-deep/20 p-gutter-md flex items-start gap-gutter-md">
+              <span class="material-symbols-outlined text-[20px] text-accent shrink-0 mt-0.5" style="font-variation-settings: 'FILL' 1;" aria-hidden="true">info</span>
+              <div class="flex flex-col gap-gutter-xs">
+                <p data-design-text-token="title-md" class="font-title text-title-md text-hero-paper-light">Trois couches, un seul cœur Rust</p>
+                <p data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant text-pretty">
+                  L'interface React 19 (<code class="font-code text-code-sm text-hero-paper-light">frontend_web/</code>) et le shell Tauri 2 partagent exactement le même moteur <button type="button" data-jump="architecture" class="underline decoration-accent underline-offset-2 text-hero-paper-light hover:text-accent">core-rag</button> que la CLI <button type="button" data-jump="cli" class="underline decoration-accent underline-offset-2 text-hero-paper-light hover:text-accent">textocr-cli</button>.
+                </p>
+              </div>
+            </div>
+
+            <div id="sec-explorer" class="grid grid-cols-1 md:grid-cols-2 gap-gutter-md pt-gutter-xs">
+              <button type="button" data-jump="install" class="text-left rounded-md border border-card-border bg-dark-surface-container p-gutter-md hover:border-accent/60 hover:bg-dark-surface-container-high transition-colors duration-state-change flex flex-col gap-gutter-sm">
+                <span class="w-8 h-8 rounded-sm bg-hero-sage-deep/40 border border-accent/30 inline-flex items-center justify-center text-hero-paper-light">
+                  <span class="material-symbols-outlined text-[18px]" aria-hidden="true">download</span>
+                </span>
+                <span data-design-text-token="title-md" class="font-title text-title-md text-hero-paper-light">Installer Lectio</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant text-pretty">Prérequis Rust, Node, Pdfium et compilation Tauri 2 pour Windows, macOS ou Linux.</span>
+              </button>
+
+              <button type="button" data-jump="quickstart" class="text-left rounded-md border border-card-border bg-dark-surface-container p-gutter-md hover:border-accent/60 hover:bg-dark-surface-container-high transition-colors duration-state-change flex flex-col gap-gutter-sm">
+                <span class="w-8 h-8 rounded-sm bg-hero-sage-deep/40 border border-accent/30 inline-flex items-center justify-center text-hero-paper-light">
+                  <span class="material-symbols-outlined text-[18px]" aria-hidden="true">bolt</span>
+                </span>
+                <span data-design-text-token="title-md" class="font-title text-title-md text-hero-paper-light">Démarrage rapide</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant text-pretty">Créez un notebook, importez votre premier PDF et posez une question sourcée.</span>
+              </button>
+
+              <button type="button" data-jump="models" class="text-left rounded-md border border-card-border bg-dark-surface-container p-gutter-md hover:border-accent/60 hover:bg-dark-surface-container-high transition-colors duration-state-change flex flex-col gap-gutter-sm">
+                <span class="w-8 h-8 rounded-sm bg-hero-sage-deep/40 border border-accent/30 inline-flex items-center justify-center text-hero-paper-light">
+                  <span class="material-symbols-outlined text-[18px]" aria-hidden="true">neurology</span>
+                </span>
+                <span data-design-text-token="title-md" class="font-title text-title-md text-hero-paper-light">Modèles &amp; Ollama</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant text-pretty">Connexion à Ollama local (127.0.0.1:11434) et vecteurs ONNX e5-small sur CPU.</span>
+              </button>
+
+              <button type="button" data-jump="cli" class="text-left rounded-md border border-card-border bg-dark-surface-container p-gutter-md hover:border-accent/60 hover:bg-dark-surface-container-high transition-colors duration-state-change flex flex-col gap-gutter-sm">
+                <span class="w-8 h-8 rounded-sm bg-hero-sage-deep/40 border border-accent/30 inline-flex items-center justify-center text-hero-paper-light">
+                  <span class="material-symbols-outlined text-[18px]" aria-hidden="true">terminal</span>
+                </span>
+                <span data-design-text-token="title-md" class="font-title text-title-md text-hero-paper-light">CLI textocr-cli</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant text-pretty">Indexez et testez le pipeline RRF sans interface graphique depuis le terminal.</span>
+              </button>
+
+              <button type="button" data-jump="studio" class="text-left rounded-md border border-card-border bg-dark-surface-container p-gutter-md hover:border-accent/60 hover:bg-dark-surface-container-high transition-colors duration-state-change flex flex-col gap-gutter-sm">
+                <span class="w-8 h-8 rounded-sm bg-hero-sage-deep/40 border border-accent/30 inline-flex items-center justify-center text-hero-paper-light">
+                  <span class="material-symbols-outlined text-[18px]" aria-hidden="true">auto_awesome</span>
+                </span>
+                <span data-design-text-token="title-md" class="font-title text-title-md text-hero-paper-light">Studio &amp; Exports</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant text-pretty">Générez notes, QCM, fiches et mindmaps, puis exportez en .docx, .pdf ou .wav.</span>
+              </button>
+
+              <button type="button" data-jump="privacy" class="text-left rounded-md border border-card-border bg-dark-surface-container p-gutter-md hover:border-accent/60 hover:bg-dark-surface-container-high transition-colors duration-state-change flex flex-col gap-gutter-sm">
+                <span class="w-8 h-8 rounded-sm bg-hero-sage-deep/40 border border-accent/30 inline-flex items-center justify-center text-hero-paper-light">
+                  <span class="material-symbols-outlined text-[18px]" aria-hidden="true">verified_user</span>
+                </span>
+                <span data-design-text-token="title-md" class="font-title text-title-md text-hero-paper-light">Confidentialité</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-dark-on-surface-variant text-pretty">Ce qui reste sur votre disque, le mode hors-ligne strict et la vérification BLAKE3.</span>
+              </button>
+            </div>
+          `
+        },
+
+        install: {
+          title: "Installer Lectio",
+          subtitle: "Compiler et lancer l'application desktop Tauri 2 depuis le dépôt officiel",
+          next: { id: "quickstart", title: "Démarrage rapide" },
+          toc: [
+            { id: "sec-prerequis", label: "Prérequis système", level: 1 },
+            { id: "sec-clone", label: "1. Cloner le dépôt", level: 2 },
+            { id: "sec-build", label: "2. Lancer en développement", level: 2 },
+            { id: "sec-release", label: "3. Compiler le binaire", level: 2 }
+          ],
+          markdown: `# Installer Lectio\n\n## Prérequis système\n- Rust (stable) & Cargo\n- Node.js 20+ et pnpm\n- Ollama installé localement pour le chat\n\n\`\`\`bash\ngit clone https://github.com/HE11032006/Lectio.git\ncd Lectio/frontend_web\npnpm install\npnpm tauri dev\n\`\`\``,
+          html: `
+            <h2 id="sec-prerequis" data-design-text-token="headline-sm" class="font-headline text-headline-sm text-hero-paper-light">Prérequis système</h2>
+            <ul class="flex flex-col gap-gutter-xs pl-gutter-md list-disc marker:text-accent font-body text-body-md text-dark-on-surface">
+              <li><strong class="font-medium text-hero-paper-light">Rust &amp; Cargo</strong> (toolchain stable via rustup) pour compiler <code class="font-code text-code-sm text-hero-paper-light">core-rag</code> et le shell Tauri 2.</li>
+              <li><strong class="font-medium text-hero-paper-light">Node.js 20+</strong> et <strong class="font-medium text-hero-paper-light">pnpm</strong> pour l'interface React 19 + Vite.</li>
+              <li><strong class="font-medium text-hero-paper-light">Ollama</strong> sur <code class="font-code text-code-sm text-hero-paper-light">127.0.0.1:11434</code> (requis uniquement pour la génération du chat).</li>
+            </ul>
+
+            <h3 id="sec-clone" data-design-text-token="title-lg" class="font-title text-title-lg text-hero-paper-light pt-gutter-sm">1. Cloner le dépôt</h3>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant">Récupérez les sources depuis GitHub :</p>
+            ${codeBlock('git clone https://github.com/HE11032006/Lectio.git\ncd Lectio')}
+
+            <h3 id="sec-build" data-design-text-token="title-lg" class="font-title text-title-lg text-hero-paper-light pt-gutter-sm">2. Lancer en mode développement</h3>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant">Installez les dépendances frontend et démarrez Tauri 2 :</p>
+            ${codeBlock('cd frontend_web\npnpm install\npnpm tauri dev')}
+
+            <h3 id="sec-release" data-design-text-token="title-lg" class="font-title text-title-lg text-hero-paper-light pt-gutter-sm">3. Compiler l'installeur natif</h3>
+            ${codeBlock('pnpm tauri build')}
+          `
+        },
+
+        quickstart: {
+          title: "Démarrage rapide",
+          subtitle: "De l'import d'un PDF à votre première réponse avec numéro de page",
+          next: { id: "models", title: "Modèles & Ollama" },
+          toc: [
+            { id: "sec-import", label: "1. Importer un PDF", level: 1 },
+            { id: "sec-hybride", label: "2. Recherche hybride RRF", level: 1 },
+            { id: "sec-citer", label: "3. Vérifier la citation", level: 1 }
+          ],
+          markdown: `# Démarrage rapide\n\n1. Créez un notebook dans la colonne de gauche.\n2. Glissez un fichier PDF : Lectio vérifie l'en-tête \`%PDF-\`, calcule son empreinte BLAKE3 et extrait le texte via Pdfium.\n3. Posez votre question : la fusion RRF combine BM25 (FTS5) et vecteurs \`e5-small\` (\`top_k=8\`).`,
+          html: `
+            <h2 id="sec-import" data-design-text-token="headline-sm" class="font-headline text-headline-sm text-hero-paper-light">1. Import atomique du PDF</h2>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant text-pretty">
+              Glissez votre document dans le notebook. Lectio vérifie la signature <code class="font-code text-code-sm text-hero-paper-light">%PDF-</code>, calcule le hash BLAKE3 pour éviter les doublons et extrait chaque page via Pdfium. Rien n'est écrit en base SQLite tant que l'indexation complète n'a pas réussi.
+            </p>
+            <h2 id="sec-hybride" data-design-text-token="headline-sm" class="font-headline text-headline-sm text-hero-paper-light pt-gutter-sm">2. Recherche hybride BM25 + Vecteurs</h2>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant text-pretty">
+              Chaque requête exécute en parallèle une recherche lexicale SQLite FTS5 et une recherche vectorielle ONNX (<code class="font-code text-code-sm text-hero-paper-light">multilingual-e5-small</code>), fusionnées par Reciprocal Rank Fusion (<code class="font-code text-code-sm text-hero-paper-light">top_k=8</code>).
+            </p>
+            <h2 id="sec-citer" data-design-text-token="headline-sm" class="font-headline text-headline-sm text-hero-paper-light pt-gutter-sm">3. Citations cliquables</h2>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant text-pretty">
+              Chaque passage retenu affiche le document source et son numéro de page exact pour ouvrir directement le PDF à la bonne page dans le lecteur intégré.
+            </p>
+          `
+        },
+
+        models: {
+          title: "Modèles & Ollama",
+          subtitle: "Embedder ONNX embarqué pour l'indexation et Ollama local pour le chat",
+          next: { id: "architecture", title: "Architecture core-rag" },
+          toc: [
+            { id: "sec-embedder", label: "Embedder e5-small", level: 1 },
+            { id: "sec-ollama", label: "Configuration Ollama", level: 1 }
+          ],
+          markdown: `# Modèles & Ollama\n\n- Embedder : \`multilingual-e5-small\` (~130 Mo, CPU via ONNX Runtime)\n- Chat : Ollama sur \`http://127.0.0.1:11434\` (\`GET /api/tags\`, streaming via \`chat-stream\`)`,
+          html: `
+            <h2 id="sec-embedder" data-design-text-token="headline-sm" class="font-headline text-headline-sm text-hero-paper-light">Embedder ONNX embarqué</h2>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant text-pretty">
+              L'indexation ne dépend pas d'Ollama : Lectio embarque <code class="font-code text-code-sm text-hero-paper-light">multilingual-e5-small</code> (~130 Mo) exécuté localement sur CPU pour vectoriser vos passages en français et en anglais.
+            </p>
+            <h2 id="sec-ollama" data-design-text-token="headline-sm" class="font-headline text-headline-sm text-hero-paper-light pt-gutter-sm">Génération via Ollama</h2>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant text-pretty">
+              Lectio interroge <code class="font-code text-code-sm text-hero-paper-light">127.0.0.1:11434/api/tags</code> pour lister vos modèles locaux. Vérifiez qu'un modèle est disponible :
+            </p>
+            ${codeBlock('ollama list\n# Exemple : télécharger un modèle léger\nollama pull qwen2.5:7b')}
+          `
+        },
+
+        architecture: {
+          title: "Architecture core-rag",
+          subtitle: "Trois couches lisibles : interface React 19, shell Tauri 2 et cœur Rust",
+          next: { id: "studio", title: "Studio & Exports" },
+          toc: [
+            { id: "sec-couches", label: "Les 3 couches", level: 1 },
+            { id: "sec-evenements", label: "Événements Tauri", level: 1 }
+          ],
+          markdown: `# Architecture core-rag\n\n- \`frontend_web/\` : React 19, Vite, workspace 3 colonnes, Studio\n- \`frontend_web/src-tauri/\` : Commandes Tauri, gestion fichiers, \`chat-stream\`, \`pull-progress\`\n- \`crates/core-rag/\` : SQLite, Pdfium, FTS5, ONNX, sessions`,
+          html: `
+            <h2 id="sec-couches" data-design-text-token="headline-sm" class="font-headline text-headline-sm text-hero-paper-light">Organisation du workspace</h2>
+            <div class="rounded-md border border-card-border overflow-hidden">
+              <table class="w-full text-left border-collapse">
+                <thead class="bg-dark-surface-container-high border-b border-card-border">
+                  <tr>
+                    <th class="px-gutter-md py-gutter-sm font-label text-label-md text-hero-paper-light">Couche</th>
+                    <th class="px-gutter-md py-gutter-sm font-label text-label-md text-hero-paper-light">Chemin</th>
+                    <th class="px-gutter-md py-gutter-sm font-label text-label-md text-hero-paper-light">Rôle</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-card-border font-body text-body-sm text-dark-on-surface-variant">
+                  <tr><td class="px-gutter-md py-gutter-sm font-medium text-hero-paper-light">Interface</td><td class="px-gutter-md py-gutter-sm font-code text-code-sm text-accent">frontend_web/</td><td class="px-gutter-md py-gutter-sm">Notebooks, workspace 3 colonnes, Studio</td></tr>
+                  <tr><td class="px-gutter-md py-gutter-sm font-medium text-hero-paper-light">Shell</td><td class="px-gutter-md py-gutter-sm font-code text-code-sm text-accent">src-tauri/</td><td class="px-gutter-md py-gutter-sm">Commandes Tauri, événements chat-stream</td></tr>
+                  <tr><td class="px-gutter-md py-gutter-sm font-medium text-hero-paper-light">Cœur RAG</td><td class="px-gutter-md py-gutter-sm font-code text-code-sm text-accent">crates/core-rag/</td><td class="px-gutter-md py-gutter-sm">SQLite, Pdfium, BM25/FTS5, embeddings</td></tr>
+                  <tr><td class="px-gutter-md py-gutter-sm font-medium text-hero-paper-light">CLI</td><td class="px-gutter-md py-gutter-sm font-code text-code-sm text-accent">crates/cli/</td><td class="px-gutter-md py-gutter-sm">Binaire textocr-cli sans UI pour le debug</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <h2 id="sec-evenements" data-design-text-token="headline-sm" class="font-headline text-headline-sm text-hero-paper-light pt-gutter-sm">Événements temps réel</h2>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant text-pretty">
+              Le shell Tauri émet <code class="font-code text-code-sm text-hero-paper-light">chat-stream</code> pour le streaming token par token et <code class="font-code text-code-sm text-hero-paper-light">pull-progress</code> lors du téléchargement d'un modèle Ollama.
+            </p>
+          `
+        },
+
+        studio: {
+          title: "Studio & Exports",
+          subtitle: "Transformez vos sources PDF en notes structurées, QCM, fiches et audio",
+          next: { id: "cli", title: "CLI textocr-cli" },
+          toc: [
+            { id: "sec-formats", label: "Artefacts Studio", level: 1 },
+            { id: "sec-exports", label: "Formats d'export", level: 1 }
+          ],
+          markdown: `# Studio & Exports\n\nGénérez des notes, QCM, fiches de révision et mindmaps à partir des passages indexés, puis exportez en \`.docx\`, \`.pdf\` ou synthèse vocale \`.wav\`.`,
+          html: `
+            <h2 id="sec-formats" data-design-text-token="headline-sm" class="font-headline text-headline-sm text-hero-paper-light">Artefacts de révision</h2>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant text-pretty">
+              Le panneau Studio exploite le contexte de votre notebook pour produire des fiches synthétiques, des QCM interactifs avec correction sourcée et des cartes mentales navigables.
+            </p>
+            <h2 id="sec-exports" data-design-text-token="headline-sm" class="font-headline text-headline-sm text-hero-paper-light pt-gutter-sm">Exports locaux</h2>
+            <ul class="flex flex-col gap-gutter-xs pl-gutter-md list-disc marker:text-accent font-body text-body-md text-dark-on-surface">
+              <li><strong class="font-medium text-hero-paper-light">Documents :</strong> Export natif en <code class="font-code text-code-sm text-hero-paper-light">.docx</code> et <code class="font-code text-code-sm text-hero-paper-light">.pdf</code>.</li>
+              <li><strong class="font-medium text-hero-paper-light">Audio :</strong> Synthèse vocale locale SAPI vers <code class="font-code text-code-sm text-hero-paper-light">.wav</code> sans API cloud.</li>
+            </ul>
+          `
+        },
+
+        cli: {
+          title: "CLI textocr-cli",
+          subtitle: "Exécuter et inspecter le pipeline core-rag directement depuis le terminal",
+          next: { id: "privacy", title: "Confidentialité" },
+          toc: [
+            { id: "sec-cli-build", label: "Compiler la CLI", level: 1 },
+            { id: "sec-cli-run", label: "Indexer & requêter", level: 1 }
+          ],
+          markdown: `# CLI textocr-cli\n\n\`\`\`bash\ncargo run -p textocr-cli -- index ./cours.pdf\ncargo run -p textocr-cli -- query "fusion RRF" --top-k 8\n\`\`\``,
+          html: `
+            <h2 id="sec-cli-build" data-design-text-token="headline-sm" class="font-headline text-headline-sm text-hero-paper-light">Compiler le binaire CLI</h2>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant text-pretty">
+              La CLI partage la crate <code class="font-code text-code-sm text-hero-paper-light">core-rag</code> avec l'application desktop pour diagnostiquer l'extraction Pdfium, les scores BM25 et la similarité cosinus.
+            </p>
+            ${codeBlock('cargo build --release -p textocr-cli')}
+            <h2 id="sec-cli-run" data-design-text-token="headline-sm" class="font-headline text-headline-sm text-hero-paper-light pt-gutter-sm">Indexer et interroger</h2>
+            ${codeBlock('cargo run -p textocr-cli -- index ./Polycopie_Systemes.pdf\ncargo run -p textocr-cli -- query "ordonnancement temps réel" --top-k 8')}
+          `
+        },
+
+        privacy: {
+          title: "Confidentialité",
+          subtitle: "Mode strict hors-ligne et garantie zéro fuite de documents",
+          next: { id: "overview", title: "Vue d'ensemble" },
+          toc: [
+            { id: "sec-local", label: "Stockage 100 % local", level: 1 },
+            { id: "sec-offline", label: "Mode hors-ligne strict", level: 1 }
+          ],
+          markdown: `# Confidentialité\n\nToutes les données restent dans votre répertoire utilisateur local (SQLite + fichiers PDF). Aucune télémétrie ni appel cloud.`,
+          html: `
+            <h2 id="sec-local" data-design-text-token="headline-sm" class="font-headline text-headline-sm text-hero-paper-light">Stockage 100 % local</h2>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant text-pretty">
+              Vos PDF, index SQLite FTS5, vecteurs et historiques de conversation restent exclusivement sur votre disque. Lectio n'utilise aucun serveur tiers.
+            </p>
+            <h2 id="sec-offline" data-design-text-token="headline-sm" class="font-headline text-headline-sm text-hero-paper-light pt-gutter-sm">Mode hors-ligne strict</h2>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant text-pretty">
+              Une fois le modèle Ollama et l'embedder <code class="font-code text-code-sm text-hero-paper-light">e5-small</code> présents en local, activez le mode hors-ligne dans les Réglages : Lectio fonctionne même Wi-Fi coupé.
+            </p>
+          `
+        }
+      };
+
+      function codeBlock(code) {
+        const escaped = code.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        return `
+          <div class="relative group rounded-md border border-card-border bg-dark-surface-container-lowest px-gutter-md py-gutter-md">
+            <pre class="font-code text-code-sm text-hero-paper-light overflow-x-auto pr-gutter-xl"><code>${escaped}</code></pre>
+            <button type="button" data-copy-code="${escaped.replace(/"/g, "&quot;")}" aria-label="Copier le code" class="copy-code-btn absolute top-gutter-sm right-gutter-sm inline-flex items-center justify-center w-8 h-8 rounded-sm text-dark-on-surface-variant hover:bg-dark-surface-container-high hover:text-hero-paper-light transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">content_copy</span>
+            </button>
+          </div>
+        `;
+      }
+
+      let currentDocId = "overview";
+      const docTitleEl = document.getElementById("doc-title");
+      const docSubtitleEl = document.getElementById("doc-subtitle");
+      const docBodyEl = document.getElementById("doc-body");
+      const tocNavEl = document.getElementById("toc-nav");
+      const nextPageBtn = document.getElementById("next-page-btn");
+      const nextPageTitleEl = document.getElementById("next-page-title");
+
+      function renderDoc(docId) {
+        const page = DOC_PAGES[docId] || DOC_PAGES.overview;
+        currentDocId = docId;
+
+        docTitleEl.textContent = page.title;
+        docSubtitleEl.textContent = page.subtitle;
+        docBodyEl.innerHTML = page.html;
+
+        nextPageBtn.setAttribute("data-next", page.next.id);
+        nextPageTitleEl.textContent = page.next.title;
+
+        // Update active sidebar pill
+        document.querySelectorAll(".doc-nav-item").forEach((btn) => {
+          const isActive = btn.getAttribute("data-doc") === docId;
+          btn.classList.toggle("bg-hero-sage-deep/40", isActive);
+          btn.classList.toggle("text-hero-paper-light", isActive);
+          btn.classList.toggle("border", isActive);
+          btn.classList.toggle("border-accent/30", isActive);
+          btn.classList.toggle("text-dark-on-surface-variant", !isActive);
+        });
+
+        // Populate right TOC
+        tocNavEl.innerHTML = page.toc.map((item, idx) => `
+          <a href="#${item.id}" class="toc-link rounded-md px-gutter-sm py-gutter-xs font-label text-label-md transition-colors duration-state-change ${item.level === 2 ? 'pl-gutter-md' : ''} ${idx === 0 ? 'bg-hero-sage-deep/40 text-hero-paper-light' : 'text-dark-on-surface-variant hover:text-hero-paper-light'}">
+            ${item.label}
+          </a>
+        `).join("");
+
+        // Wire internal jump cards/links
+        docBodyEl.querySelectorAll("[data-jump]").forEach((el) => {
+          el.addEventListener("click", () => {
+            renderDoc(el.getAttribute("data-jump"));
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          });
+        });
+
+        // Wire copy code buttons
+        docBodyEl.querySelectorAll(".copy-code-btn").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const raw = btn.getAttribute("data-copy-code") || "";
+            if (navigator.clipboard) navigator.clipboard.writeText(raw).catch(() => {});
+            const icon = btn.querySelector(".material-symbols-outlined");
+            if (icon) {
+              icon.textContent = "check";
+              setTimeout(() => { icon.textContent = "content_copy"; }, 1400);
+            }
+          });
+        });
+      }
+
+      // Sidebar navigation
+      document.querySelectorAll(".doc-nav-item").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          renderDoc(btn.getAttribute("data-doc"));
+          closeMobileSidebar();
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        });
+      });
+
+      // Expandable sidebar subgroups
+      document.querySelectorAll("[data-toggle-group]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const targetId = btn.getAttribute("data-toggle-group");
+          const target = document.getElementById(targetId);
+          if (!target) return;
+          const isHidden = target.hasAttribute("hidden");
+          if (isHidden) target.removeAttribute("hidden");
+          else target.setAttribute("hidden", "");
+        });
+      });
+
+      // Next page button
+      nextPageBtn.addEventListener("click", () => {
+        renderDoc(nextPageBtn.getAttribute("data-next"));
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      });
+
+      // Copy Markdown button
+      const copyMdBtn = document.getElementById("copy-md-btn");
+      const copyMdLabel = document.getElementById("copy-md-label");
+      const copyMdIcon = document.getElementById("copy-md-icon");
+      copyMdBtn.addEventListener("click", () => {
+        const md = (DOC_PAGES[currentDocId] || DOC_PAGES.overview).markdown;
+        if (navigator.clipboard) navigator.clipboard.writeText(md).catch(() => {});
+        copyMdLabel.textContent = "Copié !";
+        copyMdIcon.textContent = "check";
+        setTimeout(() => {
+          copyMdLabel.textContent = "Copier en Markdown";
+          copyMdIcon.textContent = "content_copy";
+        }, 1600);
+      });
+
+      // Open dropdown
+      const openMenuBtn = document.getElementById("open-menu-btn");
+      const openMenuDropdown = document.getElementById("open-menu-dropdown");
+      openMenuBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const isHidden = openMenuDropdown.hasAttribute("hidden");
+        if (isHidden) openMenuDropdown.removeAttribute("hidden");
+        else openMenuDropdown.setAttribute("hidden", "");
+      });
+
+      // Version dropdown
+      const versionBtn = document.getElementById("version-btn");
+      const versionMenu = document.getElementById("version-menu");
+      const versionLabel = document.getElementById("version-label");
+      versionBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const isHidden = versionMenu.hasAttribute("hidden");
+        if (isHidden) versionMenu.removeAttribute("hidden");
+        else versionMenu.setAttribute("hidden", "");
+      });
+      document.querySelectorAll(".version-option").forEach((opt) => {
+        opt.addEventListener("click", () => {
+          versionLabel.textContent = opt.getAttribute("data-version");
+          versionMenu.setAttribute("hidden", "");
+          renderDoc(opt.getAttribute("data-target"));
+        });
+      });
+
+      document.addEventListener("click", () => {
+        openMenuDropdown.setAttribute("hidden", "");
+        versionMenu.setAttribute("hidden", "");
+      });
+
+      // Sidebar collapse / mobile drawer
+      const sidebar = document.getElementById("docs-sidebar");
+      const backdrop = document.getElementById("sidebar-backdrop");
+      const collapseBtn = document.getElementById("sidebar-collapse-btn");
+      const expandBtn = document.getElementById("sidebar-expand-btn");
+
+      function closeMobileSidebar() {
+        sidebar.classList.add("-translate-x-full");
+        backdrop.setAttribute("hidden", "");
+      }
+
+      collapseBtn.addEventListener("click", () => {
+        if (window.innerWidth < 1024) {
+          closeMobileSidebar();
+        } else {
+          sidebar.classList.add("lg:hidden");
+          expandBtn.classList.remove("lg:hidden");
+        }
+      });
+
+      expandBtn.addEventListener("click", () => {
+        if (window.innerWidth < 1024) {
+          sidebar.classList.remove("-translate-x-full");
+          backdrop.removeAttribute("hidden");
+        } else {
+          sidebar.classList.remove("lg:hidden");
+          expandBtn.classList.add("lg:hidden");
+        }
+      });
+
+      backdrop.addEventListener("click", closeMobileSidebar);
+
+      // Search Modal (Ctrl + K)
+      const searchModal = document.getElementById("search-modal");
+      const searchInput = document.getElementById("search-input");
+      const searchResults = document.getElementById("search-results");
+      const searchTriggerBtn = document.getElementById("search-trigger-btn");
+      const searchCloseBtn = document.getElementById("search-close-btn");
+
+      function renderSearchResults(query) {
+        const q = (query || "").trim().toLowerCase();
+        const entries = Object.entries(DOC_PAGES).filter(([, p]) =>
+          !q || p.title.toLowerCase().includes(q) || p.subtitle.toLowerCase().includes(q)
+        );
+        searchResults.innerHTML = entries.length ? entries.map(([id, p]) => `
+          <button type="button" data-search-doc="${id}" class="w-full text-left rounded-md px-gutter-md py-gutter-sm hover:bg-hero-sage-deep/30 flex flex-col gap-gutter-xs">
+            <span class="font-title text-title-md text-hero-paper-light">${p.title}</span>
+            <span class="font-body text-body-sm text-dark-on-surface-variant">${p.subtitle}</span>
+          </button>
+        `).join("") : `<p class="px-gutter-md py-gutter-md font-body text-body-sm text-dark-on-surface-variant">Aucun résultat trouvé.</p>`;
+
+        searchResults.querySelectorAll("[data-search-doc]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            renderDoc(btn.getAttribute("data-search-doc"));
+            searchModal.setAttribute("hidden", "");
+          });
+        });
+      }
+
+      function openSearch() {
+        searchModal.removeAttribute("hidden");
+        searchInput.value = "";
+        renderSearchResults("");
+        setTimeout(() => searchInput.focus(), 50);
+      }
+
+      searchTriggerBtn.addEventListener("click", openSearch);
+      searchCloseBtn.addEventListener("click", () => searchModal.setAttribute("hidden", ""));
+      searchModal.addEventListener("click", (e) => {
+        if (e.target === searchModal) searchModal.setAttribute("hidden", "");
+      });
+      searchInput.addEventListener("input", (e) => renderSearchResults(e.target.value));
+      document.addEventListener("keydown", (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+          e.preventDefault();
+          openSearch();
+        } else if (e.key === "Escape") {
+          searchModal.setAttribute("hidden", "");
+        }
+      });
+
+      // Initial render
+      renderDoc("overview");
+    })();
+  </script>
+
+
+</body></html>
