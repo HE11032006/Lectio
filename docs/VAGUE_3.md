@@ -11,7 +11,7 @@ Flux transposé à notre pipeline synchrone `ingest_pdf` :
 - **Déduplication** : `dedup_key = content_hash` par workspace. Ré-importer le même fichier retourne le document existant au lieu de créer un doublon (sauf s'il est en échec ou annulé).
 - **Statuts** : `pending → processing → ready/failed/cancelled` existent dans `DocumentStatus` (aux côtés de nos statuts métier historiques `indexed/partial/unsearchable/unavailable`, conservés pour compatibilité des bases existantes). L'import restant **atomique et synchrone**, la ligne n'est créée qu'après extraction réussie, avec un statut final `indexed/unsearchable` écrit dans la même transaction que pages+chunks ; en cas d'échec, la copie gérée créée pour l'occasion est supprimée et aucune ligne n'apparaît. `failed`/`cancelled` restent disponibles via `update_document_status` (réservés aux évolutions asynchrones).
 - **Suppression** : refusée tant que le document est `pending`/`processing` ; sinon lignes en cascade + fichier géré supprimé après commit.
-- **Annulation** : pas d'import asynchrone annulable en cours d'exécution dans cette vague ; l'état `cancelled` couvre un document annulé avant/après coup.
+- **Annulation** : hors vague, `import_pdf` s'exécute en `spawn_blocking` avec un `AtomicBool` ; `cancel_import` interrompt l'extraction. L'import reste atomique (pas de ligne SQLite tant que l'extraction n'est pas finie).
 
 ## 16. Modèle Document
 
@@ -37,8 +37,8 @@ Le provider reste **Ollama** (`/api/embed`), avec un index d'embeddings versionn
 - `EmbedderSpec` (id = modèle, provider, dimensions, préfixes `query`/`document`, batch 32, normalisation L2) sérialisé en JSON et stocké dans la table `embedding_indexes` avec états `ACTIVE / BUILDING / RETIRED`.
 - Un seul index actif ; un même spec réutilise l'index actif existant, changer de modèle retire l'ancien (`RETIRED`) et en crée un nouveau (`ACTIVE`). Les documents et les chunks (`chunk_embeddings.embedding_index_id`) gardent la référence de l'index qui les a vectorisés tant qu'ils n'ont pas été ré-embeddés.
 - `embed_query` / `embed_documents` appliquent les préfixes ; les vecteurs sont normalisés avant stockage (déjà le cas dans `upsert_chunk_embeddings`).
-- Défaut Lectio : **`bge-m3`** (multilingue, dont le français), avec alternatives `nomic-embed-text`, `mxbai-embed-large`, `all-minilm` et `snowflake-arctic-embed` dans le catalogue. Le choix est persisté dans le réglage `embed_model` ; le changer n'altère pas les vecteurs existants tant que la réindexation n'a pas été lancée.
-- Limite connue : pas d'exécution ONNX locale — si Ollama est arrêté, la recherche retombe sur BM25 (comportement actuel conservé).
+- Défaut Lectio : **`onnx:multilingual-e5-small`** embarqué (Xenova, ONNX quantifié, tract CPU) pour indexer et chercher sans Ollama. Alternative Ollama : `bge-m3`, `nomic-embed-text`, etc. Changer de modèle n'altère pas les vecteurs existants tant que la réindexation n'a pas été lancée. Le chat reste Ollama.
+- Hors vague : un bundle ONNX (`model.onnx` + `tokenizer.json` dans `models_dir/<nom>`) apparaît comme `onnx:<nom>` ; s'il est choisi, l'indexation n'a plus besoin d'Ollama. Sinon, Ollama arrêté ⇒ BM25 seul.
 
 ## 18. Workspaces
 
@@ -88,8 +88,10 @@ Runtime de chat sans bibliothèque externe :
 - Loaders (`Loader`) : pulsation et écriture durant la réflexion, et shimmer durant la création d'un artefact Studio.
 - Studio : clic sur un outil (quiz, flashcards, etc.) ouvre une carte centrée de configuration plutôt qu'un panneau en bas ; toasts d'artefact et alertes de configuration harmonisés.
 
-## Hors périmètre de cette vague
+## Hors périmètre de cette vague (fait ensuite)
 
-- Dossiers de bibliothèque (`folder_id` renseignable plus tard, arborescence UI ensuite).
-- Exécution ONNX locale des embeddings.
-- Import asynchrone annulable en cours d'exécution (notre import reste synchrone et atomique ; `cancelled` couvre l'état annulé avant/après coup).
+Ces points étaient hors vague 3 ; ils sont maintenant branchés :
+
+- **Dossiers** : `folder_id` + table `library_folders`, UI sur l’écran notebooks (filtre, création, déplacement).
+- **ONNX** : bundles `model.onnx` + `tokenizer.json` sous `models_dir`, id `onnx:<dossier>`, exécutés avec `tract-onnx` (sans DLL `ort`). Sans bundle, la liste embedding reste honnête. La recherche chat utilise ces vecteurs (hybride RRF) quand l’embedder répond.
+- **Import annulable** : extraction interrompue via `AtomicBool` / `cancel_import` ; copie gérée supprimée, aucune ligne SQLite si l’annulation a lieu avant l’insert atomique.
