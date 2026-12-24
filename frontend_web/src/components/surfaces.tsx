@@ -42,7 +42,7 @@ export const labelSwapOut =
 export const collapsePanel =
   "overflow-hidden ease-[cubic-bezier(0.32,0.72,0,1)] data-open:animate-collapsible-down data-closed:animate-collapsible-up data-closed:fill-mode-forwards motion-reduce:data-open:animate-none motion-reduce:data-closed:animate-none";
 
-export const live = "text-blue-500 dark:text-blue-400";
+export const live = "text-light-primary";
 
 export const mono = "font-mono text-[11px] tracking-tight";
 

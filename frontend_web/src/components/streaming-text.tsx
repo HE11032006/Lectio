@@ -38,10 +38,9 @@ export function StreamingText({
     <p
       data-slot="streaming-text"
       className={cn(
-        "min-h-[8.5rem] max-w-sm text-sm leading-relaxed text-pretty",
+        "min-h-0 max-w-none text-pretty font-body text-body-lg leading-relaxed text-light-on-surface",
         className,
       )}
-
       {...props}
     >
       {shown.map(({ word, mono: isMono }, i) => {
@@ -49,14 +48,16 @@ export function StreamingText({
         return (
           <span
             key={i}
-            className="fade-in animate-in fill-mode-both duration-500 motion-reduce:animate-none"
+            className="motion-reduce:animate-none"
           >
             <span
               className={cn(
-                "transition-colors duration-700 motion-reduce:transition-none",
-                fresh && "text-blue-500 dark:text-blue-400",
+                "bg-none shadow-none decoration-transparent underline-offset-0 transition-colors duration-500 motion-reduce:transition-none",
+                fresh
+                  ? "text-light-primary"
+                  : "text-light-on-surface",
                 isMono &&
-                  "bg-foreground/[0.06] rounded-md px-1.5 py-0.5 font-mono text-[0.85em]",
+                  "rounded-sm bg-light-surface-container px-1.5 py-0.5 font-mono text-[0.85em] text-light-on-surface",
               )}
             >
               {word}
@@ -64,12 +65,6 @@ export function StreamingText({
           </span>
         );
       })}
-      {streaming && shown.length > 0 && (
-        <span
-          aria-hidden
-          className="-mb-0.5 ml-0.5 inline-block h-4 w-0.5 animate-pulse rounded-full bg-blue-500 dark:bg-blue-400"
-        />
-      )}
     </p>
   );
 }
