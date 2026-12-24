@@ -4,10 +4,16 @@ use std::path::{Path, PathBuf};
 
 use tokenizers::Tokenizer;
 use tract_onnx::prelude::{
-    tvec, Framework, InferenceModelExt, Tensor, TractResult, TypedModel, TypedRunnableModel,
+    tvec, Framework, InferenceModelExt, IntoTensor, Tensor, TractResult, TypedModel,
+    TypedRunnableModel,
 };
 
 use crate::{CoreError, EmbedderSpec};
+
+/// Folder name of the embedder shipped with Lectio.
+pub const BUNDLED_EMBEDDER_NAME: &str = "multilingual-e5-small";
+/// Model id (`onnx:<folder>`) of the bundled embedder.
+pub const BUNDLED_EMBEDDER_ID: &str = "onnx:multilingual-e5-small";
 
 /// One ONNX embedding bundle discovered on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -159,9 +165,11 @@ fn run_model(
             ))
             .map_err(|err| CoreError::Llm(format!("inférence ONNX : {err}")))?,
     };
-    ran.into_iter()
+    let value = ran
+        .into_iter()
         .next()
-        .ok_or_else(|| CoreError::Llm("sortie ONNX vide".to_owned()))
+        .ok_or_else(|| CoreError::Llm("sortie ONNX vide".to_owned()))?;
+    Ok(value.into_tensor())
 }
 
 fn tensor_ix64(values: &[i64], seq: usize) -> Result<Tensor, CoreError> {
@@ -219,12 +227,24 @@ impl EmbedderSpec {
     /// Spec for a local ONNX bundle identified by `onnx:<folder>`.
     #[must_use]
     pub fn onnx(id: impl Into<String>) -> Self {
+        let id = id.into();
+        let (query_prefix, document_prefix, dimensions) = if id.contains("e5") {
+            ("query: ".to_owned(), "passage: ".to_owned(), Some(384))
+        } else if id.contains("bge") {
+            (
+                "Represent this sentence for searching relevant passages: ".to_owned(),
+                String::new(),
+                Some(384),
+            )
+        } else {
+            (String::new(), String::new(), None)
+        };
         Self {
-            id: id.into(),
+            id,
             provider: "onnx".to_owned(),
-            dimensions: None,
-            query_prefix: String::new(),
-            document_prefix: String::new(),
+            dimensions,
+            query_prefix,
+            document_prefix,
             batch: 8,
             normalize: true,
         }

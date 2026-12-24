@@ -52,7 +52,7 @@ impl Default for LocalLlmConfig {
         Self {
             base_url: "http://127.0.0.1:11434".to_owned(),
             chat_model: "qwen2.5:3b".to_owned(),
-            embed_model: "bge-m3".to_owned(),
+            embed_model: crate::BUNDLED_EMBEDDER_ID.to_owned(),
         }
     }
 }
