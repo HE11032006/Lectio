@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type DragEvent,
   type ReactNode,
 } from "react";
 import { SageShaderBg } from "./components/SageShaderBg";
@@ -885,18 +886,28 @@ function App() {
     void invoke("cancel_import").catch(() => undefined);
   };
 
-  const handleCreateFolder = async () => {
+  const handleCreateFolder = async (parentId: number | null = null) => {
     if (!isTauri()) return;
-    const name = window.prompt("Nom du dossier");
+    const name = window.prompt(parentId === null ? "Nom du dossier" : "Nom du sous-dossier");
     if (!name?.trim()) return;
     try {
       const folder = await invoke<LibraryFolder>("create_folder", {
         workspaceId: activeWorkspaceId,
         name: name.trim(),
-        parentId: null,
+        parentId,
       });
       refreshFolders();
       setFolderFilter(folder.id);
+    } catch (err) {
+      setStatusError(String(err));
+    }
+  };
+
+  const handleSetFolderParent = async (folderId: number, parentId: number | null) => {
+    if (!isTauri()) return;
+    try {
+      await invoke("set_folder_parent", { folderId, parentId });
+      refreshFolders();
     } catch (err) {
       setStatusError(String(err));
     }
@@ -998,13 +1009,16 @@ function App() {
             updateTheme(cfg.theme);
             updateChatModel(cfg.chatModel);
             updateEmbedModel(cfg.embedModel || "bge-m3");
-            if (isTauri()) {
-              void invoke("complete_onboarding", {
-                embeddingModel: cfg.embedModel || "bge-m3",
-              }).catch(() => undefined);
-            }
-            persistSetting("library_dir", cfg.libraryDir);
             persistSetting("models_dir", cfg.modelsDir);
+            if (isTauri()) {
+              void invoke("set_library_dir", { path: cfg.libraryDir })
+                .then(() =>
+                  invoke("complete_onboarding", {
+                    embeddingModel: cfg.embedModel || "bge-m3",
+                  })
+                )
+                .catch(() => undefined);
+            }
             setView("library");
             if (documents.length === 0) {
               void handleImportPdf();
@@ -1025,10 +1039,11 @@ function App() {
           setLayout={setLayout}
           openSettings={() => openSettingsAt("general")}
           onNewNotebook={() => void handleImportPdf()}
-          onCreateFolder={() => void handleCreateFolder()}
+          onCreateFolder={(parentId) => void handleCreateFolder(parentId)}
           onRenameFolder={(id, name) => void handleRenameFolder(id, name)}
           onDeleteFolder={(id) => void handleDeleteFolder(id)}
           onMoveDoc={(id, folderId) => void handleMoveDocument(id, folderId)}
+          onMoveFolder={(id, parentId) => void handleSetFolderParent(id, parentId)}
           onRenameDoc={(id, title) => void handleRenameDocument(id, title)}
           onSetDocIcon={(id, icon) => void handleSetDocumentIcon(id, icon)}
           onReindexDoc={(id) => void handleReindexDocument(id)}
@@ -1185,6 +1200,8 @@ function InitialSetupScreen({
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelsError, setModelsError] = useState<string | null>(null);
   const [pullingModel, setPullingModel] = useState<string | null>(null);
+  const [pullPercent, setPullPercent] = useState(0);
+  const [pullStatus, setPullStatus] = useState("");
   const [pullError, setPullError] = useState<string | null>(null);
 
   const steps = [
@@ -1223,6 +1240,14 @@ function InitialSetupScreen({
 
   useEffect(() => {
     void refreshLocalModels();
+    if (!isTauri()) return;
+    const unlisten = listen<{ percent: number; status: string }>("pull-progress", (event) => {
+      setPullPercent(event.payload.percent);
+      setPullStatus(event.payload.status);
+    });
+    return () => {
+      void unlisten.then((fn) => fn());
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -1232,14 +1257,18 @@ function InitialSetupScreen({
       return;
     }
     setPullingModel(model);
+    setPullPercent(0);
+    setPullStatus("préparation");
     setPullError(null);
     try {
       await invoke("pull_local_model", { model });
+      setPullPercent(100);
       await refreshLocalModels();
     } catch (err) {
       setPullError(String(err));
     } finally {
       setPullingModel(null);
+      setPullStatus("");
     }
   };
 
@@ -1501,6 +1530,8 @@ function InitialSetupScreen({
                       onRefresh={() => void refreshLocalModels()}
                       pullingModel={pullingModel}
                       pullError={pullError}
+                      pullPercent={pullPercent}
+                      pullStatus={pullStatus}
                       onPull={(model) => void handlePullModel(model)}
                     />
                   </section>
@@ -1524,6 +1555,8 @@ function InitialSetupScreen({
                       onRefresh={() => void refreshLocalModels()}
                       pullingModel={pullingModel}
                       pullError={pullError}
+                      pullPercent={pullPercent}
+                      pullStatus={pullStatus}
                       onPull={(model) => void handlePullModel(model)}
                       showEngineStatus={false}
                     />
@@ -1699,6 +1732,7 @@ function NotebooksScreen({
   onRenameFolder,
   onDeleteFolder,
   onMoveDoc,
+  onMoveFolder,
   onRenameDoc,
   onSetDocIcon,
   onReindexDoc,
@@ -1715,10 +1749,11 @@ function NotebooksScreen({
   setLayout: (value: Layout) => void;
   openSettings: () => void;
   onNewNotebook: () => void;
-  onCreateFolder: () => void;
+  onCreateFolder: (parentId?: number | null) => void;
   onRenameFolder: (id: number, name: string) => void;
   onDeleteFolder: (id: number) => void;
   onMoveDoc: (id: number, folderId: number | null) => void;
+  onMoveFolder: (id: number, parentId: number | null) => void;
   onRenameDoc: (id: number, title: string) => void;
   onSetDocIcon: (id: number, icon: string) => void;
   onReindexDoc: (id: number) => void;
@@ -1788,6 +1823,47 @@ function NotebooksScreen({
     }
     return filtered;
   }, [documents, filter, folderFilter, sortBy, demoOverrides, iconOverrides]);
+
+  const folderTree = useMemo(() => {
+    const byParent = new Map<number | "root", LibraryFolder[]>();
+    for (const folder of folders) {
+      const key = folder.parentId ?? "root";
+      const list = byParent.get(key) ?? [];
+      list.push(folder);
+      byParent.set(key, list);
+    }
+    const ordered: { folder: LibraryFolder; depth: number }[] = [];
+    const walk = (parent: number | "root", depth: number) => {
+      const children = byParent.get(parent) ?? [];
+      for (const folder of children) {
+        ordered.push({ folder, depth });
+        walk(folder.id, depth + 1);
+      }
+    };
+    walk("root", 0);
+    return ordered;
+  }, [folders]);
+
+  const acceptDrop = (event: DragEvent, target: FolderFilter) => {
+    event.preventDefault();
+    if (target === "all") return;
+    const docId = event.dataTransfer.getData("application/x-lectio-doc");
+    if (docId) {
+      const id = Number(docId);
+      if (Number.isFinite(id)) {
+        onMoveDoc(id, typeof target === "number" ? target : null);
+      }
+      return;
+    }
+    const folderId = event.dataTransfer.getData("application/x-lectio-folder");
+    if (folderId) {
+      const id = Number(folderId);
+      if (!Number.isFinite(id)) return;
+      const parentId = typeof target === "number" ? target : null;
+      if (parentId === id) return;
+      onMoveFolder(id, parentId);
+    }
+  };
 
   const sortLabels: { id: NotebookSort; label: string }[] = [
     { id: "recent", label: "Plus récents" },
@@ -1920,7 +1996,7 @@ function NotebooksScreen({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={onCreateFolder}
+              onClick={() => onCreateFolder(null)}
               className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-sm border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container transition-colors duration-state-change ease-state-change"
             >
               <span className="material-symbols-outlined text-body-lg" aria-hidden="true">create_new_folder</span>
@@ -1940,18 +2016,37 @@ function NotebooksScreen({
         <div className="flex items-center gap-2 flex-wrap" role="tablist" aria-label="Dossiers">
           {(
             [
-              { id: "all" as const, label: "Tous" },
-              { id: "root" as const, label: "Racine" },
-              ...folders.map((folder) => ({ id: folder.id as FolderFilter, label: folder.name })),
+              { id: "all" as const, label: "Tous", depth: 0 },
+              { id: "root" as const, label: "Racine", depth: 0 },
+              ...folderTree.map(({ folder, depth }) => ({
+                id: folder.id as FolderFilter,
+                label: folder.name,
+                depth,
+              })),
             ]
           ).map((chip) => {
             const selected = folderFilter === chip.id;
             return (
-              <div key={String(chip.id)} className="relative">
+              <div key={String(chip.id)} className="relative" style={{ marginLeft: chip.depth * 8 }}>
                 <button
                   type="button"
                   role="tab"
                   aria-selected={selected}
+                  draggable={typeof chip.id === "number"}
+                  onDragStart={(e) => {
+                    if (typeof chip.id !== "number") return;
+                    e.dataTransfer.setData("application/x-lectio-folder", String(chip.id));
+                    e.dataTransfer.effectAllowed = "move";
+                  }}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = "move";
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    acceptDrop(e, chip.id);
+                  }}
                   onClick={() => setFolderFilter(chip.id)}
                   onContextMenu={(e) => {
                     if (typeof chip.id !== "number") return;
@@ -1981,6 +2076,16 @@ function NotebooksScreen({
                       className="w-full text-left px-2.5 py-1.5 rounded-sm font-label text-label-sm text-light-on-surface hover:bg-light-surface-container"
                     >
                       Renommer
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFolderMenuId(null);
+                        onCreateFolder(chip.id as number);
+                      }}
+                      className="w-full text-left px-2.5 py-1.5 rounded-sm font-label text-label-sm text-light-on-surface hover:bg-light-surface-container"
+                    >
+                      Nouveau sous-dossier
                     </button>
                     <button
                       type="button"
@@ -2034,6 +2139,12 @@ function NotebooksScreen({
             return (
               <article
                 key={card.key}
+                draggable={card.docId !== null}
+                onDragStart={(e) => {
+                  if (card.docId === null) return;
+                  e.dataTransfer.setData("application/x-lectio-doc", String(card.docId));
+                  e.dataTransfer.effectAllowed = "move";
+                }}
                 onClick={() => {
                   setCardMenuKey(null);
                   openDocument(card.doc);

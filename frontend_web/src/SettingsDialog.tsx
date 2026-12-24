@@ -1,4 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { motion } from "framer-motion";
 import { useEffect, useState, type ReactNode } from "react";
 
@@ -179,6 +180,8 @@ export function ModelSettingsPanel({
   onRefresh,
   pullingModel,
   pullError,
+  pullPercent = 0,
+  pullStatus = "",
   onPull,
   showEngineStatus = true,
 }: {
@@ -191,6 +194,8 @@ export function ModelSettingsPanel({
   onRefresh: () => void;
   pullingModel: string | null;
   pullError: string | null;
+  pullPercent?: number;
+  pullStatus?: string;
   onPull: (model: string) => void;
   showEngineStatus?: boolean;
 }) {
@@ -321,9 +326,18 @@ export function ModelSettingsPanel({
           Téléchargés localement via Ollama. Relancez la détection après une installation.
         </p>
         {pullingModel && (
-          <p className="mt-3 font-body text-[13px] leading-5 text-light-on-surface-variant">
-            Téléchargement de {pullingModel} en cours - gardez Lectio ouvert.
-          </p>
+          <div className="mt-3 flex flex-col gap-1.5">
+            <p className="font-body text-[13px] leading-5 text-light-on-surface-variant">
+              Téléchargement de {pullingModel} — {Math.round(pullPercent)} %
+              {pullStatus ? ` · ${pullStatus}` : ""}
+            </p>
+            <div className="h-1.5 rounded-full bg-light-surface-container overflow-hidden">
+              <div
+                className="h-full bg-light-primary transition-[width] duration-200"
+                style={{ width: `${Math.min(100, Math.max(2, pullPercent))}%` }}
+              />
+            </div>
+          </div>
         )}
         {pullError && (
           <p role="alert" className="mt-3 font-body text-[13px] leading-5 text-light-error">
@@ -439,7 +453,10 @@ function SettingsDialog({
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelsError, setModelsError] = useState<string | null>(null);
   const [pullingModel, setPullingModel] = useState<string | null>(null);
+  const [pullPercent, setPullPercent] = useState(0);
+  const [pullStatus, setPullStatus] = useState("");
   const [pullError, setPullError] = useState<string | null>(null);
+  const [storageNotice, setStorageNotice] = useState<string | null>(null);
   const [appVersion, setAppVersion] = useState<string | null>(null);
   const [updateStatus, setUpdateStatus] = useState<
     | { kind: "idle" }
@@ -481,7 +498,19 @@ function SettingsDialog({
       void invoke<string>("app_version")
         .then(setAppVersion)
         .catch(() => undefined);
+      const unlisten = listen<{
+        model: string;
+        status: string;
+        percent: number;
+      }>("pull-progress", (event) => {
+        setPullPercent(event.payload.percent);
+        setPullStatus(event.payload.status);
+      });
+      return () => {
+        void unlisten.then((fn) => fn());
+      };
     }
+    return undefined;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -491,14 +520,18 @@ function SettingsDialog({
       return;
     }
     setPullingModel(model);
+    setPullPercent(0);
+    setPullStatus("préparation");
     setPullError(null);
     try {
       await invoke("pull_local_model", { model });
+      setPullPercent(100);
       await refreshLocalModels();
     } catch (err) {
       setPullError(String(err));
     } finally {
       setPullingModel(null);
+      setPullStatus("");
     }
   };
 
@@ -573,7 +606,7 @@ function SettingsDialog({
       title: "Général",
       desc: "Réglez la langue de l’interface, le comportement à l’ouverture et l’affichage automatique des pages citées dans vos cours.",
       rows: [
-        { title: "Langue de l’interface", desc: "Français (FR) - interface et résumés de cours", options: ["Français", "English"] },
+        { title: "Langue de l’interface", desc: "Français uniquement dans cette version.", options: ["Français"] },
         { title: "À l’ouverture de Lectio", desc: "Afficher la liste de mes notebooks ou reprendre le dernier cours", options: ["Mes notebooks", "Dernier cours"] },
         { title: "Aperçu automatique de la page citée", desc: "Ouvrir la miniature du PDF dès qu’une citation est sélectionnée", options: ["Activé", "Désactivé"], primary: true },
         { title: "Mises à jour", desc: "Vérification manuelle dans l’onglet À propos - aucune requête automatique.", options: ["Ouvrir"] },
@@ -608,10 +641,8 @@ function SettingsDialog({
     },
     "image-models": {
       title: "Modèles d’image",
-      desc: "Génération d’images et d’infographies en local. Aucun modèle d’image n’est configuré pour l’instant : ces formats restent indisponibles dans le catalogue Studio.",
-      rows: [
-        { title: "Modèle d’image local", desc: "Non configuré - les formats Image, Infographic et Comic sont désactivés", options: ["Configurer"], primary: true },
-      ],
+      desc: "Aucun moteur d’image local n’est branché. Les formats Image / Infographie du Studio restent indisponibles.",
+      rows: [],
     },
     "audio-models": {
       title: "Modèles audio",
@@ -658,17 +689,13 @@ function SettingsDialog({
     },
     network: {
       title: "Réseau",
-      desc: "Lectio fonctionne hors ligne par défaut. La recherche de sources web reste désactivée tant qu’aucun serveur n’est configuré.",
-      rows: [
-        { title: "Serveur de recherche web", desc: "Aucun serveur configuré - mode hors ligne strict", options: ["Désactivé", "Activé"], primary: true },
-      ],
+      desc: "Lectio ne quitte pas cet appareil. Pas de recherche web, pas de compte distant.",
+      rows: [],
     },
     plugins: {
       title: "Plugins",
-      desc: "Aucun plugin installé. Les plugins externes ne sont pas encore pris en charge par cette version.",
-      rows: [
-        { title: "Plugins installés", desc: "0 plugin", options: ["Aucun"] },
-      ],
+      desc: "Cette version n’installe aucun plugin tiers.",
+      rows: [],
     },
     license: {
       title: "Licence",
@@ -686,40 +713,23 @@ function SettingsDialog({
     },
     resources: {
       title: "Ressources",
-      desc: "Contrôlez la mémoire vive et l’accélération GPU allouées à Lectio sur votre ordinateur.",
-      rows: [
-        { title: "Accélération matérielle", desc: "Utilisation automatique du GPU disponible (plafond 6 Go RAM)", options: ["Auto (GPU)", "CPU uniquement"], primary: true },
-        { title: "Threads CPU pour l’indexation PDF", desc: "Nombre de cœurs utilisés lors de l’importation de nouveaux cours", options: ["4 cœurs", "8 cœurs", "2 cœurs"] },
-      ],
+      desc: "Ce que Lectio utilise vraiment sur cette machine — rien n’est simulé.",
+      rows: [],
     },
     storage: {
       title: "Stockage",
-      desc: "Emplacement local de vos notebooks, PDF indexés et miniatures de pages citées.",
-      rows: [
-        {
-          title: storageStats?.dataDir ?? "~/Documents/Lectio",
-          desc: storageStats
-            ? `${(storageStats.totalBytes / (1024 * 1024)).toFixed(1)} Mo utilisés (${storageStats.documentCount} PDF indexés)`
-            : "Base SQLite locale",
-          options: ["Ouvrir", "Dossier ouvert"],
-          primary: true,
-        },
-        { title: "Cache des miniatures de pages", desc: "Accélère l’affichage des pages citées", options: ["Vider", "Vidé (0 Mo)"] },
-      ],
+      desc: "Dossier bibliothèque (SQLite, PDF gérés, cache d’aperçus). Changer d’emplacement n’y déplace pas les fichiers déjà importés.",
+      rows: [],
     },
     "office-support": {
       title: "Prise en charge d’Office",
-      desc: "LibreOffice permet à Lectio d’afficher les pages Word et PowerPoint telles qu’Office les met en page, de mettre de vrais totaux dans les classeurs qu’il crée et de convertir des documents en PDF. C’est facultatif et gratuit, et rien n’est téléchargé avant que vous l’activiez.",
-      rows: [
-        { title: "Module LibreOffice local", desc: "Non installé - environ 340 Mo hors-ligne", options: ["Activer", "Activé"], primary: true },
-      ],
+      desc: "Lectio n’embarque pas LibreOffice. Word et PDF du Studio sont générés localement sans suite Office.",
+      rows: [],
     },
     "report-issue": {
       title: "Signaler un bug",
-      desc: "Exportez un journal technique anonymisé (sans aucun contenu de vos PDF) pour nous aider à corriger un souci.",
-      rows: [
-        { title: "Journal de diagnostic local", desc: "Dernier contrôle : aucun avertissement détecté", options: ["Exporter", "Exporté"], primary: true },
-      ],
+      desc: "Exportez un journal technique anonymisé (sans aucun contenu de vos PDF).",
+      rows: [],
     },
     about: {
       title: "À propos",
@@ -883,6 +893,8 @@ function SettingsDialog({
                   onRefresh={() => void refreshLocalModels()}
                   pullingModel={pullingModel}
                   pullError={pullError}
+                  pullPercent={pullPercent}
+                  pullStatus={pullStatus}
                   onPull={(model) => void handlePullModel(model)}
                 />
               )}
@@ -899,6 +911,8 @@ function SettingsDialog({
                     onRefresh={() => void refreshLocalModels()}
                     pullingModel={pullingModel}
                     pullError={pullError}
+                    pullPercent={pullPercent}
+                    pullStatus={pullStatus}
                     onPull={(model) => void handlePullModel(model)}
                   />
                   <div className="flex flex-col gap-3 py-5 border-b border-light-outline-variant">
@@ -907,7 +921,7 @@ function SettingsDialog({
                         Réindexer la bibliothèque
                       </p>
                       <p className="mt-1 font-body text-[13px] leading-5 text-light-on-surface-variant">
-                        Changer de modèle d’embedding ne met pas à jour les vecteurs des documents déjà importés. Relancez l’indexation pour qu’ils utilisent {embedModel}. Un bundle ONNX se nomme <span className="font-mono">onnx:&lt;dossier&gt;</span> et s’exécute en local sans Ollama.
+                        Changer de modèle d’embedding ne met pas à jour les vecteurs des documents déjà importés. Relancez l’indexation pour qu’ils utilisent {embedModel}. Un bundle ONNX se nomme <span className="font-mono">onnx:&lt;dossier&gt;</span> : Lectio l’exécute avec tract (CPU, sans DLL). Tous les graphes prévus pour ONNX Runtime ne passent pas. Aucun modèle n’est livré dans l’application.
                       </p>
                     </div>
                     <div className="flex items-center gap-4 flex-wrap">
@@ -975,10 +989,137 @@ function SettingsDialog({
                 </div>
               )}
 
+              {(tab === "resources" ||
+                tab === "storage" ||
+                tab === "network" ||
+                tab === "plugins" ||
+                tab === "office-support" ||
+                tab === "image-models" ||
+                tab === "report-issue") && (
+                <div className="flex flex-col gap-5">
+                  {tab === "resources" && (
+                    <ul className="flex flex-col gap-4 font-body text-[13px] leading-5 text-light-on-surface-variant">
+                      <li>
+                        <span className="font-medium text-light-on-surface">Chat et embeddings Ollama</span>
+                        {" — "}le GPU ou le CPU est choisi par Ollama, pas par Lectio.
+                      </li>
+                      <li>
+                        <span className="font-medium text-light-on-surface">Import PDF</span>
+                        {" — "}un fichier à la fois, extraction synchrone (Pdfium + OCR si Tesseract est là).
+                      </li>
+                      <li>
+                        <span className="font-medium text-light-on-surface">ONNX</span>
+                        {" — "}tract sur CPU, sans DLL ONNX Runtime.
+                      </li>
+                    </ul>
+                  )}
+                  {tab === "storage" && (
+                    <>
+                      <p className="font-mono text-[13px] leading-5 text-light-on-surface break-all">
+                        {storageStats?.dataDir ?? "dossier bibliothèque"}
+                      </p>
+                      <p className="font-body text-[13px] leading-5 text-light-on-surface-variant">
+                        {storageStats
+                          ? `${(storageStats.totalBytes / (1024 * 1024)).toFixed(1)} Mo · ${storageStats.documentCount} PDF`
+                          : "Base SQLite locale"}
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          className={primaryButton}
+                          onClick={() => {
+                            if (!isTauri()) return;
+                            void invoke<string>("open_library_dir")
+                              .then(() => setStorageNotice(null))
+                              .catch((err) => setStorageNotice(String(err)));
+                          }}
+                        >
+                          Ouvrir le dossier
+                        </button>
+                        <button
+                          type="button"
+                          className={secondaryButton}
+                          onClick={() => {
+                            if (!isTauri()) return;
+                            void invoke<number>("clear_page_cache")
+                              .then((bytes) =>
+                                setStorageNotice(
+                                  bytes > 0
+                                    ? `Cache vidé (${(bytes / (1024 * 1024)).toFixed(1)} Mo).`
+                                    : "Aucun cache d’aperçus à vider."
+                                )
+                              )
+                              .catch((err) => setStorageNotice(String(err)));
+                          }}
+                        >
+                          Vider le cache d’aperçus
+                        </button>
+                      </div>
+                      {storageNotice && (
+                        <p role="status" className="font-body text-[13px] leading-5 text-light-on-surface-variant">
+                          {storageNotice}
+                        </p>
+                      )}
+                    </>
+                  )}
+                  {tab === "network" && (
+                    <p className="font-body text-[13px] leading-5 text-light-on-surface-variant">
+                      Le bouton Web du chat est désactivé. Rien n’est envoyé hors de la machine.
+                    </p>
+                  )}
+                  {tab === "plugins" && (
+                    <p className="font-body text-[13px] leading-5 text-light-on-surface-variant">
+                      Pas de magasin de plugins. Les outils (Studio, OCR, Whisper) sont des binaires locaux optionnels.
+                    </p>
+                  )}
+                  {tab === "office-support" && (
+                    <p className="font-body text-[13px] leading-5 text-light-on-surface-variant">
+                      Pas de module LibreOffice à activer. L’export Word (docx) et PDF est déjà généré par Lectio.
+                    </p>
+                  )}
+                  {tab === "image-models" && (
+                    <p className="font-body text-[13px] leading-5 text-light-on-surface-variant">
+                      Indisponible : aucun générateur d’images n’est installé avec Lectio.
+                    </p>
+                  )}
+                  {tab === "report-issue" && (
+                    <>
+                      <p className="font-body text-[13px] leading-5 text-light-on-surface-variant">
+                        Le fichier ne contient que des compteurs et des noms de modèles, pas vos cours.
+                      </p>
+                      <button
+                        type="button"
+                        className={primaryButton}
+                        onClick={() => {
+                          if (!isTauri()) return;
+                          void invoke<string>("export_diagnostics")
+                            .then((path) => setStorageNotice(`Écrit dans ${path}`))
+                            .catch((err) => setStorageNotice(String(err)));
+                        }}
+                      >
+                        Exporter le diagnostic
+                      </button>
+                      {storageNotice && tab === "report-issue" && (
+                        <p role="status" className="font-body text-[13px] leading-5 text-light-on-surface-variant break-all">
+                          {storageNotice}
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+
               {tab !== "profile" &&
                 tab !== "chat-models" &&
                 tab !== "embedding-model" &&
                 tab !== "about" &&
+                tab !== "resources" &&
+                tab !== "storage" &&
+                tab !== "network" &&
+                tab !== "plugins" &&
+                tab !== "office-support" &&
+                tab !== "image-models" &&
+                tab !== "report-issue" &&
                 activeSection.rows.map((row, idx) => {
                   const key = `${tab}-${idx}`;
                   const currentIdx = rowIndices[key] ?? 0;
@@ -1007,6 +1148,9 @@ function SettingsDialog({
                         onClick={() => {
                           if (tab === "general" && row.title === "Mises à jour") {
                             setTab("about");
+                            return;
+                          }
+                          if (tab === "general" && row.title.startsWith("Langue")) {
                             return;
                           }
                           if (row.title.includes("Tesseract")) {

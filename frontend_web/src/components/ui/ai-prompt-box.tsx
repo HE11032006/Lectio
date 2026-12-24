@@ -71,7 +71,7 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
     },
     ref
   ) => {
-    const [showWeb, setShowWeb] = React.useState(false);
+    const [webHint, setWebHint] = React.useState(false);
     const [slashOpen, setSlashOpen] = React.useState(false);
     const [modelOpen, setModelOpen] = React.useState(false);
     const [effortOpen, setEffortOpen] = React.useState(false);
@@ -193,7 +193,7 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
       const trimmed = value.trim();
       if (!trimmed || isLoading || disabled) return;
       setSlashOpen(false);
-      onSend(trimmed, { webSearch: showWeb, effort });
+      onSend(trimmed, { webSearch: false, effort });
     };
 
     const hasContent = value.trim().length > 0;
@@ -335,26 +335,25 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
                   <TooltipContent>Commandes (/résumer, /citer)</TooltipContent>
                 </Tooltip>
 
-                {/* Web Search Toggle (only Web kept as requested) */}
-                <button
-                  type="button"
-                  onClick={() => setShowWeb((v) => !v)}
-                  className={cn(
-                    "rounded-sm transition-all flex items-center gap-1.5 px-2.5 py-1 border h-8 font-label text-label-sm",
-                    showWeb
-                      ? "bg-light-primary/10 border-light-primary text-light-primary"
-                      : "bg-transparent border-transparent text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface"
-                  )}
-                >
-                  <motion.span
-                    animate={{ rotate: showWeb ? 360 : 0 }}
-                    transition={{ type: "spring", stiffness: 260, damping: 24 }}
-                    className="inline-flex"
-                  >
-                    <Globe className="w-4 h-4" />
-                  </motion.span>
-                  <span>Web</span>
-                </button>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      aria-disabled="true"
+                      onClick={() => setWebHint(true)}
+                      className="rounded-sm flex items-center gap-1.5 px-2.5 py-1 border border-transparent h-8 font-label text-label-sm text-light-on-surface-variant/70 cursor-not-allowed"
+                    >
+                      <Globe className="w-4 h-4" />
+                      <span>Web</span>
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent>Hors ligne : pas de recherche web</TooltipContent>
+                </Tooltip>
+                {webHint && (
+                  <span className="font-body text-[11px] leading-4 text-light-on-surface-variant max-w-[9rem]">
+                    Lectio ne quitte pas cet appareil.
+                  </span>
+                )}
 
                 <span className="h-4 w-px bg-light-outline-variant/70 mx-0.5" aria-hidden="true" />
 
