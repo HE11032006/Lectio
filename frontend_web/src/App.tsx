@@ -1600,7 +1600,7 @@ function NotebooksScreen({
         }}
       />
 
-      <header className="relative z-10 w-full px-page-margin py-gutter-md border-b border-light-outline-variant/45 shadow-[0_1px_2px_rgba(59,82,73,0.05)] bg-light-surface-container-low/80 backdrop-blur-sm flex items-center justify-between gap-gutter-lg">
+      <header className="relative z-10 w-full px-page-margin py-gutter-md border-b border-light-outline-variant shader-fallback-sage-subtle flex items-center justify-between gap-gutter-lg">
         <div className="flex items-center gap-gutter-sm shrink-0">
           <LectioBrandMark size={26} />
           <span className="font-headline text-headline-md text-light-on-surface tracking-tight">Lectio</span>
@@ -2874,7 +2874,7 @@ function WorkspaceScreen({
       />
 
       {/* Top Global Window Bar */}
-      <header className="relative z-10 w-full h-10 px-gutter-sm border-b border-light-outline-variant bg-light-surface-container-low/80 backdrop-blur-sm flex items-center justify-between shrink-0">
+      <header className="relative z-10 w-full h-10 px-gutter-sm border-b border-light-outline-variant shader-fallback-sage flex items-center justify-between shrink-0">
         <div className="flex items-center gap-gutter-xs">
           <button
             type="button"
