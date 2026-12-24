@@ -184,10 +184,86 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
       background:
         radial-gradient(ellipse 105% 95% at 50% 100%, #B8C4B4 0%, #49604E 35%, #223025 66%, #0A0B0F 94%);
     }
-    .nav-scrolled .header-pill {
-      background-color: rgba(20, 21, 28, 0.94);
-      border-color: #353746;
-      box-shadow: 0 18px 40px -12px rgba(0, 0, 0, 0.75);
+    .nav-scrolled .header-bar {
+      background-color: rgba(14, 16, 14, 0.88);
+      border-color: rgba(125, 155, 130, 0.28);
+      box-shadow: 0 12px 32px -16px rgba(0, 0, 0, 0.55);
+    }
+    .nav-link {
+      position: relative;
+    }
+    .nav-link::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: -5px;
+      height: 1px;
+      background: currentColor;
+      transform: scaleX(0);
+      transform-origin: left;
+      transition: transform 0.28s ease;
+    }
+    .nav-link:hover::after,
+    .nav-link:focus-visible::after {
+      transform: scaleX(1);
+    }
+    .btn-step {
+      transition: transform 0.18s ease, opacity 0.18s ease, background-color 0.18s ease;
+    }
+    .btn-step:hover { transform: translateY(-2px); }
+    .btn-step:active { transform: translateY(1px); }
+    @media (prefers-reduced-motion: no-preference) {
+      .rise { animation: rise 0.8s cubic-bezier(0.22, 1, 0.36, 1) both; }
+      .rise-2 { animation-delay: 0.09s; }
+      .rise-3 { animation-delay: 0.18s; }
+      .rise-4 { animation-delay: 0.28s; }
+      .rise-5 { animation-delay: 0.4s; }
+      .reveal {
+        opacity: 0;
+        transform: translateY(18px);
+      }
+      .reveal.in {
+        opacity: 1;
+        transform: none;
+        transition: opacity 0.7s ease, transform 0.7s ease;
+      }
+    }
+    @keyframes rise {
+      from { opacity: 0; transform: translateY(14px); }
+      to { opacity: 1; transform: none; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .rise, .reveal { animation: none; opacity: 1; transform: none; }
+      .faq-panel { transition: none; }
+    }
+    .faq-panel {
+      display: grid;
+      grid-template-rows: 0fr;
+      transition: grid-template-rows 0.4s ease;
+    }
+    .faq-item.is-open .faq-panel {
+      grid-template-rows: 1fr;
+    }
+    .faq-panel-inner {
+      overflow: hidden;
+    }
+    .faq-icon {
+      transition: transform 0.35s ease;
+    }
+    .chip-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .chip {
+      border-radius: 999px;
+      border: 1px solid rgba(242, 237, 226, 0.18);
+      background: rgba(10, 11, 15, 0.45);
+      color: #F2EDE2;
+      font-size: 13px;
+      letter-spacing: 0.01em;
+      padding: 8px 14px;
     }
   </style>
 </head>
@@ -195,41 +271,36 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
   <div class="min-h-[1024px] flex flex-col" data-stitch-vh="min-h-[1024px]===min-h-screen">
 
     <!-- Floating Pill Navigation Header -->
-    <header id="site-header" class="sticky top-0 z-50 px-gutter-md lg:px-gutter-xl pt-gutter-md pointer-events-none">
-      <div class="header-pill max-w-5xl mx-auto pointer-events-auto rounded-full bg-card-dark/95 backdrop-blur-md border border-card-border px-gutter-md lg:px-gutter-lg h-14 flex items-center justify-between gap-gutter-md shadow-xl transition-all duration-state-change ease-state-change">
-        <!-- Lectio Brand Mark -->
-        <a href="#top" class="flex items-center gap-gutter-sm text-dark-on-surface focus-visible:outline focus-visible:outline-2 focus-visible:outline-dark-primary rounded-full" aria-label="Lectio Accueil">
-          <svg class="w-5 h-5 shrink-0 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+    <header id="site-header" class="sticky top-0 z-50 px-gutter-md lg:px-gutter-xl pt-5 pointer-events-none">
+      <div class="header-bar max-w-6xl mx-auto pointer-events-auto rounded-2xl bg-[#14161A]/70 backdrop-blur-xl border border-white/10 px-4 lg:px-6 h-[3.4rem] flex items-center justify-between gap-gutter-md transition-all duration-500 ease-out">
+        <a href="#top" class="flex items-center gap-2.5 text-dark-on-surface focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent rounded-lg" aria-label="Lectio Accueil">
+          <svg class="w-[18px] h-[18px] shrink-0 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
             <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v17H6.5A2.5 2.5 0 0 0 4 22.5v-17Z" stroke-linejoin="round"></path>
             <path d="M20 5.5A2.5 2.5 0 0 0 17.5 3H12v17h5.5a2.5 2.5 0 0 1 2.5 2.5v-17Z" stroke-linejoin="round"></path>
             <path d="M7.5 8h2M7.5 11.5h2M14.5 8h2M14.5 11.5h2" stroke-linecap="round"></path>
           </svg>
           <span data-design-text-token="title-md" class="font-title text-title-md tracking-tight">Lectio</span>
-          
         </a>
 
-        <!-- Centered Desktop Nav Links -->
-        <nav class="hidden lg:flex items-center gap-gutter-lg" aria-label="Navigation principale">
-          <a href="#produits" class="font-label text-label-md text-dark-on-surface/90 hover:text-dark-on-surface transition-colors duration-state-change">
+        <nav class="hidden lg:flex items-center gap-8" aria-label="Navigation principale">
+          <a href="#produits" class="nav-link font-label text-label-md text-dark-on-surface/80 hover:text-dark-on-surface">
             <span data-design-text-token="label-md">Fonctionnalités</span>
           </a>
-          <a href="#faq" class="font-label text-label-md text-dark-on-surface/90 hover:text-dark-on-surface transition-colors duration-state-change">
+          <a href="#faq" class="nav-link font-label text-label-md text-dark-on-surface/80 hover:text-dark-on-surface">
             <span data-design-text-token="label-md">FAQ</span>
           </a>
-          <a href="../lectio-docs/LectioDocs.html" class="font-label text-label-md text-dark-on-surface/90 hover:text-dark-on-surface transition-colors duration-state-change">
+          <a href="docs_page.html" class="nav-link font-label text-label-md text-dark-on-surface/80 hover:text-dark-on-surface">
             <span data-design-text-token="label-md">Docs</span>
           </a>
         </nav>
 
-        <!-- Right Nav Actions -->
-        <div class="flex items-center gap-gutter-xs sm:gap-gutter-sm">
-          <a href="https://github.com/HE11032006/Lectio" target="_blank" rel="noopener noreferrer" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" class="hidden sm:inline-flex items-center gap-gutter-xs rounded-full bg-dark-surface-container-high text-dark-on-surface border border-card-border px-gutter-md py-1.5 font-label text-label-md hover:bg-dark-surface-container-highest transition-colors duration-state-change">
+        <div class="flex items-center gap-2">
+          <a href="https://github.com/HE11032006/RAG-IA" target="_blank" rel="noopener noreferrer" class="hidden sm:inline-flex items-center rounded-full border border-white/10 px-4 py-1.5 font-label text-label-md text-dark-on-surface/90 hover:bg-white/5 btn-step">
             <span data-design-text-token="label-md">GitHub</span>
           </a>
 
-          <a href="#download" data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" class="inline-flex items-center justify-center gap-gutter-xs rounded-full bg-dark-inverse-surface text-dark-inverse-on-surface px-gutter-md py-1.5 font-label text-label-md hover:opacity-90 transition-opacity duration-state-change">
+          <a href="#download" class="inline-flex items-center justify-center gap-1 rounded-full bg-hero-paper-light text-[#1A1B16] px-4 py-1.5 font-label text-label-md btn-step">
             <span data-design-text-token="label-md">Télécharger</span>
-            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">arrow_outward</span>
           </a>
 
           <!-- Mobile Menu Toggle -->
@@ -244,8 +315,8 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
         <nav class="flex flex-col gap-gutter-sm" aria-label="Menu mobile">
           <a href="#produits" class="py-gutter-xs font-label text-label-lg text-dark-on-surface">Fonctionnalités</a>
           <a href="#faq" class="py-gutter-xs font-label text-label-lg text-dark-on-surface-variant">FAQ</a>
-          <a href="../lectio-docs/LectioDocs.html" class="py-gutter-xs font-label text-label-lg text-dark-on-surface-variant">Docs</a>
-          <a href="https://github.com/HE11032006/Lectio" target="_blank" rel="noopener noreferrer" class="py-gutter-xs font-label text-label-lg text-dark-on-surface-variant">GitHub</a>
+          <a href="docs_page.html" class="py-gutter-xs font-label text-label-lg text-dark-on-surface-variant">Docs</a>
+          <a href="https://github.com/HE11032006/RAG-IA" target="_blank" rel="noopener noreferrer" class="py-gutter-xs font-label text-label-lg text-dark-on-surface-variant">GitHub</a>
         </nav>
       </div>
     </header>
@@ -255,8 +326,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
       <!-- HERO SECTION -->
       <section class="hero-atmosphere relative pt-28 pb-section-md px-gutter-md lg:px-gutter-xl overflow-hidden">
         <div class="max-w-6xl mx-auto flex flex-col items-center text-center gap-gutter-lg">
-          <!-- Lectio Geometric Emblem -->
-          <div class="w-14 h-14 flex items-center justify-center text-light-on-background">
+          <div class="w-14 h-14 flex items-center justify-center text-light-on-background rise">
             <svg viewBox="0 0 48 48" class="w-12 h-12" fill="none" stroke="currentColor" stroke-width="2.1" aria-hidden="true">
               <path d="M8 11a4 4 0 0 1 4-4h12v34H12a4 4 0 0 0-4 4V11Z" fill="#F2EDE2" stroke-linejoin="round"></path>
               <path d="M40 11a4 4 0 0 0-4-4H24v34h12a4 4 0 0 1 4 4V11Z" fill="#F2EDE2" stroke-linejoin="round"></path>
@@ -264,7 +334,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
             </svg>
           </div>
 
-          <div class="flex flex-col items-center gap-gutter-md max-w-2xl">
+          <div class="flex flex-col items-center gap-gutter-md max-w-2xl rise rise-2">
             <h1 data-component-id="typography-display" data-component-type="typography" data-component-variant="display" data-design-text-token="display-lg" class="font-display text-display-lg-mobile md:text-display-lg text-light-on-background text-balance">
               Révisez tout avec Lectio
             </h1>
@@ -274,24 +344,24 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
           </div>
 
           <!-- Hero CTAs -->
-          <div class="flex flex-wrap items-center justify-center gap-gutter-md">
-            <a href="#download" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" class="inline-flex items-center justify-center gap-gutter-sm rounded-full bg-light-inverse-surface text-light-inverse-on-surface px-gutter-lg py-gutter-sm font-label text-label-lg hover:opacity-90 transition-opacity duration-state-change">
+          <div class="flex flex-wrap items-center justify-center gap-gutter-md rise rise-3">
+            <a href="#download" class="btn-step inline-flex items-center justify-center gap-gutter-sm rounded-full bg-light-inverse-surface text-light-inverse-on-surface px-gutter-lg py-gutter-sm font-label text-label-lg">
               <span data-design-text-token="label-lg">Télécharger pour Windows</span>
             </a>
-            <a href="https://github.com/HE11032006/Lectio" target="_blank" rel="noopener noreferrer" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" class="inline-flex items-center justify-center gap-gutter-sm rounded-full bg-light-surface-container-lowest/75 text-light-on-background px-gutter-lg py-gutter-sm font-label text-label-lg hover:bg-light-surface-container-lowest transition-colors duration-state-change">
+            <a href="https://github.com/HE11032006/RAG-IA" target="_blank" rel="noopener noreferrer" class="btn-step inline-flex items-center justify-center gap-gutter-sm rounded-full bg-light-surface-container-lowest/75 text-light-on-background px-gutter-lg py-gutter-sm font-label text-label-lg hover:bg-light-surface-container-lowest">
               <span data-design-text-token="label-lg">Voir sur GitHub</span>
             </a>
           </div>
 
           <!-- Trust / Tech Stack Strip -->
           <div class="w-full pt-gutter-lg flex flex-col items-center gap-gutter-md">
-            <p class="font-label text-label-sm text-light-on-background/70">
-              <span data-design-text-token="label-sm">Marche entièrement en local sur ta machine</span></p>
+            <p class="font-label text-label-sm text-light-on-background/70 rise rise-4">
+              <span data-design-text-token="label-sm">Tourne sur ta machine. Rien n’est envoyé ailleurs.</span></p>
             
           </div>
 
           <!-- Video-Inspired Hero Showcase: Left Tab Rail + Right 3-Column Desktop Window -->
-          <div class="w-full mt-gutter-lg grid grid-cols-1 lg:grid-cols-12 gap-gutter-md lg:gap-0 items-start text-left">
+          <div class="w-full mt-gutter-lg grid grid-cols-1 lg:grid-cols-12 gap-gutter-md lg:gap-0 items-start text-left rise rise-5">
 
             <!-- Left Column: Preview Tab Rail (detached with slight offset & overlap) -->
             <aside class="lg:col-span-3 lg:pt-gutter-md lg:-mr-2 relative z-10 flex flex-col gap-gutter-sm" aria-label="Onglets de prévisualisation Lectio">
@@ -496,133 +566,93 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
         </div>
       </section>
 
-      <!-- FEATURE SHOWCASE — OPTION 1: BENTO ASYMÉTRIQUE -->
       <section id="produits" class="py-section-lg px-gutter-md lg:px-gutter-xl bg-canvas-black">
         <div class="max-w-6xl mx-auto flex flex-col gap-gutter-xl">
-          <div class="flex flex-col md:flex-row md:items-end justify-between gap-gutter-md">
-            <div class="flex flex-col gap-gutter-xs max-w-2xl">
-              <span class="font-label text-label-sm text-accent uppercase tracking-wider">Architecture &amp; Garanties</span>
-              <h2 data-design-text-token="display-md" class="font-display text-display-md-mobile md:text-display-md text-dark-on-surface text-balance">
-                La façon la plus fiable d&#39;interroger vos PDF
-              </h2>
-            </div>
-            <p data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant max-w-sm">
-              Indexation atomique, citations par page, Studio hors ligne et détection honnête.
+          <div class="reveal flex flex-col md:flex-row md:items-end justify-between gap-gutter-md">
+            <h2 class="font-display text-display-md-mobile md:text-display-md text-dark-on-surface text-balance max-w-2xl">
+              Ce que Lectio fait avec un PDF
+            </h2>
+            <p class="font-body text-body-md text-dark-on-surface-variant max-w-sm">
+              Import, recherche, citations, Studio. Tout reste sur la machine.
             </p>
           </div>
 
-          <!-- 12-Column Asymmetrical Bento Grid -->
-          <div class="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-stretch">
-            <!-- Bento 1 (7 cols): Import atomique & RRF -->
-            <article class="lg:col-span-7 rounded-xl bg-card-dark border border-card-border p-gutter-lg flex flex-col justify-between gap-gutter-lg overflow-hidden">
+          <div class="reveal grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-stretch">
+            <article class="lg:col-span-7 rounded-xl bg-card-dark border border-card-border p-gutter-lg flex flex-col justify-between gap-gutter-lg">
               <div class="flex flex-col gap-gutter-sm">
-                <div class="flex items-center justify-between gap-gutter-sm">
-                  <span class="px-gutter-sm py-1 rounded-full bg-dark-surface-container-high font-code text-label-sm text-accent">01 · core-rag</span>
-                  <span class="font-code text-label-sm text-success">BLAKE3 OK</span>
-                </div>
-                <h3 data-design-text-token="headline-sm" class="font-headline text-headline-sm text-dark-on-surface text-balance">
-                  Import atomique et recherche hybride
-                </h3>
-                <p data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant text-pretty">
-                  Vérification %PDF-, empreinte BLAKE3 et extraction Pdfium : rien n&#39;entre en base SQLite tant que l&#39;indexation n&#39;a pas réussi. Fusion RRF entre BM25 (FTS5) et ONNX e5-small.
+                <h3 class="font-headline text-headline-sm text-dark-on-surface">Import et recherche</h3>
+                <p class="font-body text-body-md text-dark-on-surface-variant text-pretty">
+                  Lectio accepte les PDF. Il vérifie le fichier, en calcule une empreinte, extrait le texte. Rien n’entre dans la bibliothèque tant que l’extraction n’a pas réussi. Tu peux annuler.
+                </p>
+                <p class="font-body text-body-md text-dark-on-surface-variant text-pretty">
+                  Une question cherche d’abord les mots du cours, puis le sens. Les deux classements sont fusionnés. Sans embedder, il reste la recherche par mots.
                 </p>
               </div>
-              <div class="feature-gradient-indigo rounded-lg p-gutter-md">
-                <div class="rounded-md bg-dark-surface-container-lowest/95 border border-card-border p-gutter-md grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
-                  <pre class="font-code text-code-sm text-dark-on-surface-variant overflow-x-auto leading-relaxed"><code>PDF -&gt; Pdfium -&gt; chunks
-  ├─ FTS5 (BM25)
-  └─ onnx:e5-small
-<span class="text-success">+ RRF fusion (top_k=8)</span></code></pre>
-                  <div class="flex flex-col justify-between gap-gutter-xs border-t sm:border-t-0 sm:border-l border-card-border pt-gutter-sm sm:pt-0 sm:pl-gutter-md">
-                    <span class="font-label text-label-sm text-dark-on-surface">Polycopie_Systemes.pdf · p. 42</span>
-                    <span class="font-body text-body-sm text-dark-on-surface-variant">« Fusion des rangs lexicaux et sémantiques sans normalisation. »</span>
-                  </div>
-                </div>
+              <div class="rounded-lg bg-dark-surface-container p-gutter-md">
+                <p class="font-body text-body-sm text-dark-on-surface-variant leading-relaxed">
+                  PDF → pages et passages → index local → question → passages classés → aperçu de la page.
+                </p>
               </div>
             </article>
 
-            <!-- Bento 2 (5 cols): Citations vérifiables -->
             <article class="lg:col-span-5 rounded-xl bg-card-dark border border-card-border p-gutter-lg flex flex-col justify-between gap-gutter-lg">
               <div class="flex flex-col gap-gutter-sm">
-                <span class="self-start px-gutter-sm py-1 rounded-full bg-dark-surface-container-high font-code text-label-sm text-dark-on-surface-variant">02 · Ollama 127.0.0.1</span>
-                <h3 data-design-text-token="headline-sm" class="font-headline text-headline-sm text-dark-on-surface text-balance">
-                  Une réponse sans page n&#39;est pas le produit
-                </h3>
-                <p data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant text-pretty">
-                  Boucle d&#39;outils dédiée (search_sources, read_document) et citations inline cliquables vers l&#39;aperçu Pdfium.
+                <h3 class="font-headline text-headline-sm text-dark-on-surface">Citations</h3>
+                <p class="font-body text-body-md text-dark-on-surface-variant text-pretty">
+                  Chaque réponse s’appuie sur des passages du document, avec le numéro de page. Un clic ouvre l’aperçu à cet endroit.
                 </p>
               </div>
-              <div class="rounded-lg bg-dark-surface-container border border-card-border p-gutter-md flex flex-col gap-gutter-sm">
-                <div class="rounded-sm bg-dark-surface-container-high px-gutter-sm py-gutter-xs font-body text-body-sm text-dark-on-surface">
-                  Pourquoi un index hybride sur un cours technique ?
-                </div>
+              <div class="rounded-lg bg-dark-surface-container p-gutter-md flex flex-col gap-gutter-sm">
+                <p class="font-body text-body-sm text-dark-on-surface">Pourquoi un index mixte sur un cours technique ?</p>
                 <p class="font-body text-body-sm text-dark-on-surface-variant">
-                  BM25 capture les sigles exacts <span class="px-1.5 py-0.5 rounded-sm bg-dark-surface-container-high font-code text-label-sm text-dark-on-surface">p. 18</span> et e5 relie les reformulations <span class="px-1.5 py-0.5 rounded-sm bg-dark-surface-container-high font-code text-label-sm text-dark-on-surface">p. 24</span>.
+                  Les sigles du polycopié tombent page 18. Une reformulation, page 24. Tu ouvres la page, tu vérifies.
                 </p>
               </div>
             </article>
 
-            <!-- Bento 3 (5 cols): Honnête et léger -->
             <article id="diagnostics" class="lg:col-span-5 rounded-xl bg-card-dark border border-card-border p-gutter-lg flex flex-col justify-between gap-gutter-lg">
               <div class="flex flex-col gap-gutter-sm">
-                <div class="flex items-center justify-between gap-gutter-sm">
-                  <span class="px-gutter-sm py-1 rounded-full bg-dark-surface-container-high font-code text-label-sm text-success">03 · ~130 Mo ONNX</span>
-                  <span class="font-code text-label-sm text-dark-on-surface-variant">Hors ligne strict</span>
-                </div>
-                <h3 data-design-text-token="headline-sm" class="font-headline text-headline-sm text-dark-on-surface text-balance">
-                  Léger, transparent et honnête
-                </h3>
-                <p data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant text-pretty">
-                  Aucun runtime de 2 Go embarqué. Ce qui manque (Whisper, OCR, Web) est signalé, jamais simulé.
+                <h3 class="font-headline text-headline-sm text-dark-on-surface">Sur ta machine</h3>
+                <p class="font-body text-body-md text-dark-on-surface-variant text-pretty">
+                  Pas de compte Lectio. La bibliothèque est un dossier. Tu le supprimes, les données sont parties. Le chat parle à Ollama en local. La recherche web n’est pas branchée.
                 </p>
               </div>
               <div class="flex flex-col gap-gutter-xs">
                 <div class="flex items-center justify-between p-gutter-sm rounded-sm bg-dark-surface-container">
-                  <span class="font-body text-body-sm text-dark-on-surface">Ollama (/api/tags)</span>
-                  <span class="font-label text-label-sm text-success">Détecté</span>
+                  <span class="font-body text-body-sm text-dark-on-surface">Ollama</span>
+                  <span class="font-body text-body-sm text-dark-on-surface-variant">localhost, pour le chat</span>
                 </div>
                 <div class="flex items-center justify-between p-gutter-sm rounded-sm bg-dark-surface-container">
-                  <span class="font-body text-body-sm text-dark-on-surface">Tesseract OCR</span>
-                  <span class="font-label text-label-sm text-success">Disponible</span>
-                </div>
-                <div class="flex items-center justify-between p-gutter-sm rounded-sm bg-dark-surface-container">
-                  <span class="font-body text-body-sm text-dark-on-surface">Dictée Whisper</span>
-                  <span class="font-label text-label-sm text-warning">Non détecté</span>
+                  <span class="font-body text-body-sm text-dark-on-surface">OCR / dictée</span>
+                  <span class="font-body text-body-sm text-dark-on-surface-variant">si Tesseract ou Whisper est là</span>
                 </div>
               </div>
             </article>
 
-            <!-- Bento 4 (7 cols): Studio hors ligne -->
             <article id="studio" class="lg:col-span-7 rounded-xl bg-card-dark border border-card-border p-gutter-lg flex flex-col justify-between gap-gutter-lg">
               <div class="flex flex-col gap-gutter-sm">
-                <div class="flex items-center justify-between gap-gutter-sm">
-                  <span class="px-gutter-sm py-1 rounded-full bg-dark-surface-container-high font-code text-label-sm text-dark-on-surface">04 · Studio local</span>
-                  <span class="font-code text-label-sm text-dark-on-surface-variant">.docx · .pdf · .wav</span>
-                </div>
-                <h3 data-design-text-token="headline-sm" class="font-headline text-headline-sm text-dark-on-surface text-balance">
-                  Transformez vos cours dans le Studio local
-                </h3>
-                <p data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant text-pretty">
-                  Générez notes structurées, quiz QCM, fiches recto/verso et cartes mentales à partir de vos PDF, puis exportez en Word, PDF A4 ou podcast SAPI sur Windows.
+                <h3 class="font-headline text-headline-sm text-dark-on-surface">Notes, quiz, fiches, podcast</h3>
+                <p class="font-body text-body-md text-dark-on-surface-variant text-pretty">
+                  Le Studio part du même PDF. Notes, QCM, fiches recto-verso, carte mentale. Export Word, PDF A4, ou fichier audio Windows. Rien n’est généré sur un serveur.
                 </p>
               </div>
               <div class="feature-gradient-sky rounded-lg p-gutter-md">
                 <div class="grid grid-cols-2 sm:grid-cols-4 gap-gutter-sm">
                   <div class="p-gutter-sm rounded-md bg-card-dark/95 border border-card-border">
                     <span class="font-label text-label-md text-dark-on-surface block">Notes</span>
-                    <span class="font-body text-body-sm text-dark-on-surface-variant">Synthèse</span>
+                    <span class="font-body text-body-sm text-dark-on-surface-variant">Synthèse du cours</span>
                   </div>
                   <div class="p-gutter-sm rounded-md bg-card-dark/95 border border-card-border">
-                    <span class="font-label text-label-md text-dark-on-surface block">Quiz QCM</span>
-                    <span class="font-body text-body-sm text-dark-on-surface-variant">10 questions</span>
+                    <span class="font-label text-label-md text-dark-on-surface block">Quiz</span>
+                    <span class="font-body text-body-sm text-dark-on-surface-variant">QCM avec pages</span>
                   </div>
                   <div class="p-gutter-sm rounded-md bg-card-dark/95 border border-card-border">
                     <span class="font-label text-label-md text-dark-on-surface block">Fiches</span>
-                    <span class="font-body text-body-sm text-dark-on-surface-variant">Recto / verso</span>
+                    <span class="font-body text-body-sm text-dark-on-surface-variant">Recto verso</span>
                   </div>
                   <div class="p-gutter-sm rounded-md bg-card-dark/95 border border-card-border">
                     <span class="font-label text-label-md text-dark-on-surface block">Podcast</span>
-                    <span class="font-body text-body-sm text-dark-on-surface-variant">SAPI .wav</span>
+                    <span class="font-body text-body-sm text-dark-on-surface-variant">Audio Windows</span>
                   </div>
                 </div>
               </div>
@@ -632,7 +662,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
       </section>
 
       <!-- FAQ SECTION -->
-      <section id="faq" class="py-section-md px-gutter-md lg:px-gutter-xl bg-canvas-black">
+      <section id="faq" class="reveal py-section-md px-gutter-md lg:px-gutter-xl bg-canvas-black">
         <div class="max-w-3xl mx-auto flex flex-col gap-gutter-xl">
           <div class="text-center flex flex-col items-center gap-gutter-sm">
             <span class="inline-flex items-center px-gutter-md py-1 rounded-full bg-dark-surface-container-high border border-card-border font-label text-label-sm text-accent">
@@ -641,99 +671,93 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
             <h2 data-design-text-token="headline-lg" class="font-headline text-headline-lg-mobile md:text-headline-lg text-dark-on-surface text-balance">
               Tout savoir sur Lectio
             </h2>
-            <p data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant max-w-xl">
-              Fonctionnement 100 % local, prérequis Ollama, citations vérifiables et formats d&#39;export.
+            <p class="font-body text-body-md text-dark-on-surface-variant max-w-xl">
+              Ce que les gens demandent avant d’installer.
             </p>
           </div>
 
           <div class="flex flex-col gap-gutter-sm" id="faq-list">
-            <!-- FAQ Item 1 (Open by default) -->
-            <div class="faq-item rounded-lg bg-card-dark border border-card-border overflow-hidden transition-colors duration-state-change">
-              <button type="button" aria-expanded="true" class="faq-trigger w-full px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-dark-surface-container-low transition-colors duration-state-change">
-                <span data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface text-balance">
-                  Mes PDF sont-ils envoyés sur Internet ou dans un cloud ?
-                </span>
-                <span class="faq-icon material-symbols-outlined text-[20px] text-dark-on-surface-variant shrink-0 transition-transform duration-state-change rotate-180" aria-hidden="true">expand_more</span>
+            <div class="faq-item is-open rounded-lg bg-card-dark border border-card-border overflow-hidden">
+              <button type="button" aria-expanded="true" class="faq-trigger w-full px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-dark-surface-container-low">
+                <span class="font-title text-title-md text-dark-on-surface text-balance">Mes cours quittent-ils mon ordinateur ?</span>
+                <span class="faq-icon material-symbols-outlined text-[20px] text-dark-on-surface-variant shrink-0 rotate-180" aria-hidden="true">expand_more</span>
               </button>
-              <div class="faq-panel px-gutter-lg pb-gutter-md">
-                <p data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant text-pretty">
-                  Non. Tout reste sur votre machine : import PDF atomique (hash BLAKE3, copie gérée), base SQLite (FTS5 + vecteurs ONNX) et sessions de chat. Aucun compte, aucune API cloud pour le RAG, et le bouton Web reste volontairement inactif (hors ligne strict).
-                </p>
+              <div class="faq-panel">
+                <div class="faq-panel-inner px-gutter-lg pb-gutter-md">
+                  <p class="font-body text-body-md text-dark-on-surface-variant text-pretty">Non. Les PDF restent dans un dossier chez toi. Lectio n’a pas de compte, n’envoie rien dans un cloud, et ne cherche pas sur le web.</p>
+                </div>
               </div>
             </div>
 
-            <!-- FAQ Item 2 -->
-            <div class="faq-item rounded-lg bg-card-dark border border-card-border overflow-hidden transition-colors duration-state-change">
-              <button type="button" aria-expanded="false" class="faq-trigger w-full px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-dark-surface-container-low transition-colors duration-state-change">
-                <span data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface text-balance">
-                  Ai-je besoin d&#39;Ollama pour indexer et rechercher dans mes documents ?
-                </span>
-                <span class="faq-icon material-symbols-outlined text-[20px] text-dark-on-surface-variant shrink-0 transition-transform duration-state-change" aria-hidden="true">expand_more</span>
+            <div class="faq-item rounded-lg bg-card-dark border border-card-border overflow-hidden">
+              <button type="button" aria-expanded="false" class="faq-trigger w-full px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-dark-surface-container-low">
+                <span class="font-title text-title-md text-dark-on-surface text-balance">J’ai besoin d’Internet pour réviser ?</span>
+                <span class="faq-icon material-symbols-outlined text-[20px] text-dark-on-surface-variant shrink-0" aria-hidden="true">expand_more</span>
               </button>
-              <div class="faq-panel px-gutter-lg pb-gutter-md" hidden>
-                <p data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant text-pretty">
-                  L&#39;indexation et la recherche hybride fonctionnent sans Ollama grâce à l&#39;embedder ONNX embarqué (<span class="font-code text-code-sm text-dark-on-surface">onnx:multilingual-e5-small</span>, ~130 Mo). Ollama (<span class="font-code text-code-sm text-dark-on-surface">127.0.0.1:11434</span>) est uniquement requis pour la génération de réponses dans le chat ; s&#39;il est absent au lancement, un bandeau clair vous propose le lien de téléchargement.
-                </p>
+              <div class="faq-panel">
+                <div class="faq-panel-inner px-gutter-lg pb-gutter-md">
+                  <p class="font-body text-body-md text-dark-on-surface-variant text-pretty">Non pour lire tes PDF et chercher dedans. Pour poser des questions en langage naturel, Lectio parle à Ollama installé sur la même machine. Pas besoin du wifi une fois que c’est en place.</p>
+                </div>
               </div>
             </div>
 
-            <!-- FAQ Item 3 -->
-            <div class="faq-item rounded-lg bg-card-dark border border-card-border overflow-hidden transition-colors duration-state-change">
-              <button type="button" aria-expanded="false" class="faq-trigger w-full px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-dark-surface-container-low transition-colors duration-state-change">
-                <span data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface text-balance">
-                  Comment Lectio garantit-il des citations vérifiables sans hallucinations ?
-                </span>
-                <span class="faq-icon material-symbols-outlined text-[20px] text-dark-on-surface-variant shrink-0 transition-transform duration-state-change" aria-hidden="true">expand_more</span>
+            <div class="faq-item rounded-lg bg-card-dark border border-card-border overflow-hidden">
+              <button type="button" aria-expanded="false" class="faq-trigger w-full px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-dark-surface-container-low">
+                <span class="font-title text-title-md text-dark-on-surface text-balance">C’est quoi Ollama, j’en ai besoin ?</span>
+                <span class="faq-icon material-symbols-outlined text-[20px] text-dark-on-surface-variant shrink-0" aria-hidden="true">expand_more</span>
               </button>
-              <div class="faq-panel px-gutter-lg pb-gutter-md" hidden>
-                <p data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant text-pretty">
-                  Chaque réponse s&#39;appuie sur la boucle d&#39;outils <span class="font-code text-code-sm text-dark-on-surface">search_sources</span> et <span class="font-code text-code-sm text-dark-on-surface">read_document</span> avec fusion RRF (BM25 + vecteurs). Chaque passage cité porte son <span class="font-code text-code-sm text-dark-on-surface">document_id</span> et son numéro de page exact, cliquable vers l&#39;aperçu Pdfium.
-                </p>
+              <div class="faq-panel">
+                <div class="faq-panel-inner px-gutter-lg pb-gutter-md">
+                  <p class="font-body text-body-md text-dark-on-surface-variant text-pretty">Ollama fait tourner le modèle qui rédige les réponses. Sans lui, tu importes quand même tes PDF et tu peux chercher. Au lancement, si Ollama n’est pas là, Lectio l’indique et te pointe vers le site officiel. Il ne l’installe pas tout seul.</p>
+                </div>
               </div>
             </div>
 
-            <!-- FAQ Item 4 -->
-            <div class="faq-item rounded-lg bg-card-dark border border-card-border overflow-hidden transition-colors duration-state-change">
-              <button type="button" aria-expanded="false" class="faq-trigger w-full px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-dark-surface-container-low transition-colors duration-state-change">
-                <span data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface text-balance">
-                  Quels formats de documents et d&#39;exports sont pris en charge ?
-                </span>
-                <span class="faq-icon material-symbols-outlined text-[20px] text-dark-on-surface-variant shrink-0 transition-transform duration-state-change" aria-hidden="true">expand_more</span>
+            <div class="faq-item rounded-lg bg-card-dark border border-card-border overflow-hidden">
+              <button type="button" aria-expanded="false" class="faq-trigger w-full px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-dark-surface-container-low">
+                <span class="font-title text-title-md text-dark-on-surface text-balance">Comment je sais que la réponse est vraiment dans le cours ?</span>
+                <span class="faq-icon material-symbols-outlined text-[20px] text-dark-on-surface-variant shrink-0" aria-hidden="true">expand_more</span>
               </button>
-              <div class="faq-panel px-gutter-lg pb-gutter-md" hidden>
-                <p data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant text-pretty">
-                  En entrée : PDF uniquement (vérification de signature <span class="font-code text-code-sm text-dark-on-surface">%PDF-</span> et extraction Pdfium). En sortie depuis le Studio : notes, quiz QCM, fiches recto/verso, carte mentale, ainsi que l&#39;export local vers Word (<span class="font-code text-code-sm text-dark-on-surface">.docx</span>), PDF A4 (<span class="font-code text-code-sm text-dark-on-surface">.pdf</span>) et podcast audio SAPI sur Windows (<span class="font-code text-code-sm text-dark-on-surface">.wav</span>).
-                </p>
+              <div class="faq-panel">
+                <div class="faq-panel-inner px-gutter-lg pb-gutter-md">
+                  <p class="font-body text-body-md text-dark-on-surface-variant text-pretty">Chaque réponse cite une page. Tu cliques, tu vois le passage dans le PDF. Si le cours ne dit pas assez, Lectio n’invente pas une source.</p>
+                </div>
               </div>
             </div>
 
-            <!-- FAQ Item 5 -->
-            <div class="faq-item rounded-lg bg-card-dark border border-card-border overflow-hidden transition-colors duration-state-change">
-              <button type="button" aria-expanded="false" class="faq-trigger w-full px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-dark-surface-container-low transition-colors duration-state-change">
-                <span data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface text-balance">
-                  Que se passe-t-il si Whisper ou Tesseract OCR ne sont pas installés ?
-                </span>
-                <span class="faq-icon material-symbols-outlined text-[20px] text-dark-on-surface-variant shrink-0 transition-transform duration-state-change" aria-hidden="true">expand_more</span>
+            <div class="faq-item rounded-lg bg-card-dark border border-card-border overflow-hidden">
+              <button type="button" aria-expanded="false" class="faq-trigger w-full px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-dark-surface-container-low">
+                <span class="font-title text-title-md text-dark-on-surface text-balance">Je peux mettre un Word, ou seulement des PDF ?</span>
+                <span class="faq-icon material-symbols-outlined text-[20px] text-dark-on-surface-variant shrink-0" aria-hidden="true">expand_more</span>
               </button>
-              <div class="faq-panel px-gutter-lg pb-gutter-md" hidden>
-                <p data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant text-pretty">
-                  Lectio les détecte réellement au lancement et dans les réglages. S&#39;ils ne sont pas présents sur votre système, la dictée ou l&#39;OCR sont simplement signalés comme non détectés avec un message honnête, jamais simulés.
-                </p>
+              <div class="faq-panel">
+                <div class="faq-panel-inner px-gutter-lg pb-gutter-md">
+                  <p class="font-body text-body-md text-dark-on-surface-variant text-pretty">En entrée, PDF seulement. Ensuite tu peux exporter des notes en Word, en PDF, ou un fichier audio sur Windows. Quiz, fiches et carte mentale se font dans Lectio.</p>
+                </div>
               </div>
             </div>
 
-            <!-- FAQ Item 6 -->
-            <div class="faq-item rounded-lg bg-card-dark border border-card-border overflow-hidden transition-colors duration-state-change">
-              <button type="button" aria-expanded="false" class="faq-trigger w-full px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-dark-surface-container-low transition-colors duration-state-change">
-                <span data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface text-balance">
-                  Puis-je tester le moteur de recherche en ligne de commande ?
-                </span>
-                <span class="faq-icon material-symbols-outlined text-[20px] text-dark-on-surface-variant shrink-0 transition-transform duration-state-change" aria-hidden="true">expand_more</span>
+            <div class="faq-item rounded-lg bg-card-dark border border-card-border overflow-hidden">
+              <button type="button" aria-expanded="false" class="faq-trigger w-full px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-dark-surface-container-low">
+                <span class="font-title text-title-md text-dark-on-surface text-balance">Ça marche sur Mac ou sur téléphone ?</span>
+                <span class="faq-icon material-symbols-outlined text-[20px] text-dark-on-surface-variant shrink-0" aria-hidden="true">expand_more</span>
               </button>
-              <div class="faq-panel px-gutter-lg pb-gutter-md" hidden>
-                <p data-design-text-token="body-md" class="font-body text-body-md text-dark-on-surface-variant text-pretty">
-                  Oui. Le cœur Rust <span class="font-code text-code-sm text-dark-on-surface">crates/core-rag/</span> est partagé à l&#39;identique entre l&#39;application desktop (Tauri 2 + React 19) et la CLI <span class="font-code text-code-sm text-dark-on-surface">textocr-cli</span> (<span class="font-code text-code-sm text-dark-on-surface">cargo run -p textocr-cli</span>) pour le debug et l&#39;inspection sans interface.
-                </p>
+              <div class="faq-panel">
+                <div class="faq-panel-inner px-gutter-lg pb-gutter-md">
+                  <p class="font-body text-body-md text-dark-on-surface-variant text-pretty">Pour l’instant Lectio est une app Windows. Pas d’app téléphone. Le site docs s’ouvre dans le navigateur, l’app de révision non.</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="faq-item rounded-lg bg-card-dark border border-card-border overflow-hidden">
+              <button type="button" aria-expanded="false" class="faq-trigger w-full px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-dark-surface-container-low">
+                <span class="font-title text-title-md text-dark-on-surface text-balance">C’est payant ?</span>
+                <span class="faq-icon material-symbols-outlined text-[20px] text-dark-on-surface-variant shrink-0" aria-hidden="true">expand_more</span>
+              </button>
+              <div class="faq-panel">
+                <div class="faq-panel-inner px-gutter-lg pb-gutter-md">
+                  <p class="font-body text-body-md text-dark-on-surface-variant text-pretty">Non. Lectio est libre (licence MIT). Tu n’as pas d’abonnement Lectio. Ollama et tes modèles, c’est à part, sur ta machine.</p>
+                </div>
               </div>
             </div>
           </div>
@@ -746,15 +770,12 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
           <h2 data-design-text-token="display-md" class="font-display text-display-md-mobile md:text-display-md text-dark-on-surface text-balance">
             Reprenez le contrôle de vos révisions
           </h2>
-          <p data-design-text-token="body-lg" class="font-body text-body-md md:text-body-lg text-dark-on-surface text-balance">
-            100 % local, léger (~130 Mo) et vérifiable à la page près.
-          </p>
           <div class="flex flex-wrap items-center justify-center gap-gutter-md">
-            <a href="https://github.com/HE11032006/Lectio/releases" target="_blank" rel="noopener noreferrer" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" class="inline-flex items-center justify-center rounded-full bg-dark-inverse-surface text-dark-inverse-on-surface px-gutter-lg py-gutter-sm font-label text-label-lg hover:opacity-90 transition-opacity duration-state-change">
+            <a href="https://github.com/HE11032006/RAG-IA/releases" target="_blank" rel="noopener noreferrer" class="btn-step inline-flex items-center justify-center rounded-full bg-dark-inverse-surface text-dark-inverse-on-surface px-gutter-lg py-gutter-sm font-label text-label-lg">
               <span data-design-text-token="label-lg">Télécharger pour Windows</span>
             </a>
-            <a href="https://github.com/HE11032006/Lectio" target="_blank" rel="noopener noreferrer" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" class="inline-flex items-center justify-center rounded-full bg-dark-surface-container-high/80 text-dark-on-surface border border-card-border px-gutter-lg py-gutter-sm font-label text-label-lg hover:bg-dark-surface-container-highest transition-colors duration-state-change">
-              <span data-design-text-token="label-lg">Explorer le code source</span>
+            <a href="https://github.com/HE11032006/RAG-IA" target="_blank" rel="noopener noreferrer" class="btn-step inline-flex items-center justify-center rounded-full bg-dark-surface-container-high/80 text-dark-on-surface border border-card-border px-gutter-lg py-gutter-sm font-label text-label-lg hover:bg-dark-surface-container-highest">
+              <span data-design-text-token="label-lg">Voir le code</span>
             </a>
           </div>
         </div>
@@ -778,8 +799,8 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
           <nav class="flex flex-wrap items-center gap-gutter-lg" aria-label="Navigation pied de page">
             <a href="#produits" class="font-label text-label-md text-dark-on-surface-variant hover:text-dark-on-surface transition-colors duration-state-change">Fonctionnalités</a>
             <a href="#faq" class="font-label text-label-md text-dark-on-surface-variant hover:text-dark-on-surface transition-colors duration-state-change">FAQ</a>
-            <a href="../lectio-docs/LectioDocs.html" class="font-label text-label-md text-dark-on-surface-variant hover:text-dark-on-surface transition-colors duration-state-change">Docs</a>
-            <a href="https://github.com/HE11032006/Lectio" target="_blank" rel="noopener noreferrer" class="font-label text-label-md text-dark-on-surface-variant hover:text-dark-on-surface transition-colors duration-state-change">GitHub</a>
+            <a href="docs_page.html" class="font-label text-label-md text-dark-on-surface-variant hover:text-dark-on-surface transition-colors duration-state-change">Docs</a>
+            <a href="https://github.com/HE11032006/RAG-IA" target="_blank" rel="noopener noreferrer" class="font-label text-label-md text-dark-on-surface-variant hover:text-dark-on-surface transition-colors duration-state-change">GitHub</a>
             <a href="#download" class="font-label text-label-md text-dark-on-surface-variant hover:text-dark-on-surface transition-colors duration-state-change">Télécharger</a>
           </nav>
         </div>
@@ -941,21 +962,12 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
       faqTriggers.forEach(function (trigger) {
         trigger.addEventListener('click', function () {
           var item = trigger.closest('.faq-item');
-          var panel = item ? item.querySelector('.faq-panel') : null;
+          if (!item) return;
+          var open = item.classList.contains('is-open');
+          item.classList.toggle('is-open', !open);
+          trigger.setAttribute('aria-expanded', open ? 'false' : 'true');
           var icon = trigger.querySelector('.faq-icon');
-          var isExpanded = trigger.getAttribute('aria-expanded') === 'true';
-
-          trigger.setAttribute('aria-expanded', isExpanded ? 'false' : 'true');
-          if (panel) {
-            if (isExpanded) {
-              panel.setAttribute('hidden', '');
-            } else {
-              panel.removeAttribute('hidden');
-            }
-          }
-          if (icon) {
-            icon.classList.toggle('rotate-180', !isExpanded);
-          }
+          if (icon) icon.classList.toggle('rotate-180', !open);
         });
       });
 
@@ -967,7 +979,26 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
           header.classList.remove('nav-scrolled');
         }
       });
+
+      function showReveals() {
+        document.querySelectorAll('.reveal:not(.in)').forEach(function (el) {
+          var r = el.getBoundingClientRect();
+          if (r.top < window.innerHeight * 0.94) el.classList.add('in');
+        });
+      }
+      showReveals();
+      window.addEventListener('scroll', showReveals, { passive: true });
+      if ('IntersectionObserver' in window) {
+        var io = new IntersectionObserver(function (entries) {
+          entries.forEach(function (entry) {
+            if (entry.isIntersecting) {
+              entry.target.classList.add('in');
+              io.unobserve(entry.target);
+            }
+          });
+        }, { threshold: 0.08, rootMargin: '0px 0px -4% 0px' });
+        document.querySelectorAll('.reveal').forEach(function (el) { io.observe(el); });
+      }
     })();
   </script>
-
-<iframe data-snapdom-internal aria-hidden="true" style="position: absolute; left: -9999px; top: 0px; width: 0px; height: 0px; border: 0px; visibility: hidden; pointer-events: none;"></iframe></body></html>
+</body></html>
