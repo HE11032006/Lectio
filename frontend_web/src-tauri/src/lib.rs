@@ -467,6 +467,8 @@ enum ChatStreamEvent {
     },
     /// One streamed token of the assistant's answer.
     Delta { text: String },
+    /// Reasoning or tool step for the expandable thought panel.
+    Thought { text: String },
     /// Catalogue of sources that can be cited, sent before the first delta.
     Citations { items: serde_json::Value },
     /// Final answer text (replaces the accumulated deltas).
@@ -731,6 +733,13 @@ async fn run_chat_stream(
                 items: serde_json::json!(items),
             },
         );
+        add_frame(
+            &app_for_stream,
+            session_id,
+            ChatStreamEvent::Thought {
+                text: "Lecture des extraits du document.\n".to_owned(),
+            },
+        );
         llm.synthesize_answer_stream(
             &question,
             &collected_hits,
@@ -747,6 +756,19 @@ async fn run_chat_stream(
                     },
                 );
                 raw_answer.push_str(token);
+                true
+            },
+            |thought| {
+                if is_run_stopped(session_id) {
+                    return false;
+                }
+                add_frame(
+                    &app_for_stream,
+                    session_id,
+                    ChatStreamEvent::Thought {
+                        text: thought.to_owned(),
+                    },
+                );
                 true
             },
         )
@@ -768,6 +790,19 @@ async fn run_chat_stream(
                 raw_answer.push_str(token);
                 true
             },
+            |thought| {
+                if is_run_stopped(session_id) {
+                    return false;
+                }
+                add_frame(
+                    &app_for_stream,
+                    session_id,
+                    ChatStreamEvent::Thought {
+                        text: thought.to_owned(),
+                    },
+                );
+                true
+            },
             |tool_name, args| {
                 let mut batch: Vec<SearchHit> = Vec::new();
                 match tool_name {
@@ -778,6 +813,13 @@ async fn run_chat_stream(
                             .map(str::trim)
                             .filter(|s| !s.is_empty())
                             .unwrap_or(question.as_str());
+                        add_frame(
+                            &app_for_stream,
+                            session_id,
+                            ChatStreamEvent::Thought {
+                                text: format!("Recherche dans les sources : {query}\n"),
+                            },
+                        );
                         if let Ok(candidates) = store.search_bm25(&doc_ids, query, 24) {
                             batch = rerank_hits(query, candidates, top_k);
                         }
@@ -804,6 +846,13 @@ async fn run_chat_stream(
                         }
                     }
                     "read_document" => {
+                        add_frame(
+                            &app_for_stream,
+                            session_id,
+                            ChatStreamEvent::Thought {
+                                text: "Lecture des passages du document.\n".to_owned(),
+                            },
+                        );
                         let limit = args
                             .get("limit")
                             .and_then(|v| v.as_u64())

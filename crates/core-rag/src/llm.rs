@@ -184,6 +184,8 @@ struct ChatMessageResponse {
     #[serde(default)]
     content: String,
     #[serde(default)]
+    thinking: String,
+    #[serde(default)]
     tool_calls: Option<Vec<ToolCall>>,
 }
 
@@ -402,15 +404,17 @@ Si les extraits ne permettent pas de répondre avec certitude, dis-le clairement
     /// # Errors
     ///
     /// Returns [`CoreError::Llm`] if the local server is unreachable or returns an error.
-    pub fn synthesize_answer_stream<F>(
+    pub fn synthesize_answer_stream<F, Th>(
         &self,
         question: &str,
         hits: &[SearchHit],
         history: &[(String, String)],
         mut on_token: F,
+        mut on_thought: Th,
     ) -> Result<String, CoreError>
     where
         F: FnMut(&str) -> bool,
+        Th: FnMut(&str) -> bool,
     {
         let (system_prompt, user_prompt) = if hits.is_empty() {
             (
@@ -477,6 +481,9 @@ Si une information demandée n'est pas dans les extraits, dis-le clairement sans
             let chunk: ChatStreamChunk = serde_json::from_str(&line)
                 .map_err(|err| CoreError::Llm(format!("chunk JSON invalide : {err}")))?;
             if let Some(msg) = chunk.message {
+                if !msg.thinking.is_empty() && !on_thought(&msg.thinking) {
+                    break;
+                }
                 if !msg.content.is_empty() {
                     full.push_str(&msg.content);
                     if !on_token(&msg.content) {
@@ -499,15 +506,17 @@ Si une information demandée n'est pas dans les extraits, dis-le clairement sans
     /// # Errors
     ///
     /// Returns [`CoreError::Llm`] if the local server is unreachable or returns an error.
-    pub fn synthesize_with_tools_stream<F, T>(
+    pub fn synthesize_with_tools_stream<F, Th, T>(
         &self,
         question: &str,
         history: &[(String, String)],
         mut on_token: F,
+        mut on_thought: Th,
         mut on_tool: T,
     ) -> Result<String, CoreError>
     where
         F: FnMut(&str) -> bool,
+        Th: FnMut(&str) -> bool,
         T: FnMut(&str, &serde_json::Value) -> Result<String, CoreError>,
     {
         let system_prompt = "Tu es Lectio, un assistant local de révision qui travaille sur les documents de l'utilisateur.\n\
@@ -606,6 +615,10 @@ Règles :\n\
                 if let Some(msg) = chunk.message {
                     if let Some(calls) = msg.tool_calls {
                         step_calls.extend(calls);
+                    }
+                    if !msg.thinking.is_empty() && !on_thought(&msg.thinking) {
+                        stopped = true;
+                        break;
                     }
                     if !msg.content.is_empty() {
                         step_text.push_str(&msg.content);

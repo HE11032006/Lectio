@@ -2,7 +2,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { AnimatePresence, motion } from "framer-motion";
-import { MessageSquareText } from "lucide-react";
+import { Lightbulb, MessageSquareText } from "lucide-react";
 import {
   createContext,
   useContext,
@@ -25,6 +25,13 @@ import {
 } from "./components/empty-state";
 import { ErrorState } from "./components/error-state";
 import { PromptInputBox, type ReasoningEffort } from "./components/ui/ai-prompt-box";
+import {
+  ChainOfThought,
+  ChainOfThoughtContent,
+  ChainOfThoughtItem,
+  ChainOfThoughtStep,
+  ChainOfThoughtTrigger,
+} from "./components/ui/chain-of-thought";
 import { FeedbackBar } from "./components/ui/feedback-bar";
 import { Loader } from "./components/ui/loader";
 import { Source, SourceContent, SourceTrigger } from "./components/ui/source";
@@ -60,10 +67,12 @@ type Message = {
   content: string;
   createdAt: number;
   citations: Citation[];
+  thought?: string;
 };
 type ChatStreamEvent =
   | { type: "accepted"; payload: { userMessageId: number; assistantMessageId: number } }
   | { type: "delta"; payload: { text: string } }
+  | { type: "thought"; payload: { text: string } }
   | { type: "citations"; payload: { items: Citation[] } }
   | { type: "completed"; payload: { text: string } }
   | { type: "error"; payload: { kind: string; message: string } }
@@ -176,6 +185,15 @@ class LiveRunStore {
     if (!this.pair) return;
     this.updateAssistant(this.pair[1].content + delta);
   }
+
+  appendThought(delta: string) {
+    if (!this.pair) return;
+    const [user, assistant] = this.pair;
+    this.setPair([
+      user,
+      { ...assistant, thought: `${assistant.thought ?? ""}${delta}` },
+    ]);
+  }
 }
 
 const liveRunStore = new LiveRunStore();
@@ -271,6 +289,30 @@ function MessageActions({ content, createdAt }: { content: string; createdAt: nu
   );
 }
 
+function ChatThought({ text, active }: { text: string; active: boolean }) {
+  if (!active && !text.trim()) return null;
+  return (
+    <ChainOfThought className="w-full">
+      <ChainOfThoughtStep defaultOpen={false}>
+        <ChainOfThoughtTrigger leftIcon={<Lightbulb className="size-4" />} swapIconOnHover>
+          {active ? (
+            <TextShimmer duration={2.2} spread={16} className="font-label text-[13px]">
+              Réflexion
+            </TextShimmer>
+          ) : (
+            "Réflexion"
+          )}
+        </ChainOfThoughtTrigger>
+        <ChainOfThoughtContent>
+          <ChainOfThoughtItem className="whitespace-pre-wrap font-body text-[13px] leading-5">
+            {text.trim() || "Analyse de la question et des sources…"}
+          </ChainOfThoughtItem>
+        </ChainOfThoughtContent>
+      </ChainOfThoughtStep>
+    </ChainOfThought>
+  );
+}
+
 function UserMessage({ msg, highlight }: { msg: Message; highlight?: string }) {
   return (
     <div className="flex justify-end">
@@ -303,7 +345,10 @@ function AssistantMessage({
   return (
     <CitationProvider citations={msg.citations} onOpen={onOpen}>
       <article aria-label="Réponse de Lectio" className="flex flex-col gap-gutter-md">
-        {thinking && msg.content.trim().length > 0 && !/\[citation:\d+\]/.test(msg.content) ? (
+        <ChatThought text={msg.thought ?? ""} active={Boolean(thinking)} />
+        {thinking && msg.content.trim() === "" ? null : thinking &&
+          msg.content.trim().length > 0 &&
+          !/\[citation:\d+\]/.test(msg.content) ? (
           <StreamingText
             segments={[{ text: msg.content }]}
             count={msg.content.split(" ").length}
@@ -376,8 +421,12 @@ function ChatViewport({
   const [activeMapId, setActiveMapId] = useState<string | undefined>(undefined);
 
   const visibleMessages = useMemo(
-    () => messages.filter((msg) => !(msg.role === "assistant" && msg.content.trim() === "")),
-    [messages]
+    () =>
+      messages.filter((msg) => {
+        if (msg.role !== "assistant" || msg.content.trim() !== "") return true;
+        return Boolean(loading && livePair && msg.id === livePair[1].id);
+      }),
+    [messages, loading, livePair]
   );
   const mapKey = mapEntries.map((entry) => entry.id).join("|");
 
@@ -469,12 +518,8 @@ function ChatViewport({
             )}
           </div>
         ))}
-        {loading && (!livePair || livePair[1].content.trim() === "") && (
-          <p role="status" aria-label="Rédaction" className="font-label text-[13px]">
-            <TextShimmer duration={2.2} spread={16} className="font-label text-[13px]">
-              Rédaction
-            </TextShimmer>
-          </p>
+        {loading && (!livePair || livePair[1].content.trim() === "") && !visibleMessages.some((msg) => msg.role === "assistant" && livePair && msg.id === livePair[1].id) && (
+          <ChatThought text="" active />
         )}
         {error && (
           <ErrorState
@@ -2200,6 +2245,9 @@ function WorkspaceScreen({
         case "delta":
           liveRunStore.appendAssistant(frame.payload.text);
           break;
+        case "thought":
+          liveRunStore.appendThought(frame.payload.text);
+          break;
         case "citations":
           if (liveRunStore.pair) {
             const [user, assistant] = liveRunStore.pair;
@@ -2222,7 +2270,15 @@ function WorkspaceScreen({
           setIsRetrying(false);
           void invoke<Message[]>("get_session_messages", { sessionId })
             .then((history) => {
-              setMessages(history.length > 0 ? history : []);
+              const thought = liveRunStore.pair?.[1].thought;
+              const assistantId = liveRunStore.pair?.[1].id;
+              const merged =
+                thought && assistantId
+                  ? history.map((msg) =>
+                      msg.id === assistantId ? { ...msg, thought } : msg
+                    )
+                  : history;
+              setMessages(merged.length > 0 ? merged : []);
               liveRunStore.setPair(null);
             })
             .catch(() => {
@@ -2254,7 +2310,7 @@ function WorkspaceScreen({
       .then(async (frames) => {
         if (cancelled) return;
         const isRunning =
-          frames.some(([, f]) => f.type === "accepted" || f.type === "delta") &&
+          frames.some(([, f]) => f.type === "accepted" || f.type === "delta" || f.type === "thought") &&
           !frames.some(([, f]) => f.type === "done" || f.type === "error");
         if (!isRunning) return;
         // Après rechargement le pair optimiste est vide : on le reconstruit depuis
