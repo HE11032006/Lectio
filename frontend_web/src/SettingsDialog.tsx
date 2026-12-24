@@ -2,6 +2,18 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { motion } from "framer-motion";
 import { useEffect, useState, type ReactNode } from "react";
 
+const TESSERACT_GUIDE_URL = "https://github.com/UB-Mannheim/tesseract/wiki";
+const WHISPER_GUIDE_URL = "https://github.com/openai/whisper#setup";
+
+async function openExternalGuide(url: string) {
+  if (isTauri()) {
+    const { openUrl } = await import("@tauri-apps/plugin-opener");
+    await openUrl(url);
+    return;
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
 export type SettingsTabKey =
   | "general"
   | "appearance"
@@ -392,6 +404,7 @@ function SettingsDialog({
   theme,
   setTheme,
   capabilities,
+  onRecheckCapabilities,
   storageStats,
   onPersistSetting,
   onLocalModelsDetected,
@@ -407,6 +420,7 @@ function SettingsDialog({
   theme: "light" | "dark";
   setTheme: (next: "light" | "dark") => void;
   capabilities: { ocrAvailable: boolean; audioStudioAvailable: boolean; whisperAvailable?: boolean };
+  onRecheckCapabilities?: () => void;
   storageStats: { dataDir: string; totalBytes: number; documentCount: number } | null;
   onPersistSetting: (key: string, value: string) => void;
   onLocalModelsDetected: (models: LocalModelInfo[]) => void;
@@ -599,7 +613,7 @@ function SettingsDialog({
         {
           title: "Whisper + FFmpeg",
           desc: capabilities.audioStudioAvailable ? "Outils détectés et prêts" : "Non détectés sur cet appareil",
-          options: [capabilities.audioStudioAvailable ? "Actif" : "Configurer"],
+          options: [capabilities.audioStudioAvailable ? "Actif" : "Guide"],
           primary: true,
         },
       ],
@@ -618,7 +632,9 @@ function SettingsDialog({
           desc: capabilities.audioStudioAvailable
             ? "Outils locaux détectés et prêts pour les résumés audio"
             : "Whisper et FFmpeg non détectés sur cet appareil",
-          options: [capabilities.audioStudioAvailable ? "Actif" : "Configurer", "Vérifier"],
+          options: capabilities.audioStudioAvailable
+            ? ["Actif"]
+            : ["Guide d’installation", "Revérifier"],
           primary: true,
         },
         {
@@ -629,7 +645,7 @@ function SettingsDialog({
         {
           title: "OCR pages scannées (Tesseract)",
           desc: capabilities.ocrAvailable ? "Tesseract disponible dans le PATH" : "Non détecté dans le PATH Windows",
-          options: [capabilities.ocrAvailable ? "Activé" : "Installer"],
+          options: capabilities.ocrAvailable ? ["Activé"] : ["Guide d’installation", "Revérifier"],
         },
       ],
     },
@@ -984,6 +1000,28 @@ function SettingsDialog({
                         onClick={() => {
                           if (tab === "general" && row.title === "Mises à jour") {
                             setTab("about");
+                            return;
+                          }
+                          if (row.title.includes("Tesseract")) {
+                            const action = row.options[currentIdx];
+                            if (action.startsWith("Guide")) {
+                              void openExternalGuide(TESSERACT_GUIDE_URL);
+                            } else if (action === "Revérifier") {
+                              onRecheckCapabilities?.();
+                            }
+                            const next = (currentIdx + 1) % row.options.length;
+                            setRowIndices((prev) => ({ ...prev, [key]: next }));
+                            return;
+                          }
+                          if (row.title.includes("Whisper")) {
+                            const action = row.options[currentIdx];
+                            if (action.startsWith("Guide") || action === "Configurer") {
+                              void openExternalGuide(WHISPER_GUIDE_URL);
+                            } else if (action === "Revérifier") {
+                              onRecheckCapabilities?.();
+                            }
+                            const next = (currentIdx + 1) % row.options.length;
+                            setRowIndices((prev) => ({ ...prev, [key]: next }));
                             return;
                           }
                           const next = (currentIdx + 1) % row.options.length;

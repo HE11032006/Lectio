@@ -49,6 +49,18 @@ import SettingsDialog, {
 } from "./SettingsDialog";
 import "./App.css";
 
+const TESSERACT_GUIDE_URL = "https://github.com/UB-Mannheim/tesseract/wiki";
+const WHISPER_GUIDE_URL = "https://github.com/openai/whisper#setup";
+
+async function openExternalGuide(url: string) {
+  if (isTauri()) {
+    const { openUrl } = await import("@tauri-apps/plugin-opener");
+    await openUrl(url);
+    return;
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
 type View = "welcome" | "setup" | "library" | "workspace";
 type Layout = "grid" | "list";
 type LibraryDocument = { id: number; title: string; pageCount: number; icon?: string | null };
@@ -880,6 +892,16 @@ function App() {
           capabilities={capabilities}
           initialTheme={theme}
           onThemePreview={updateTheme}
+          onRecheckCapabilities={() => {
+            if (!isTauri()) return;
+            void invoke<{
+              ocrAvailable: boolean;
+              audioStudioAvailable: boolean;
+              whisperAvailable: boolean;
+            }>("check_capabilities")
+              .then(setCapabilities)
+              .catch(() => undefined);
+          }}
           onFinish={(cfg) => {
             window.localStorage.setItem("lectio_welcome_seen", "1");
             updateUsername(cfg.username);
@@ -894,6 +916,9 @@ function App() {
             persistSetting("library_dir", cfg.libraryDir);
             persistSetting("models_dir", cfg.modelsDir);
             setView("library");
+            if (documents.length === 0) {
+              void handleImportPdf();
+            }
           }}
         />
       )}
@@ -906,7 +931,6 @@ function App() {
           setFilter={setFilter}
           setLayout={setLayout}
           openSettings={() => openSettingsAt("general")}
-          onReplayWelcome={() => setView("welcome")}
           onNewNotebook={() => void handleImportPdf()}
           onRenameDoc={(id, title) => void handleRenameDocument(id, title)}
           onSetDocIcon={(id, icon) => void handleSetDocumentIcon(id, icon)}
@@ -953,6 +977,16 @@ function App() {
           theme={theme}
           setTheme={updateTheme}
           capabilities={capabilities}
+          onRecheckCapabilities={() => {
+            if (!isTauri()) return;
+            void invoke<{
+              ocrAvailable: boolean;
+              audioStudioAvailable: boolean;
+              whisperAvailable: boolean;
+            }>("check_capabilities")
+              .then(setCapabilities)
+              .catch(() => undefined);
+          }}
           storageStats={storageStats}
           onPersistSetting={persistSetting}
           onLocalModelsDetected={(models) => {
@@ -1035,11 +1069,13 @@ function InitialSetupScreen({
   capabilities,
   initialTheme,
   onThemePreview,
+  onRecheckCapabilities,
 }: {
   onFinish: (cfg: SetupResult) => void;
   capabilities: { ocrAvailable: boolean; audioStudioAvailable: boolean; whisperAvailable?: boolean };
   initialTheme: "light" | "dark";
   onThemePreview: (next: "light" | "dark") => void;
+  onRecheckCapabilities: () => void;
 }) {
   const [step, setStep] = useState<0 | 1 | 2 | 3>(0);
   const [username, setUsername] = useState(() => window.localStorage.getItem("lectio_username") || "");
@@ -1416,12 +1452,12 @@ function InitialSetupScreen({
                             : "Aucun modèle vocal configuré : la synthèse et la transcription vocales ne sont pas encore prises en charge. Installez Whisper + FFmpeg pour préparer le Studio Audio."}
                         </p>
                         <div className="mt-2 flex flex-wrap gap-1.5">
-                          <Tag>{capabilities.audioStudioAvailable ? "Détecté" : "Bientôt disponible"}</Tag>
+                          <Tag>{capabilities.audioStudioAvailable ? "Détecté" : "Indisponible"}</Tag>
                           <Tag>Voix</Tag>
                         </div>
                       </div>
                       <span className="shrink-0 font-body text-[13px] leading-5 text-light-on-surface-variant">
-                        {capabilities.audioStudioAvailable ? "Prêt" : "Bientôt disponible"}
+                        {capabilities.audioStudioAvailable ? "Prêt" : "Indisponible"}
                       </span>
                     </div>
                   </section>
@@ -1439,10 +1475,24 @@ function InitialSetupScreen({
                       <p className="mt-1 font-body text-[13px] leading-5 text-light-on-surface-variant">
                         {capabilities.ocrAvailable
                           ? "Tesseract est détecté dans le PATH : l’OCR des pages scannées est disponible."
-                          : "Tesseract n’est pas détecté dans le PATH Windows : l’OCR des pages scannées reste indisponible."}
+                          : "Tesseract n’est pas dans le PATH. Installez-le, cochez « Add to PATH », puis revérifiez. Sans cela, les PDF scannés restent non recherchables."}
                       </p>
+                      {!capabilities.ocrAvailable && (
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            className={secondaryButton}
+                            onClick={() => void openExternalGuide(TESSERACT_GUIDE_URL)}
+                          >
+                            Guide d’installation
+                          </button>
+                          <button type="button" className={secondaryButton} onClick={onRecheckCapabilities}>
+                            Revérifier
+                          </button>
+                        </div>
+                      )}
                     </div>
-                    <Tag>{capabilities.ocrAvailable ? "Détecté" : "Bientôt disponible"}</Tag>
+                    <Tag>{capabilities.ocrAvailable ? "Détecté" : "Indisponible"}</Tag>
                   </div>
 
                   <div className="py-5 soft-divider-b flex items-start justify-between gap-8">
@@ -1453,10 +1503,24 @@ function InitialSetupScreen({
                       <p className="mt-1 font-body text-[13px] leading-5 text-light-on-surface-variant">
                         {capabilities.audioStudioAvailable
                           ? "Whisper et FFmpeg sont détectés : le Studio Audio est disponible."
-                          : "Whisper et FFmpeg ne sont pas détectés (optionnels). Lectio fonctionne normalement pour le chat PDF, les fiches et les quiz."}
+                          : "Optionnel. Whisper sert à la dictée, FFmpeg à l’audio. Sans eux, le chat PDF, les fiches et les quiz restent utilisables."}
                       </p>
+                      {!capabilities.audioStudioAvailable && (
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            className={secondaryButton}
+                            onClick={() => void openExternalGuide(WHISPER_GUIDE_URL)}
+                          >
+                            Guide d’installation
+                          </button>
+                          <button type="button" className={secondaryButton} onClick={onRecheckCapabilities}>
+                            Revérifier
+                          </button>
+                        </div>
+                      )}
                     </div>
-                    <Tag>{capabilities.audioStudioAvailable ? "Détecté" : "Bientôt disponible"}</Tag>
+                    <Tag>{capabilities.audioStudioAvailable ? "Détecté" : "Indisponible"}</Tag>
                   </div>
 
                   <div className="py-5 soft-divider-b flex items-start justify-between gap-8">
@@ -1530,7 +1594,6 @@ function NotebooksScreen({
   setFilter,
   setLayout,
   openSettings,
-  onReplayWelcome,
   onNewNotebook,
   onRenameDoc,
   onSetDocIcon,
@@ -1544,7 +1607,6 @@ function NotebooksScreen({
   setFilter: (value: string) => void;
   setLayout: (value: Layout) => void;
   openSettings: () => void;
-  onReplayWelcome: () => void;
   onNewNotebook: () => void;
   onRenameDoc: (id: number, title: string) => void;
   onSetDocIcon: (id: number, icon: string) => void;
@@ -1635,15 +1697,6 @@ function NotebooksScreen({
         </div>
 
         <div className="flex items-center gap-gutter-md">
-          {/* Bouton temporaire de dev - à retirer à la fin */}
-          <button
-            type="button"
-            onClick={onReplayWelcome}
-            className="px-3 py-1.5 rounded-sm text-label-sm text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change"
-          >
-            Revoir 1ʳᵉ page
-          </button>
-
           <div className="w-72 flex items-center gap-gutter-sm px-3.5 py-2 rounded-sm soft-field bg-light-surface-container-lowest focus-within:border-light-primary transition-colors duration-state-change ease-state-change">
             <span className="material-symbols-outlined text-body-md text-light-on-surface-variant shrink-0" aria-hidden="true">search</span>
             <input
@@ -2168,6 +2221,12 @@ function WorkspaceScreen({
   const [selectedIds, setSelectedIds] = useState<number[]>(() =>
     activeDoc ? [activeDoc.id] : documents.map((d) => d.id)
   );
+  const [sourceQuery, setSourceQuery] = useState("");
+  const visibleSources = useMemo(() => {
+    const q = sourceQuery.trim().toLowerCase();
+    if (!q) return documents;
+    return documents.filter((doc) => doc.title.toLowerCase().includes(q));
+  }, [documents, sourceQuery]);
 
   useEffect(() => {
     if (activeDoc) {
@@ -3052,15 +3111,25 @@ function WorkspaceScreen({
 
               
 
-              <div className="px-gutter-md pt-gutter-md pb-gutter-xs flex items-center justify-between">
-                <button type="button" aria-label="Filtrer les sources" className="inline-flex items-center justify-center w-8 h-8 rounded-sm text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change">
-                  <span className="material-symbols-outlined text-body-md" aria-hidden="true">sort</span>
-                </button>
-                <label className="inline-flex items-center gap-gutter-sm cursor-pointer select-none">
+              <div className="px-gutter-sm pt-gutter-md pb-gutter-xs flex flex-col gap-gutter-sm">
+                <div className="flex items-center gap-gutter-sm px-2.5 py-1.5 rounded-sm soft-field bg-light-surface-container-lowest">
+                  <span className="material-symbols-outlined text-body-md text-light-on-surface-variant shrink-0" aria-hidden="true">
+                    search
+                  </span>
+                  <input
+                    type="search"
+                    aria-label="Rechercher des sources"
+                    placeholder="Rechercher des sources"
+                    value={sourceQuery}
+                    onChange={(e) => setSourceQuery(e.target.value)}
+                    className="flex-1 min-w-0 border-0 bg-transparent p-0 font-body text-body-sm text-light-on-surface placeholder:text-light-on-surface-variant focus:ring-0 focus:outline-none"
+                  />
+                </div>
+                <label className="inline-flex items-center justify-end gap-gutter-sm cursor-pointer select-none px-gutter-xs">
                   <span className="font-label text-label-sm text-light-on-surface">Tout sélectionner</span>
                   <input
                     type="checkbox"
-                    checked={documents.length === 0 || selectedIds.length === documents.length}
+                    checked={documents.length > 0 && selectedIds.length === documents.length}
                     onChange={() =>
                       setSelectedIds(selectedIds.length === documents.length ? [] : documents.map((d) => d.id))
                     }
@@ -3070,8 +3139,16 @@ function WorkspaceScreen({
               </div>
 
               <ul className="px-gutter-sm py-gutter-xs flex flex-col gap-0.5 max-h-48 overflow-y-auto workspace-scroll" aria-label="Liste des sources importées">
-                {documents.length > 0 ? (
-                  documents.map((doc) => (
+                {documents.length === 0 ? (
+                  <li className="px-gutter-sm py-2 font-body text-body-sm text-light-on-surface-variant">
+                    Aucune source importée. Utilisez « Ajouter des sources ».
+                  </li>
+                ) : visibleSources.length === 0 ? (
+                  <li className="px-gutter-sm py-2 font-body text-body-sm text-light-on-surface-variant">
+                    Aucune source ne correspond à « {sourceQuery.trim()} ».
+                  </li>
+                ) : (
+                  visibleSources.map((doc) => (
                     <li key={doc.id}>
                       <label className="flex items-center justify-between gap-gutter-sm px-gutter-sm py-2 rounded-sm hover:bg-light-surface-container cursor-pointer transition-colors duration-state-change ease-state-change">
                         <span className="flex items-center gap-gutter-sm min-w-0">
@@ -3091,36 +3168,6 @@ function WorkspaceScreen({
                       </label>
                     </li>
                   ))
-                ) : (
-                  <>
-                    <li>
-                      <label className="flex items-center justify-between gap-gutter-sm px-gutter-sm py-2 rounded-sm hover:bg-light-surface-container cursor-pointer">
-                        <span className="flex items-center gap-gutter-sm min-w-0">
-                          <span className="material-symbols-outlined text-body-lg text-light-on-surface shrink-0">picture_as_pdf</span>
-                          <span className="font-body text-body-md text-light-on-surface truncate">Structures_Arbres_Graphes.pdf</span>
-                        </span>
-                        <input type="checkbox" defaultChecked className="w-4 h-4 rounded-sm border-light-outline text-light-primary focus:ring-light-primary shrink-0" />
-                      </label>
-                    </li>
-                    <li>
-                      <label className="flex items-center justify-between gap-gutter-sm px-gutter-sm py-2 rounded-sm hover:bg-light-surface-container cursor-pointer">
-                        <span className="flex items-center gap-gutter-sm min-w-0">
-                          <span className="material-symbols-outlined text-body-lg text-light-on-surface shrink-0">picture_as_pdf</span>
-                          <span className="font-body text-body-md text-light-on-surface truncate">Cours_Algorithmique_L2.pdf</span>
-                        </span>
-                        <input type="checkbox" defaultChecked className="w-4 h-4 rounded-sm border-light-outline text-light-primary focus:ring-light-primary shrink-0" />
-                      </label>
-                    </li>
-                    <li>
-                      <label className="flex items-center justify-between gap-gutter-sm px-gutter-sm py-2 rounded-sm hover:bg-light-surface-container cursor-pointer">
-                        <span className="flex items-center gap-gutter-sm min-w-0">
-                          <span className="material-symbols-outlined text-body-lg text-light-on-surface shrink-0">slideshow</span>
-                          <span className="font-body text-body-md text-light-on-surface truncate">soutenance_cours.pptx</span>
-                        </span>
-                        <input type="checkbox" defaultChecked className="w-4 h-4 rounded-sm border-light-outline text-light-primary focus:ring-light-primary shrink-0" />
-                      </label>
-                    </li>
-                  </>
                 )}
               </ul>
               </div>
