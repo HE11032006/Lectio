@@ -188,8 +188,8 @@ impl LocalLlmClient {
     #[must_use]
     pub fn new(config: LocalLlmConfig) -> Self {
         let agent = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(2))
-            .timeout_read(Duration::from_secs(60))
+            .timeout_connect(Duration::from_secs(5))
+            .timeout_read(Duration::from_secs(300))
             .build();
         Self { config, agent }
     }
@@ -371,28 +371,31 @@ Si les extraits ne permettent pas de répondre avec certitude, dis-le clairement
     where
         F: FnMut(&str) -> bool,
     {
-        if hits.is_empty() {
-            let msg = "Aucun passage pertinent n'a été trouvé dans ce document pour répondre à cette question.";
-            on_token(msg);
-            return Ok(msg.to_owned());
-        }
-
-        let mut context = String::new();
-        for (idx, hit) in hits.iter().enumerate() {
-            context.push_str(&format!(
-                "[{}] [Page {}]\n{}\n\n",
-                idx + 1,
-                hit.page_no.get(),
-                hit.text
-            ));
-        }
-
-        let system_prompt = "Tu es Lectio, un assistant local de révision strictement fondé sur les sources fournies. \
-Réponds en français de manière claire et précise, uniquement à partir des extraits ci-dessous. \
-Cite les passages uniquement sous la forme [1], [2], … correspondant à la numérotation des extraits. \
-Si les extraits ne permettent pas de répondre avec certitude, dis-le clairement sans rien inventer.";
-
-        let user_prompt = format!("Extraits du document :\n\n{context}Question : {question}");
+        let (system_prompt, user_prompt) = if hits.is_empty() {
+            (
+                "Tu es Lectio, un assistant local de révision chaleureux et précis. \
+Réponds en français. Si l'utilisateur te salue ou pose une question générale, réponds naturellement et propose-lui de l'aider sur ses documents. \
+Si la question porte sur un fait précis absent des extraits, dis-le clairement sans rien inventer.",
+                question.to_owned(),
+            )
+        } else {
+            let mut context = String::new();
+            for (idx, hit) in hits.iter().enumerate() {
+                context.push_str(&format!(
+                    "[{}] [Page {}]\n{}\n\n",
+                    idx + 1,
+                    hit.page_no.get(),
+                    hit.text
+                ));
+            }
+            (
+                "Tu es Lectio, un assistant local de révision fondé sur les sources fournies. \
+Réponds en français de manière claire et précise. Si l'utilisateur te salue ou demande un aperçu général, réponds naturellement en t'appuyant sur les extraits disponibles. \
+Cite les passages utilisés sous la forme [1], [2], … correspondant à la numérotation des extraits. \
+Si une information demandée n'est pas dans les extraits, dis-le clairement sans rien inventer.",
+                format!("Extraits du document :\n\n{context}Question : {question}"),
+            )
+        };
         let url = format!("{}/api/chat", self.config.base_url.trim_end_matches('/'));
 
         let mut messages = vec![ChatMessage {
