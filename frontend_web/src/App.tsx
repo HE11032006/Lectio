@@ -365,7 +365,7 @@ function AssistantMessage({
             segments={[{ text: msg.content }]}
             count={msg.content.split(" ").length}
             streaming={true}
-            className="min-h-0 max-w-none font-body text-body-lg text-light-on-surface"
+            className="min-h-0 max-w-none font-body text-body-lg text-light-on-surface whitespace-pre-wrap"
           />
         ) : (
           <p className="font-body text-body-lg text-light-on-surface text-pretty whitespace-pre-wrap">
@@ -748,6 +748,7 @@ function App() {
         const chatModels = models.filter((model) => !isEmbeddingModel(model)).map((model) => model.name);
         if (chatModels.length > 0) {
           setAvailableModels(chatModels);
+          setChatModel((prev) => (chatModels.includes(prev) ? prev : chatModels[0]));
         }
       })
       .catch(() => undefined);
@@ -2354,7 +2355,9 @@ function WorkspaceScreen({
         console.error(err);
         setStreamError({
           title: "Envoi impossible",
-          detail: "La question n’a pas pu être transmise au moteur local.",
+          detail: typeof err === "string" && err.trim()
+            ? err
+            : "La question n’a pas pu être transmise au moteur local.",
         });
         setIsRetrying(false);
         liveRunStore.setPair(null);
