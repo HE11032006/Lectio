@@ -922,8 +922,6 @@ function App() {
           onModelChange={updateChatModel}
           audioStudioAvailable={capabilities.audioStudioAvailable}
           onImportPdf={() => void handleImportPdf()}
-          theme={theme}
-          onToggleTheme={() => updateTheme(theme === "light" ? "dark" : "light")}
           goHome={() => {
             refreshDocuments();
             setView("library");
@@ -2035,8 +2033,6 @@ function WorkspaceScreen({
   onModelChange,
   audioStudioAvailable: _audioStudioAvailable,
   onImportPdf,
-  theme,
-  onToggleTheme,
   goHome,
   openSettings,
 }: {
@@ -2051,8 +2047,6 @@ function WorkspaceScreen({
   onModelChange: (model: string) => void;
   audioStudioAvailable: boolean;
   onImportPdf: () => void;
-  theme: "light" | "dark";
-  onToggleTheme: () => void;
   goHome: () => void;
   openSettings: (tab?: SettingsTabKey) => void;
 }) {
@@ -2898,17 +2892,6 @@ function WorkspaceScreen({
         </div>
 
         <div className="flex items-center gap-gutter-xs">
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            aria-label={theme === "light" ? "Passer en thème sombre" : "Passer en thème clair"}
-            title={theme === "light" ? "Thème sombre" : "Thème clair"}
-            className="inline-flex items-center justify-center w-9 h-9 rounded-sm text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change ease-state-change"
-          >
-            <span className="material-symbols-outlined text-body-md" aria-hidden="true">
-              {theme === "light" ? "dark_mode" : "light_mode"}
-            </span>
-          </button>
           <button
             type="button"
             aria-label="Mises à jour locales"

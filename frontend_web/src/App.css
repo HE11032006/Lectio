@@ -31,7 +31,7 @@
 
 html.dark .shader-fallback-sage,
 html.dark .shader-fallback-sage-subtle {
-  background-color: #111916;
+  background-color: #141716;
   background-image: none;
 }
 
@@ -74,9 +74,9 @@ html.dark .paper-wash {
 }
 
 html.dark .setup-panel {
-  background-color: #1C2823;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  box-shadow: 0 20px 44px -24px rgba(0, 0, 0, 0.65);
+  background-color: var(--c-surface-lowest, #222926);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 20px 44px -24px rgba(0, 0, 0, 0.6);
 }
 
 .soft-divider-b {
@@ -113,9 +113,9 @@ html.dark .soft-field {
 }
 
 html.dark .soft-menu {
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background-color: #22312B;
-  box-shadow: 0 16px 34px -18px rgba(0, 0, 0, 0.6);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background-color: var(--c-surface-container, #29312E);
+  box-shadow: 0 16px 34px -18px rgba(0, 0, 0, 0.55);
 }
 
 .notebook-card {
@@ -186,8 +186,8 @@ html.dark .soft-menu {
 }
 
 html.dark .soft-card {
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background-color: #22312B;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background-color: var(--c-surface-container, #29312E);
   box-shadow: none;
 }
 

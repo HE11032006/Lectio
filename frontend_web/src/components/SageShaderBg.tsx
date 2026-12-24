@@ -41,18 +41,8 @@ export function SageShaderBg({ animated = false }: { animated?: boolean }) {
     const isDark = () => document.documentElement.classList.contains("dark");
     const getPalette = () =>
       isDark()
-        ? {
-            base: "#111916",
-            c1: "#16221E",
-            c2: "#1A2924",
-            c3: "#1E302A",
-          }
-        : {
-            base: "#F6F7F4",
-            c1: "#CBD5C0",
-            c2: "#A7BEB3",
-            c3: "#8FA99F",
-          };
+        ? { base: "#141716", c1: "#181C1A", c2: "#1C211F", c3: "#202623" }
+        : { base: "#F6F7F4", c1: "#CBD5C0", c2: "#A7BEB3", c3: "#8FA99F" };
 
     const initialPalette = getPalette();
     const uniforms = {
