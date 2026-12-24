@@ -3,12 +3,16 @@
 use std::{env, path::PathBuf};
 
 use anyhow::{bail, Result};
-use core_rag::{ingest_pdf, PdfiumBackend, Store};
+use core_rag::{
+    ingest_pdf, LocalLlmClient, LocalLlmConfig, PdfiumBackend, Store, TesseractOcr,
+};
 
 fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     let Some(cmd) = args.next() else {
-        println!("Usage: textocr-cli <db_path> <list|import|search> [arg]");
+        println!(
+            "Usage: textocr-cli <db_path> <list|import|search|settings|reset-onboarding|models|capabilities> [arg]"
+        );
         return Ok(());
     };
 
@@ -47,6 +51,58 @@ fn main() -> Result<()> {
             for hit in store.search_bm25(&[], &query, 5)? {
                 println!("[Doc {} · Page {}] {}", hit.document_id.get(), hit.page_no.get(), hit.text);
             }
+        }
+        "settings" => {
+            let settings = store.get_settings()?;
+            if settings.is_empty() {
+                println!("(aucun réglage enregistré)");
+            } else {
+                let mut pairs: Vec<_> = settings.into_iter().collect();
+                pairs.sort_by(|a, b| a.0.cmp(&b.0));
+                for (key, value) in pairs {
+                    println!("{key} = {value}");
+                }
+            }
+        }
+        "reset-onboarding" => {
+            store.delete_setting("onboarding_completed")?;
+            println!("onboarding_completed supprimé : la 1re configuration s'affichera au prochain lancement.");
+        }
+        "models" => {
+            let settings = store.get_settings()?;
+            let mut config = LocalLlmConfig::default();
+            if let Some(url) = settings.get("ollama_base_url").map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                config.base_url = url.to_owned();
+            }
+            println!("Ollama URL: {}", config.base_url);
+            let models = LocalLlmClient::new(config).list_local_models()?;
+            if models.is_empty() {
+                println!("(aucun modèle détecté)");
+            } else {
+                for model in models {
+                    let size_mb = model.size / (1024 * 1024);
+                    let caps = if model.capabilities.is_empty() {
+                        "inconnues".to_owned()
+                    } else {
+                        model.capabilities.join(", ")
+                    };
+                    println!("- {} ({size_mb} Mo) [capacités: {caps}]", model.name);
+                }
+            }
+        }
+        "capabilities" => {
+            let ocr_ok = TesseractOcr::is_available();
+            let whisper_ok = std::process::Command::new("whisper")
+                .arg("--help")
+                .output()
+                .is_ok_and(|o| o.status.success());
+            let ffmpeg_ok = std::process::Command::new("ffmpeg")
+                .arg("-version")
+                .output()
+                .is_ok_and(|o| o.status.success());
+            println!("OCR (tesseract): {}", if ocr_ok { "disponible" } else { "absent" });
+            println!("Whisper: {}", if whisper_ok { "disponible" } else { "absent" });
+            println!("FFmpeg: {}", if ffmpeg_ok { "disponible" } else { "absent" });
         }
         other => bail!("unknown command: {other}"),
     }

@@ -1401,6 +1401,17 @@ impl Store {
         Ok(())
     }
 
+    /// Removes a single application setting from SQLite.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Database`] if deleting fails.
+    pub fn delete_setting(&self, key: &str) -> Result<(), CoreError> {
+        self.conn
+            .execute("DELETE FROM settings WHERE key = ?1", params![key])?;
+        Ok(())
+    }
+
     /// Finds a document by its deduplication key within a workspace.
     ///
     /// # Errors
