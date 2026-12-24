@@ -16,8 +16,8 @@ use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use core_rag::{
     discover_onnx_embedders, ingest_pdf_in_workspace_cancellable, rerank_hits, CitationRecord,
     DocumentId, FolderRecord, LocalLlmClient, LocalLlmConfig, LocalModelInfo, MessageRecord,
-    MessageRole, NoteKind, NoteRecord, OnnxEmbedder, PageNumber, PdfiumBackend, SearchHit,
-    SessionId, SessionRecord, Store, StudioKind, TesseractOcr,
+    MessageRole, NoteKind, NoteRecord, OnnxEmbedder, PageNumber, PdfBackend, PdfiumBackend,
+    SearchHit, SessionId, SessionRecord, Store, StudioKind, TesseractOcr,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -159,7 +159,7 @@ impl From<NoteRecord> for NoteDto {
     }
 }
 
-fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
+fn app_home(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app
         .path()
         .app_local_data_dir()
@@ -169,8 +169,38 @@ fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+fn library_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let pointer = app_home(app)?.join("library_dir.txt");
+    if let Ok(raw) = fs::read_to_string(&pointer) {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            let dir = PathBuf::from(trimmed);
+            fs::create_dir_all(&dir).map_err(|error| {
+                format!("impossible de créer le dossier bibliothèque : {error}")
+            })?;
+            return Ok(dir);
+        }
+    }
+    app_home(app)
+}
+
+fn write_library_dir_pointer(app: &AppHandle, dir: &Path) -> Result<(), String> {
+    fs::create_dir_all(dir)
+        .map_err(|error| format!("impossible de créer le dossier bibliothèque : {error}"))?;
+    fs::write(app_home(app)?.join("library_dir.txt"), dir.to_string_lossy().as_bytes())
+        .map_err(|error| format!("impossible d'enregistrer l'emplacement : {error}"))
+}
+
 fn database_path(app: &AppHandle) -> Result<PathBuf, String> {
-    Ok(data_dir(app)?.join("textocr.db"))
+    Ok(library_dir(app)?.join("textocr.db"))
+}
+
+fn page_cache_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(library_dir(app)?.join("page_cache"))
+}
+
+fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    library_dir(app)
 }
 
 fn apply_llm_settings(config: &mut LocalLlmConfig, settings: &HashMap<String, String>) {
@@ -221,6 +251,46 @@ fn begin_import_cancel() -> Arc<AtomicBool> {
         *guard = Arc::clone(&flag);
     }
     flag
+}
+
+fn embed_query_vector(
+    config: &LocalLlmConfig,
+    models_dir: &Path,
+    query: &str,
+) -> Result<Vec<f32>, String> {
+    if config.embed_model.starts_with("onnx:") {
+        let folder = config.embed_model.trim_start_matches("onnx:");
+        OnnxEmbedder::open(&models_dir.join(folder))
+            .map_err(|error| error.to_string())?
+            .embed_query(query)
+            .map_err(|error| error.to_string())
+    } else {
+        LocalLlmClient::new(config.clone())
+            .embed_query(query)
+            .map_err(|error| error.to_string())
+    }
+}
+
+fn retrieve_passages(
+    app: &AppHandle,
+    store: &Store,
+    doc_ids: &[DocumentId],
+    query: &str,
+    limit: usize,
+) -> Vec<SearchHit> {
+    let limit = limit.max(1);
+    let models_dir = models_dir_from(app, store);
+    let config = llm_config_from_store(store, None);
+    if let Ok(vector) = embed_query_vector(&config, &models_dir, query) {
+        if !vector.is_empty() {
+            if let Ok(hits) = store.search_hybrid(doc_ids, query, &vector, limit) {
+                if !hits.is_empty() {
+                    return hits;
+                }
+            }
+        }
+    }
+    store.search_bm25(doc_ids, query, limit).unwrap_or_default()
 }
 
 fn llm_config_from_store(store: &Store, chat_override: Option<String>) -> LocalLlmConfig {
@@ -553,7 +623,20 @@ fn set_document_folder(
         .map_err(|error| error.to_string())
 }
 
-/// Searches passages across one or more documents using BM25.
+/// Nests a folder under another (`None` = workspace root).
+#[tauri::command]
+fn set_folder_parent(
+    app: AppHandle,
+    folder_id: i64,
+    parent_id: Option<i64>,
+) -> Result<(), String> {
+    let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
+    store
+        .set_folder_parent(folder_id, parent_id)
+        .map_err(|error| error.to_string())
+}
+
+/// Searches passages with hybrid BM25 + embeddings, falling back to BM25 alone.
 #[tauri::command]
 fn search_document(
     app: AppHandle,
@@ -563,9 +646,7 @@ fn search_document(
 ) -> Result<Vec<SearchHitDto>, String> {
     let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
     let ids: Vec<DocumentId> = document_ids.into_iter().map(DocumentId::new).collect();
-    let hits = store
-        .search_bm25(&ids, &query, limit.unwrap_or(5))
-        .map_err(|error| error.to_string())?;
+    let hits = retrieve_passages(&app, &store, &ids, &query, limit.unwrap_or(5));
     Ok(hits.into_iter().map(SearchHitDto::from).collect())
 }
 
@@ -988,7 +1069,8 @@ async fn run_chat_stream(
                                 text: format!("Recherche dans les sources : {query}\n"),
                             },
                         );
-                        if let Ok(candidates) = store.search_bm25(&doc_ids, query, 24) {
+                        let candidates = retrieve_passages(&app_for_stream, &store, &doc_ids, query, 24);
+                        if !candidates.is_empty() {
                             batch = rerank_hits(query, candidates, top_k);
                         }
                         // Évite un 2e aller-retour LLM si BM25 ne trouve rien : on lit directement le début.
@@ -1305,10 +1387,19 @@ fn render_document_page(
         .map_err(|error| error.to_string())?
         .ok_or_else(|| "document introuvable".to_owned())?;
     let page = PageNumber::new(page_no).map_err(|error| error.to_string())?;
+    let width = width.unwrap_or(900);
+    let cache_dir = page_cache_dir(&app)?;
+    let cache_file = cache_dir.join(format!("{document_id}_{page_no}_{width}.png"));
+    if let Ok(png) = fs::read(&cache_file) {
+        return Ok(format!("data:image/png;base64,{}", BASE64_STANDARD.encode(png)));
+    }
     let backend = PdfiumBackend::new();
     let png = backend
-        .render_page(&PathBuf::from(doc.managed_path), page, width.unwrap_or(900))
+        .render_page(&PathBuf::from(doc.managed_path), page, width)
         .map_err(|error| error.to_string())?;
+    if fs::create_dir_all(&cache_dir).is_ok() {
+        let _ = fs::write(&cache_file, &png);
+    }
 
     Ok(format!("data:image/png;base64,{}", BASE64_STANDARD.encode(png)))
 }
@@ -2618,11 +2709,29 @@ async fn list_local_models(app: AppHandle) -> Result<Vec<LocalModelInfo>, String
 #[tauri::command]
 async fn pull_local_model(app: AppHandle, model: String) -> Result<(), String> {
     let db_path = database_path(&app)?;
+    let emitter = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let store = Store::open(&db_path).map_err(|error| error.to_string())?;
         let config = llm_config_from_store(&store, None);
+        let label = model.clone();
         LocalLlmClient::new(config)
-            .pull_local_model(&model)
+            .pull_local_model_progress(&model, |completed, total, status| {
+                let percent = if total > 0 {
+                    ((completed as f64 / total as f64) * 100.0).clamp(0.0, 100.0)
+                } else {
+                    0.0
+                };
+                let _ = emitter.emit(
+                    "pull-progress",
+                    serde_json::json!({
+                        "model": label,
+                        "status": status,
+                        "completed": completed,
+                        "total": total,
+                        "percent": percent,
+                    }),
+                );
+            })
             .map_err(|error| error.to_string())
     })
     .await
@@ -2739,11 +2848,88 @@ fn get_app_settings(app: AppHandle) -> Result<HashMap<String, String>, String> {
 /// Saves a batch of key-value settings into SQLite.
 #[tauri::command]
 fn save_app_settings(app: AppHandle, settings: HashMap<String, String>) -> Result<(), String> {
+    if let Some(path) = settings.get("library_dir").map(|value| value.trim()).filter(|value| !value.is_empty()) {
+        write_library_dir_pointer(&app, Path::new(path))?;
+    }
     let store = Store::open(&database_path(&app)?).map_err(|error| error.to_string())?;
     for (k, v) in settings {
         store.set_setting(&k, &v).map_err(|error| error.to_string())?;
     }
     Ok(())
+}
+
+/// Writes the library location pointer used on next launch.
+#[tauri::command]
+fn set_library_dir(app: AppHandle, path: String) -> Result<String, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("dossier bibliothèque vide".to_owned());
+    }
+    let dir = PathBuf::from(trimmed);
+    write_library_dir_pointer(&app, &dir)?;
+    let store = Store::open(dir.join("textocr.db")).map_err(|error| error.to_string())?;
+    store
+        .set_setting("library_dir", &dir.to_string_lossy())
+        .map_err(|error| error.to_string())?;
+    Ok(dir.to_string_lossy().into_owned())
+}
+
+/// Opens the library folder in the system file manager.
+#[tauri::command]
+fn open_library_dir(app: AppHandle) -> Result<String, String> {
+    let dir = library_dir(&app)?;
+    open_path_in_explorer(&dir)?;
+    Ok(dir.to_string_lossy().into_owned())
+}
+
+fn open_path_in_explorer(path: &Path) -> Result<(), String> {
+    let result = if cfg!(target_os = "windows") {
+        Command::new("explorer").arg(path).spawn()
+    } else if cfg!(target_os = "macos") {
+        Command::new("open").arg(path).spawn()
+    } else {
+        Command::new("xdg-open").arg(path).spawn()
+    };
+    result.map(|_| ()).map_err(|error| format!("impossible d'ouvrir le dossier : {error}"))
+}
+
+/// Deletes rendered page previews (`page_cache`).
+#[tauri::command]
+fn clear_page_cache(app: AppHandle) -> Result<u64, String> {
+    let dir = page_cache_dir(&app)?;
+    let bytes = dir_size_bytes(&dir);
+    if dir.exists() {
+        fs::remove_dir_all(&dir).map_err(|error| format!("impossible de vider le cache : {error}"))?;
+    }
+    Ok(bytes)
+}
+
+/// Writes an anonymized diagnostic JSON next to the library (no PDF text).
+#[tauri::command]
+fn export_diagnostics(app: AppHandle) -> Result<String, String> {
+    let dir = library_dir(&app)?;
+    let store = Store::open(dir.join("textocr.db")).map_err(|error| error.to_string())?;
+    let settings = store.get_settings().map_err(|error| error.to_string())?;
+    let docs = store.documents().map_err(|error| error.to_string())?;
+    let payload = serde_json::json!({
+        "app": "lectio",
+        "version": app.package_info().version.to_string(),
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "ocrAvailable": TesseractOcr::is_available(),
+        "whisperAvailable": whisper_available(),
+        "documentCount": docs.len(),
+        "chatModel": settings.get("chat_model"),
+        "embedModel": settings.get("embed_model"),
+        "onnxBundleCount": discover_onnx_embedders(&models_dir_from(&app, &store)).len(),
+        "note": "aucun texte de PDF, aucun chemin source",
+    });
+    let path = dir.join("lectio-diagnostic.json");
+    let bytes = serde_json::to_vec_pretty(&payload)
+        .map_err(|error| format!("diagnostic illisible : {error}"))?;
+    fs::write(&path, bytes)
+        .map_err(|error| format!("impossible d'écrire le diagnostic : {error}"))?;
+    Ok(path.to_string_lossy().into_owned())
 }
 
 /// Storage statistics for the local library directory.
@@ -2837,6 +3023,7 @@ pub fn run() {
             rename_folder,
             delete_folder,
             set_document_folder,
+            set_folder_parent,
             import_pdf,
             cancel_import,
             set_document_icon,
@@ -2876,6 +3063,10 @@ pub fn run() {
             reindex_all_documents_vectors,
             get_app_settings,
             save_app_settings,
+            set_library_dir,
+            open_library_dir,
+            clear_page_cache,
+            export_diagnostics,
             get_storage_stats
         ])
         .run(tauri::generate_context!())
