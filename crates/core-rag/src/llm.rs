@@ -782,6 +782,8 @@ Règles :\n\
                     },
                 ],
                 stream: false,
+                keep_alive: "30m",
+                options: OllamaOptions { num_ctx: 4096 },
             })
             .map_err(|err| CoreError::Llm(format!("modèle local indisponible : {err}")))?
             .into_json()
