@@ -251,6 +251,100 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
     .faq-icon {
       transition: transform 0.35s ease;
     }
+    .hero-showcase {
+      display: grid;
+      grid-template-columns: 196px minmax(0, 1fr);
+      gap: 14px;
+      align-items: stretch;
+      width: 100%;
+    }
+    .hero-rail {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 10px 8px;
+      border-radius: 18px;
+      background: rgba(10, 11, 15, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      box-shadow: 0 18px 40px -24px rgba(0, 0, 0, 0.7);
+    }
+    .hero-rail-tab {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      padding: 8px 8px;
+      border: 0;
+      border-radius: 10px;
+      background: transparent;
+      color: rgba(242, 237, 226, 0.62);
+      text-align: left;
+      cursor: pointer;
+      transition: background-color 0.18s ease, color 0.18s ease;
+    }
+    .hero-rail-tab:hover {
+      background: rgba(255, 255, 255, 0.05);
+      color: #F2EDE2;
+    }
+    .hero-rail-tab[aria-pressed="true"] {
+      background: rgba(242, 237, 226, 0.12);
+      color: #F2EDE2;
+    }
+    .hero-rail-icon {
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      background: rgba(125, 155, 130, 0.22);
+      color: #F2EDE2;
+    }
+    .hero-rail-tab[aria-pressed="true"] .hero-rail-icon {
+      background: #7D9B82;
+      color: #0A0B0F;
+    }
+    .hero-stage {
+      position: relative;
+      min-height: 420px;
+      border-radius: 18px;
+      overflow: hidden;
+      background:
+        radial-gradient(ellipse 80% 70% at 50% 40%, #2E4032 0%, #14151C 62%, #0A0B0F 100%);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      box-shadow: 0 28px 70px -18px rgba(0, 0, 0, 0.85);
+    }
+    .hero-stage video {
+      display: block;
+      width: 100%;
+      height: 100%;
+      min-height: 420px;
+      object-fit: cover;
+      background: transparent;
+    }
+    .hero-stage video:not([src]) {
+      opacity: 0;
+    }
+    @media (max-width: 1023px) {
+      .hero-showcase {
+        grid-template-columns: 1fr;
+      }
+      .hero-rail {
+        flex-direction: row;
+        overflow-x: auto;
+        padding: 8px;
+      }
+      .hero-rail-tab {
+        width: auto;
+        flex-shrink: 0;
+        white-space: nowrap;
+      }
+      .hero-stage,
+      .hero-stage video {
+        min-height: 280px;
+      }
+    }
     .chip-row {
       display: flex;
       flex-wrap: wrap;
@@ -360,209 +454,40 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
             
           </div>
 
-          <!-- Video-Inspired Hero Showcase: Left Tab Rail + Right 3-Column Desktop Window -->
-          <div class="w-full mt-gutter-lg grid grid-cols-1 lg:grid-cols-12 gap-gutter-md lg:gap-0 items-start text-left rise rise-5">
-
-            <!-- Left Column: Preview Tab Rail (detached with slight offset & overlap) -->
-            <aside class="lg:col-span-3 lg:pt-gutter-md lg:-mr-2 relative z-10 flex flex-col gap-gutter-sm" aria-label="Onglets de prévisualisation Lectio">
-              <!-- Compact Engine Switcher Pill -->
-              <div class="inline-flex items-center justify-between gap-gutter-sm rounded-full bg-dark-surface-container-low border border-card-border px-gutter-md py-gutter-xs shadow-xl lg:mr-gutter-md">
-                <div class="flex items-center gap-gutter-xs">
-                  <span class="w-2 h-2 rounded-full bg-accent"></span>
-                  <span class="font-label text-label-sm text-dark-on-surface">Lectio 1.0</span>
-                </div>
-                <span class="font-code text-label-sm text-dark-on-surface-variant">core-rag</span>
-              </div>
-
-              <!-- 5 Preview Tabs -->
-              <div id="hero-tab-rail" class="flex lg:flex-col gap-gutter-xs overflow-x-auto lg:overflow-visible pb-1 lg:pb-0 lg:pr-gutter-md">
-                <button type="button" data-hero-tab="bibliotheque" aria-pressed="true" class="hero-rail-tab shrink-0 flex items-center gap-gutter-sm px-gutter-sm py-2.5 rounded-md bg-dark-surface-container-high border border-accent/60 text-dark-on-surface shadow-lg transition-all duration-state-change text-left">
-                  <span class="hero-tab-icon w-7 h-7 rounded-sm bg-accent text-light-on-background flex items-center justify-center shrink-0">
-                    <span class="material-symbols-outlined text-[16px]" aria-hidden="true">folder_open</span>
-                  </span>
-                  <span class="font-label text-label-md border-b-2 border-accent pb-0.5">Bibliothèque &amp; BLAKE3</span>
-                </button>
-
-                <button type="button" data-hero-tab="rrf" aria-pressed="false" class="hero-rail-tab shrink-0 flex items-center gap-gutter-sm px-gutter-sm py-2.5 rounded-md bg-dark-surface-container-low/95 border border-card-border text-dark-on-surface-variant hover:text-dark-on-surface hover:bg-dark-surface-container transition-all duration-state-change text-left">
-                  <span class="hero-tab-icon w-7 h-7 rounded-sm bg-dark-surface-container text-dark-on-surface-variant flex items-center justify-center shrink-0">
-                    <span class="material-symbols-outlined text-[16px]" aria-hidden="true">manage_search</span>
-                  </span>
-                  <span class="font-label text-label-md">Recherche RRF</span>
-                </button>
-
-                <button type="button" data-hero-tab="citations" aria-pressed="false" class="hero-rail-tab shrink-0 flex items-center gap-gutter-sm px-gutter-sm py-2.5 rounded-md bg-dark-surface-container-low/95 border border-card-border text-dark-on-surface-variant hover:text-dark-on-surface hover:bg-dark-surface-container transition-all duration-state-change text-left">
-                  <span class="hero-tab-icon w-7 h-7 rounded-sm bg-dark-surface-container text-dark-on-surface-variant flex items-center justify-center shrink-0">
-                    <span class="material-symbols-outlined text-[16px]" aria-hidden="true">find_in_page</span>
-                  </span>
-                  <span class="font-label text-label-md">Citations PDF</span>
-                </button>
-
-                <button type="button" data-hero-tab="studio" aria-pressed="false" class="hero-rail-tab shrink-0 flex items-center gap-gutter-sm px-gutter-sm py-2.5 rounded-md bg-dark-surface-container-low/95 border border-card-border text-dark-on-surface-variant hover:text-dark-on-surface hover:bg-dark-surface-container transition-all duration-state-change text-left">
-                  <span class="hero-tab-icon w-7 h-7 rounded-sm bg-dark-surface-container text-dark-on-surface-variant flex items-center justify-center shrink-0">
-                    <span class="material-symbols-outlined text-[16px]" aria-hidden="true">auto_stories</span>
-                  </span>
-                  <span class="font-label text-label-md">Studio (.docx/.wav)</span>
-                </button>
-
-                <button type="button" data-hero-tab="ollama" aria-pressed="false" class="hero-rail-tab shrink-0 flex items-center gap-gutter-sm px-gutter-sm py-2.5 rounded-md bg-dark-surface-container-low/95 border border-card-border text-dark-on-surface-variant hover:text-dark-on-surface hover:bg-dark-surface-container transition-all duration-state-change text-left">
-                  <span class="hero-tab-icon w-7 h-7 rounded-sm bg-dark-surface-container text-dark-on-surface-variant flex items-center justify-center shrink-0">
-                    <span class="material-symbols-outlined text-[16px]" aria-hidden="true">memory</span>
-                  </span>
-                  <span class="font-label text-label-md">Ollama &amp; OCR</span>
-                </button>
-              </div>
+          <!-- Showcase: thin job rail + matching Lectio clip. Drop files in web/media/. -->
+          <div class="hero-showcase w-full mt-gutter-lg text-left rise rise-5">
+            <aside class="hero-rail" aria-label="Démonstrations Lectio">
+              <button type="button" class="hero-rail-tab" data-demo="interroger" data-src="media/interroger.mp4" aria-pressed="true">
+                <span class="hero-rail-icon"><span class="material-symbols-outlined text-[15px]" aria-hidden="true">chat</span></span>
+                <span class="font-label text-label-md">Interroger tes PDF</span>
+              </button>
+              <button type="button" class="hero-rail-tab" data-demo="citation" data-src="media/citation.mp4" aria-pressed="false">
+                <span class="hero-rail-icon"><span class="material-symbols-outlined text-[15px]" aria-hidden="true">find_in_page</span></span>
+                <span class="font-label text-label-md">Ouvrir la page citée</span>
+              </button>
+              <button type="button" class="hero-rail-tab" data-demo="note" data-src="media/note.mp4" aria-pressed="false">
+                <span class="hero-rail-icon"><span class="material-symbols-outlined text-[15px]" aria-hidden="true">article</span></span>
+                <span class="font-label text-label-md">Écrire une note</span>
+              </button>
+              <button type="button" class="hero-rail-tab" data-demo="fiches-quiz" data-src="media/fiches-quiz.mp4" aria-pressed="false">
+                <span class="hero-rail-icon"><span class="material-symbols-outlined text-[15px]" aria-hidden="true">quiz</span></span>
+                <span class="font-label text-label-md">Fiches et quiz</span>
+              </button>
+              <button type="button" class="hero-rail-tab" data-demo="podcast" data-src="media/podcast.mp4" aria-pressed="false">
+                <span class="hero-rail-icon"><span class="material-symbols-outlined text-[15px]" aria-hidden="true">podcasts</span></span>
+                <span class="font-label text-label-md">Faire un podcast</span>
+              </button>
+              <button type="button" class="hero-rail-tab" data-demo="import" data-src="media/import.mp4" aria-pressed="false">
+                <span class="hero-rail-icon"><span class="material-symbols-outlined text-[15px]" aria-hidden="true">upload_file</span></span>
+                <span class="font-label text-label-md">Importer un PDF</span>
+              </button>
             </aside>
 
-            <!-- Right Column: Rounded Desktop App Window (3-Column Workspace) -->
-            <div class="lg:col-span-9 relative z-20 rounded-xl bg-card-dark border border-card-border shadow-[0_28px_70px_-15px_rgba(0,0,0,0.92)] ring-1 ring-white/5 overflow-hidden">
-              <!-- Desktop Window Top Bar -->
-              <div class="px-gutter-lg py-3 bg-dark-surface-container-low border-b border-card-border flex flex-wrap items-center justify-between gap-gutter-md">
-                <div class="flex items-center gap-gutter-sm">
-                  <div class="flex items-center gap-1.5">
-                    <span class="w-2.5 h-2.5 rounded-full bg-dark-outline/60"></span>
-                    <span class="w-2.5 h-2.5 rounded-full bg-dark-outline/60"></span>
-                    <span class="w-2.5 h-2.5 rounded-full bg-dark-outline/60"></span>
-                  </div>
-                  <span class="font-label text-label-sm text-dark-on-surface-variant">Notebooks / Cours_Reseau_L3</span>
-                  <span id="hero-window-badge" class="hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-hero-sage-deep/60 border border-accent/40 font-code text-label-sm text-hero-paper-light">
-                    BLAKE3 OK
-                  </span>
-                </div>
-
-                <!-- Airy Engine Badges + Right Status Indicator -->
-                <div class="flex flex-wrap items-center gap-gutter-sm">
-                  <span class="px-2.5 py-1 rounded-full bg-dark-surface-container-high border border-card-border font-code text-label-sm text-dark-on-surface">127.0.0.1:11434</span>
-                  <span class="px-2.5 py-1 rounded-full bg-dark-surface-container-high border border-card-border font-code text-label-sm text-hero-paper-light">ONNX e5-small</span>
-                  <span class="px-2.5 py-1 rounded-full bg-dark-surface-container-high border border-card-border font-code text-label-sm text-accent">FTS5</span>
-                  <span class="inline-flex items-center gap-1.5 pl-2.5 pr-3 py-1 rounded-full bg-hero-sage-deep/45 border border-accent/50 font-label text-label-sm text-success">
-                    <span class="w-2 h-2 rounded-full bg-success"></span>
-                    Prêt · Local
-                  </span>
-                </div>
-              </div>
-
-              <!-- 3-Column Lectio Workspace -->
-              <div class="grid grid-cols-1 md:grid-cols-12 min-h-[460px]">
-
-                <!-- Column 1: Dossiers PDF & Sources -->
-                <div class="md:col-span-3 bg-dark-surface-container-low border-b md:border-b-0 md:border-r border-card-border p-gutter-md flex flex-col justify-between gap-gutter-md">
-                  <div class="flex flex-col gap-gutter-md">
-                    <div class="flex flex-col gap-gutter-xs">
-                      <span class="font-label text-label-sm text-dark-on-surface-variant uppercase tracking-wider">Dossiers PDF</span>
-                      <div class="flex items-center justify-between px-gutter-sm py-1.5 rounded-sm bg-dark-surface-container-high border border-accent/40 text-dark-on-surface">
-                        <span class="font-body text-body-sm truncate">Cours_Reseau_L3</span>
-                        <span class="font-code text-label-sm text-accent">4</span>
-                      </div>
-                      <div class="flex items-center justify-between px-gutter-sm py-1.5 rounded-sm text-dark-on-surface-variant">
-                        <span class="font-body text-body-sm truncate">Rapports_Audit</span>
-                        <span class="font-code text-label-sm text-dark-on-surface-variant">2</span>
-                      </div>
-                    </div>
-
-                    <div class="flex flex-col gap-gutter-xs pt-gutter-sm border-t border-card-border">
-                      <span class="font-label text-label-sm text-dark-on-surface-variant uppercase tracking-wider">Indexés (SQLite)</span>
-                      <div class="px-gutter-sm py-1.5 rounded-sm bg-dark-surface-container border border-card-border flex flex-col gap-0.5">
-                        <span class="font-body text-body-sm text-dark-on-surface truncate">Polycopie_Systemes.pdf</span>
-                        <span class="font-code text-label-sm text-success">142 p. · #a94f</span>
-                      </div>
-                      <div class="px-gutter-sm py-1.5 rounded-sm text-dark-on-surface-variant flex flex-col gap-0.5">
-                        <span class="font-body text-body-sm truncate">Spec_Vague3.pdf</span>
-                        <span class="font-code text-label-sm text-dark-on-surface-variant">38 p. · #7c21</span>
-                      </div>
-                      <div class="px-gutter-sm py-1.5 rounded-sm text-dark-on-surface-variant flex flex-col gap-0.5">
-                        <span class="font-body text-body-sm truncate">Notes_Architecture.pdf</span>
-                        <span class="font-code text-label-sm text-dark-on-surface-variant">24 p. · #3b08</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div class="pt-gutter-sm border-t border-card-border flex items-center justify-between text-dark-on-surface-variant">
-                    <div class="flex items-center gap-gutter-xs">
-                      <span class="w-2 h-2 rounded-full bg-success"></span>
-                      <span class="font-label text-label-sm text-dark-on-surface">Hors ligne strict</span>
-                    </div>
-                    <span class="material-symbols-outlined text-[16px] text-accent" aria-hidden="true">lock</span>
-                  </div>
-                </div>
-
-                <!-- Column 2: Chat / Recherche Hybride RRF -->
-                <div class="md:col-span-5 bg-card-dark border-b md:border-b-0 md:border-r border-card-border p-gutter-md flex flex-col justify-between gap-gutter-md shadow-inner">
-                  <div id="hero-workspace-center" class="flex flex-col gap-gutter-md">
-                    <div class="flex items-center justify-between gap-gutter-sm">
-                      <span class="font-title text-title-md text-dark-on-surface" id="hero-center-title">Pipeline d&#39;import &amp; RRF</span>
-                      <span class="font-code text-label-sm text-accent" id="hero-center-meta">top_k=8</span>
-                    </div>
-
-                    <!-- User Query Bubble -->
-                    <div class="rounded-md bg-dark-surface-container-high border border-card-border px-gutter-md py-gutter-sm">
-                      <p class="font-body text-body-sm text-dark-on-surface" id="hero-center-prompt">
-                        Comment la fusion RRF combine-t-elle BM25 et e5-small sur ce polycopié ?
-                      </p>
-                    </div>
-
-                    <!-- Grounded Response with Inline Citations -->
-                    <div class="rounded-md bg-dark-surface-container border border-card-border p-gutter-md flex flex-col gap-gutter-sm">
-                      <div class="flex items-center gap-gutter-xs text-accent">
-                        <span class="material-symbols-outlined text-[16px]" aria-hidden="true">verified</span>
-                        <span class="font-label text-label-sm">Réponse sourcée · Ollama qwen2.5</span>
-                      </div>
-                      <p class="font-body text-body-sm text-dark-on-surface-variant leading-relaxed" id="hero-center-answer">
-                        Chaque chunk est scoré séparément par FTS5 (BM25) et par les vecteurs ONNX <span class="font-code text-label-sm text-dark-on-surface">e5-small</span>, puis fusionné via Reciprocal Rank Fusion sans normalisation arbitraire <span class="inline-flex items-center px-1.5 py-0.5 rounded-sm bg-hero-sage-deep text-hero-paper-light font-code text-label-sm">p. 42</span>.
-                      </p>
-                    </div>
-                  </div>
-
-                  <!-- Compact Prompt Chips + Composer Input -->
-                  <div class="flex flex-col gap-gutter-xs">
-                    <div class="flex flex-wrap items-center gap-gutter-xs">
-                      <button type="button" data-prompt="Résume le chapitre 4 avec les numéros de page exacts" class="hero-prompt-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-dark-surface-container-low border border-card-border text-dark-on-surface-variant hover:text-dark-on-surface hover:border-accent/50 transition-colors duration-state-change">
-                        <span class="material-symbols-outlined text-[13px] text-accent" aria-hidden="true">find_in_page</span>
-                        <span class="font-label text-label-sm">Résumer ch. 4</span>
-                      </button>
-                      <button type="button" data-prompt="Génère un quiz QCM de 10 questions sur les pages 32 à 58" class="hero-prompt-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-dark-surface-container-low border border-card-border text-dark-on-surface-variant hover:text-dark-on-surface hover:border-accent/50 transition-colors duration-state-change">
-                        <span class="material-symbols-outlined text-[13px] text-accent" aria-hidden="true">quiz</span>
-                        <span class="font-label text-label-sm">Quiz p. 32–58</span>
-                      </button>
-                    </div>
-
-                    <div class="rounded-md bg-dark-surface-container border border-card-border px-gutter-sm py-2 flex items-center justify-between gap-gutter-sm">
-                      <input id="codex-composer-input" type="text" placeholder="Interroger les PDF indexés..." aria-label="Prompt Lectio" class="w-full bg-transparent border-0 p-0 font-body text-body-sm text-dark-on-surface placeholder:text-dark-on-surface-variant focus:ring-0">
-                      <button id="codex-send-btn" type="button" aria-label="Envoyer" class="w-7 h-7 rounded-full bg-hero-paper-light text-light-on-background inline-flex items-center justify-center shrink-0 hover:opacity-90 transition-opacity duration-state-change">
-                        <span class="material-symbols-outlined text-[16px]" aria-hidden="true">arrow_upward</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                <!-- Column 3: Aperçu de Page / Passage Cité (Warm Paper Sheet) -->
-                <div class="md:col-span-4 bg-dark-surface-container-lowest p-gutter-md flex flex-col justify-between gap-gutter-sm">
-                  <div class="flex items-center justify-between gap-gutter-xs">
-                    <span class="font-label text-label-sm text-dark-on-surface">Aperçu Pdfium</span>
-                    <span class="px-2 py-0.5 rounded-sm bg-dark-surface-container-high border border-card-border font-code text-label-sm text-hero-paper-light" id="hero-preview-page">Page 42 / 142</span>
-                  </div>
-
-                  <!-- Warm Paper Document Sheet -->
-                  <div class="flex-1 rounded-md bg-hero-paper-light text-light-on-background p-gutter-lg border border-hero-sage-mid/50 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.65)] flex flex-col justify-between gap-gutter-md">
-                    <div class="flex flex-col gap-gutter-sm">
-                      <span class="font-code text-label-sm text-hero-sage-deep uppercase tracking-wider" id="hero-preview-doc">Polycopie_Systemes.pdf</span>
-                      <p class="font-headline text-title-lg text-light-on-background leading-snug" id="hero-preview-heading">3.2 Fusion hybride BM25 + Vecteurs</p>
-                      <p class="font-body text-body-sm text-light-on-background/85 leading-relaxed text-pretty rounded-r-sm bg-hero-sage-mid/35 border-l-2 border-hero-sage-deep px-gutter-sm py-2" id="hero-preview-excerpt">
-                        « L&#39;indexation locale vérifie l&#39;empreinte BLAKE3 du fichier avant extraction. La recherche combine FTS5 et l&#39;embedder ONNX e5-small via RRF. »
-                      </p>
-                      <span class="font-code text-label-sm text-hero-sage-deep block" id="hero-preview-highlight">Passage cité · Score RRF 0.0318</span>
-                    </div>
-
-                    <div class="pt-gutter-sm border-t border-hero-sage-mid/40 flex items-center justify-between font-code text-label-sm text-hero-sage-deep">
-                      <span>doc_id: sys_42</span>
-                      <span>Local · CPU</span>
-                    </div>
-                  </div>
-                </div>
-
-              </div>
+            <div class="hero-stage">
+              <video id="hero-demo-video" muted loop playsinline autoplay preload="metadata" aria-label="Démonstration Lectio"></video>
             </div>
-
           </div>
+
         </div>
       </section>
 
@@ -823,8 +748,6 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
       var header = document.getElementById('site-header');
       var mobileBtn = document.getElementById('mobile-menu-btn');
       var mobileNav = document.getElementById('mobile-nav');
-      var composerInput = document.getElementById('codex-composer-input');
-
       if (mobileBtn && mobileNav) {
         mobileBtn.addEventListener('click', function () {
           var isHidden = mobileNav.hasAttribute('hidden');
@@ -839,124 +762,38 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
       }
 
       var heroTabs = document.querySelectorAll('.hero-rail-tab');
-      var heroTabData = {
-        bibliotheque: {
-          badge: 'BLAKE3 OK',
-          title: "Pipeline d'import & RRF",
-          meta: 'top_k=8',
-          prompt: 'Comment la fusion RRF combine-t-elle BM25 et e5-small sur ce polycopié ?',
-          answer: 'Chaque chunk est scoré séparément par FTS5 (BM25) et par les vecteurs ONNX e5-small, puis fusionné via Reciprocal Rank Fusion sans normalisation arbitraire (p. 42).',
-          page: 'Page 42 / 142',
-          doc: 'Polycopie_Systemes.pdf',
-          heading: '3.2 Fusion hybride BM25 + Vecteurs',
-          excerpt: "« L'indexation locale vérifie l'empreinte BLAKE3 du fichier avant extraction. La recherche combine FTS5 et l'embedder ONNX e5-small via RRF. »",
-          highlight: 'Passage cité · Score RRF 0.0318'
-        },
-        rrf: {
-          badge: 'FTS5 + ONNX',
-          title: 'Recherche hybride RRF',
-          meta: 'BM25 + e5-small',
-          prompt: 'Compare les mécanismes de congestion TCP et QUIC dans le cours.',
-          answer: 'FTS5 retrouve les termes exacts (CWND, CUBIC) tandis que e5-small relie les reformulations sémantiques sur la perte de paquets et le multiplexage sans blocage (p. 18, p. 24).',
-          page: 'Page 18 / 142',
-          doc: 'Polycopie_Systemes.pdf',
-          heading: '2.1 Contrôle de congestion QUIC',
-          excerpt: '« Contrairement à TCP, QUIC isole chaque flux au niveau transport et évite le blocage en tête de ligne lors des pertes isolées. »',
-          highlight: 'Rang #1 RRF · BM25 #2 · e5 #1'
-        },
-        citations: {
-          badge: 'Pdfium exact',
-          title: 'Citations PDF vérifiables',
-          meta: 'doc_id + page',
-          prompt: 'Quelles sont les garanties de transaction lors de l’import SQLite ?',
-          answer: 'La boucle search_sources + read_document cite le document_id et la page exacte. Aucun passage n’est généré sans ancrage dans la base locale (p. 67).',
-          page: 'Page 67 / 142',
-          doc: 'Spec_Vague3.pdf',
-          heading: '4.4 Atomicité SQLite & WAL',
-          excerpt: '« L’écriture des chunks et des embeddings ONNX s’exécute dans une transaction atomique : en cas d’échec, aucun résidu n’est conservé. »',
-          highlight: 'Ancrage vérifié · p. 67'
-        },
-        studio: {
-          badge: '.docx · .wav',
-          title: 'Studio hors ligne',
-          meta: 'Notes & QCM',
-          prompt: 'Génère une fiche de révision et un export audio SAPI du chapitre 4.',
-          answer: 'Le Studio génère des notes structurées, 10 questions QCM et des fiches recto/verso, puis exporte localement en Word (.docx), PDF A4 ou podcast SAPI (.wav).',
-          page: 'Export A4',
-          doc: 'Fiche_Chapitre4.docx',
-          heading: 'Synthèse · Systèmes distribués',
-          excerpt: '« 10 questions QCM sourcées avec corrigé détaillé et renvoi automatique vers les pages 32 à 58 du polycopié original. »',
-          highlight: 'Prêt pour export .docx / .wav'
-        },
-        ollama: {
-          badge: 'Hors ligne strict',
-          title: 'Ollama & OCR local',
-          meta: '127.0.0.1:11434',
-          prompt: 'Vérifie les modèles locaux disponibles et l’état de Tesseract OCR.',
-          answer: 'Ollama répond sur 127.0.0.1:11434 (GET /api/tags : qwen2.5:7b, llama3.2). Tesseract OCR est disponible pour les PDF scannés ; aucun appel réseau externe.',
-          page: 'Diagnostics',
-          doc: 'Etat_Systeme.local',
-          heading: 'Sonde locale · Zéro télémétrie',
-          excerpt: '« Ollama : Détecté (127.0.0.1:11434) · Embedder ONNX e5-small : Embarqué (~130 Mo) · Mode strict hors-ligne : Actif. »',
-          highlight: 'Détection réelle · Aucun mock'
+      var heroVideo = document.getElementById('hero-demo-video');
+
+      function playDemo(tab) {
+        if (!heroVideo || !tab) return;
+        var src = tab.getAttribute('data-src');
+        heroTabs.forEach(function (t) {
+          t.setAttribute('aria-pressed', t === tab ? 'true' : 'false');
+        });
+        if (!src) return;
+        if (heroVideo.getAttribute('src') !== src) {
+          heroVideo.setAttribute('src', src);
+          heroVideo.load();
         }
-      };
+        var playAttempt = heroVideo.play();
+        if (playAttempt && typeof playAttempt.catch === 'function') {
+          playAttempt.catch(function () {});
+        }
+      }
+
+      if (heroVideo) {
+        heroVideo.addEventListener('error', function () {
+          heroVideo.removeAttribute('src');
+        });
+      }
 
       heroTabs.forEach(function (tab) {
         tab.addEventListener('click', function () {
-          var key = tab.getAttribute('data-hero-tab');
-          var data = heroTabData[key];
-          if (!data) return;
-
-          heroTabs.forEach(function (t) {
-            var active = t === tab;
-            t.setAttribute('aria-pressed', active ? 'true' : 'false');
-            t.className = active
-              ? 'hero-rail-tab shrink-0 flex items-center gap-gutter-sm px-gutter-sm py-2.5 rounded-md bg-dark-surface-container-high border border-accent/60 text-dark-on-surface shadow-lg transition-all duration-state-change text-left'
-              : 'hero-rail-tab shrink-0 flex items-center gap-gutter-sm px-gutter-sm py-2.5 rounded-md bg-dark-surface-container-low/95 border border-card-border text-dark-on-surface-variant hover:text-dark-on-surface hover:bg-dark-surface-container transition-all duration-state-change text-left';
-            var iconBox = t.querySelector('.hero-tab-icon');
-            if (iconBox) {
-              iconBox.className = active
-                ? 'hero-tab-icon w-7 h-7 rounded-sm bg-accent text-light-on-background flex items-center justify-center shrink-0'
-                : 'hero-tab-icon w-7 h-7 rounded-sm bg-dark-surface-container text-dark-on-surface-variant flex items-center justify-center shrink-0';
-            }
-            var lbl = t.querySelector('span:last-child');
-            if (lbl) {
-              lbl.className = active
-                ? 'font-label text-label-md border-b-2 border-accent pb-0.5'
-                : 'font-label text-label-md';
-            }
-          });
-
-          var map = {
-            'hero-window-badge': data.badge,
-            'hero-center-title': data.title,
-            'hero-center-meta': data.meta,
-            'hero-center-prompt': data.prompt,
-            'hero-center-answer': data.answer,
-            'hero-preview-page': data.page,
-            'hero-preview-doc': data.doc,
-            'hero-preview-heading': data.heading,
-            'hero-preview-excerpt': data.excerpt,
-            'hero-preview-highlight': data.highlight
-          };
-          Object.keys(map).forEach(function (id) {
-            var el = document.getElementById(id);
-            if (el) el.textContent = map[id];
-          });
+          playDemo(tab);
         });
       });
 
-      var promptBtns = document.querySelectorAll('.hero-prompt-btn');
-      promptBtns.forEach(function (btn) {
-        btn.addEventListener('click', function () {
-          var val = btn.getAttribute('data-prompt');
-          if (composerInput && val) {
-            composerInput.value = val;
-            composerInput.focus();
-          }
-        });
-      });
+      if (heroTabs.length) playDemo(heroTabs[0]);
 
       var faqTriggers = document.querySelectorAll('.faq-trigger');
       faqTriggers.forEach(function (trigger) {
