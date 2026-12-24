@@ -172,7 +172,7 @@ export const PromptInputBox = React.forwardRef<HTMLDivElement, PromptInputBoxPro
 
           <div
             className={cn(
-              "rounded-2xl border border-light-outline-variant/60 bg-light-surface-container-lowest/95 p-2.5 shadow-[0_6px_24px_-12px_rgba(59,82,73,0.18)] transition-all duration-200 focus-within:border-light-primary focus-within:shadow-[0_10px_26px_-12px_rgba(59,82,73,0.28)]",
+              "rounded-2xl border border-light-outline-variant/60 dark:border-white/12 bg-light-surface-container-lowest/95 dark:bg-[#22312B] p-2.5 shadow-[0_6px_24px_-12px_rgba(59,82,73,0.18)] dark:shadow-[0_8px_24px_-14px_rgba(0,0,0,0.6)] transition-all duration-200 focus-within:border-light-primary focus-within:shadow-[0_10px_26px_-12px_rgba(59,82,73,0.28)]",
               isLoading && "border-light-primary/60",
               isRecording && "border-light-error/70"
             )}

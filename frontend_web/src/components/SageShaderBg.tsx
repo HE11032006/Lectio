@@ -38,14 +38,31 @@ export function SageShaderBg({ animated = false }: { animated?: boolean }) {
     const scene = new THREE.Scene();
     const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
+    const isDark = () => document.documentElement.classList.contains("dark");
+    const getPalette = () =>
+      isDark()
+        ? {
+            base: "#111916",
+            c1: "#16221E",
+            c2: "#1A2924",
+            c3: "#1E302A",
+          }
+        : {
+            base: "#F6F7F4",
+            c1: "#CBD5C0",
+            c2: "#A7BEB3",
+            c3: "#8FA99F",
+          };
+
+    const initialPalette = getPalette();
     const uniforms = {
       u_time: { value: animated ? 3.1 : 1.4 },
       u_resolution: { value: new THREE.Vector2(window.innerWidth, window.innerHeight) },
       u_mouse: { value: new THREE.Vector2(0.5, 0.5) },
-      u_base: { value: new THREE.Color("#F6F7F4") },
-      u_color1: { value: new THREE.Color("#CBD5C0") },
-      u_color2: { value: new THREE.Color("#A7BEB3") },
-      u_color3: { value: new THREE.Color("#8FA99F") },
+      u_base: { value: new THREE.Color(initialPalette.base) },
+      u_color1: { value: new THREE.Color(initialPalette.c1) },
+      u_color2: { value: new THREE.Color(initialPalette.c2) },
+      u_color3: { value: new THREE.Color(initialPalette.c3) },
     };
 
     const vertexShader = `
@@ -250,7 +267,21 @@ export function SageShaderBg({ animated = false }: { animated?: boolean }) {
       }
     }
 
+    const themeObserver = new MutationObserver(() => {
+      const next = getPalette();
+      uniforms.u_base.value.set(next.base);
+      uniforms.u_color1.value.set(next.c1);
+      uniforms.u_color2.value.set(next.c2);
+      uniforms.u_color3.value.set(next.c3);
+      renderer.render(scene, camera);
+    });
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class"],
+    });
+
     return () => {
+      themeObserver.disconnect();
       window.removeEventListener("resize", resize);
       if (animated) {
         window.removeEventListener("pointermove", onPointerMove);
