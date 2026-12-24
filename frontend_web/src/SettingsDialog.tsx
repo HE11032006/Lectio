@@ -221,24 +221,22 @@ export function ModelSettingsPanel({
         </div>
       )}
 
-      <div className="flex items-start justify-between gap-8 py-5 border-b border-light-outline-variant">
-        <div className="min-w-0">
-          <p className="font-body text-[14px] leading-5 font-medium text-light-on-surface">
-            {activeLabel}
-          </p>
-          <p className="mt-1 font-mono text-[12px] leading-5 text-light-on-surface break-words">
-            {activeModel || "Non défini"}
-          </p>
-          <p className="mt-1 font-body text-[13px] leading-5 text-light-on-surface-variant">
-            {activeInstalled
-              ? "Installé et détecté sur cet appareil."
-              : "Ce modèle n’est pas détecté dans Ollama. Installez-le ci-dessous ou choisissez-en un autre."}
-          </p>
-        </div>
+      <div className="mt-4 p-4 rounded-xl border border-light-outline-variant/60 bg-light-surface-container-low/50 flex flex-col gap-1.5">
+        <span className="font-label text-[11px] font-semibold uppercase tracking-wider text-light-primary">
+          {activeLabel}
+        </span>
+        <p className="font-mono text-[14px] leading-5 font-semibold text-light-on-surface break-words">
+          {activeModel || "Non défini"}
+        </p>
+        <p className="font-body text-[13px] leading-5 text-light-on-surface-variant">
+          {activeInstalled
+            ? "Installé et détecté sur cet appareil."
+            : "Ce modèle n’est pas détecté dans Ollama. Installez-le ci-dessous ou choisissez-en un autre."}
+        </p>
       </div>
 
       <div className="pt-6 pb-2">
-        <p className="font-body text-[14px] leading-5 font-medium text-light-on-surface">
+        <p className="font-label text-[11px] font-semibold uppercase tracking-wider text-light-primary">
           Détectés sur cet appareil
         </p>
         <p className="mt-1 font-body text-[13px] leading-5 text-light-on-surface-variant">
@@ -247,13 +245,13 @@ export function ModelSettingsPanel({
       </div>
 
       {installed.length === 0 ? (
-        <p className="pb-5 font-body text-[13px] leading-5 text-light-on-surface-variant border-b border-light-outline-variant">
+        <p className="p-4 rounded-xl border border-light-outline-variant/50 bg-light-surface-container-low/40 font-body text-[13px] leading-5 text-light-on-surface-variant">
           {kind === "chat"
             ? "Aucun modèle de chat installé dans Ollama."
             : "Aucun modèle d’embedding installé dans Ollama."}
         </p>
       ) : (
-        <div className="flex flex-col border-b border-light-outline-variant">
+        <div className="flex flex-col rounded-xl border border-light-outline-variant/60 bg-light-surface-container-low/40 px-4">
           {installed.map((model) => {
             const labels = capabilityLabels(model);
             const isActive = activeModel === model.name;
@@ -296,8 +294,8 @@ export function ModelSettingsPanel({
         </div>
       )}
 
-      <div className="pt-8 pb-2">
-        <p className="font-body text-[14px] leading-5 font-medium text-light-on-surface">
+      <div className="pt-7 pb-2">
+        <p className="font-label text-[11px] font-semibold uppercase tracking-wider text-light-primary">
           Catalogue de modèles
         </p>
         <p className="mt-1 font-body text-[13px] leading-5 text-light-on-surface-variant">
@@ -315,7 +313,7 @@ export function ModelSettingsPanel({
         )}
       </div>
 
-      <div className="flex flex-col">
+      <div className="flex flex-col rounded-xl border border-light-outline-variant/60 bg-light-surface-container-low/40 px-4">
         {catalog.map((entry) => {
           const installedEntry = installedByName.has(entry.id);
           const isActive = activeModel === entry.id;

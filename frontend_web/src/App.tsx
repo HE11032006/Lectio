@@ -194,8 +194,13 @@ function composedThread(persisted: Message[], pair: LivePair | null): Message[] 
   return [...persisted.filter((m) => !replaced.has(m.id)), ...pair];
 }
 
+function toMillis(ts: number): number {
+  return ts > 0 && ts < 1_000_000_000_000 ? ts * 1000 : ts;
+}
+
 function formatRelativeTime(createdAt: number): string {
-  const diffSeconds = Math.max(0, Math.round((Date.now() - createdAt) / 1000));
+  const ms = toMillis(createdAt);
+  const diffSeconds = Math.max(0, Math.round((Date.now() - ms) / 1000));
   if (diffSeconds < 60) return "à l'instant";
   const minutes = Math.floor(diffSeconds / 60);
   if (minutes < 60) return `il y a ${minutes} min`;
@@ -203,7 +208,7 @@ function formatRelativeTime(createdAt: number): string {
   if (hours < 24) return `il y a ${hours} h`;
   const days = Math.floor(hours / 24);
   if (days < 7) return `il y a ${days} j`;
-  return new Date(createdAt).toLocaleDateString("fr-FR");
+  return new Date(ms).toLocaleDateString("fr-FR");
 }
 
 function HighlightedText({
@@ -247,7 +252,7 @@ function MessageActions({ content, createdAt }: { content: string; createdAt: nu
     const timer = window.setInterval(() => setTick((t) => t + 1), 60_000);
     return () => window.clearInterval(timer);
   }, []);
-  const date = createdAt > 0 ? new Date(createdAt) : null;
+  const date = createdAt > 0 ? new Date(toMillis(createdAt)) : null;
   return (
     <span className="flex items-center gap-gutter-sm text-light-on-surface-variant">
       <button
@@ -276,51 +281,30 @@ function MessageActions({ content, createdAt }: { content: string; createdAt: nu
 function ChatThinking({ hasSources }: { hasSources: boolean }) {
   return (
     <ChainOfThought className="w-full">
-      <ChainOfThoughtStep defaultOpen>
+      <ChainOfThoughtStep defaultOpen={false}>
         <ChainOfThoughtTrigger
-          leftIcon={<Search className="size-4" />}
+          leftIcon={<Lightbulb className="size-4" />}
           swapIconOnHover
         >
-          Recherche dans vos sources
+          {hasSources ? "Analyse des sources et rédaction…" : "Réflexion…"}
         </ChainOfThoughtTrigger>
         <ChainOfThoughtContent>
-          <ChainOfThoughtItem>
-            {hasSources
-              ? "Passages pertinents retrouvés dans vos documents."
-              : "Interrogation de l’index local…"}
+          <ChainOfThoughtItem className="flex items-center gap-2">
+            <Search className="size-3.5 shrink-0 text-light-primary" />
+            <span>
+              {hasSources
+                ? "Passages pertinents retrouvés dans vos documents."
+                : "Préparation de la réponse locale…"}
+            </span>
           </ChainOfThoughtItem>
+          {hasSources && (
+            <ChainOfThoughtItem className="flex items-center gap-2">
+              <FileText className="size-3.5 shrink-0 text-light-primary" />
+              <span>Vérification des citations et synthèse.</span>
+            </ChainOfThoughtItem>
+          )}
         </ChainOfThoughtContent>
       </ChainOfThoughtStep>
-      {hasSources && (
-        <ChainOfThoughtStep defaultOpen>
-          <ChainOfThoughtTrigger
-            leftIcon={<FileText className="size-4" />}
-            swapIconOnHover
-          >
-            Analyse des passages
-          </ChainOfThoughtTrigger>
-          <ChainOfThoughtContent>
-            <ChainOfThoughtItem>
-              Vérification des citations et du contexte.
-            </ChainOfThoughtItem>
-          </ChainOfThoughtContent>
-        </ChainOfThoughtStep>
-      )}
-      {hasSources && (
-        <ChainOfThoughtStep defaultOpen>
-          <ChainOfThoughtTrigger
-            leftIcon={<Lightbulb className="size-4" />}
-            swapIconOnHover
-          >
-            Rédaction de la réponse
-          </ChainOfThoughtTrigger>
-          <ChainOfThoughtContent>
-            <ChainOfThoughtItem>
-              Synthèse fondée sur les sources sélectionnées.
-            </ChainOfThoughtItem>
-          </ChainOfThoughtContent>
-        </ChainOfThoughtStep>
-      )}
     </ChainOfThought>
   );
 }
@@ -650,6 +634,7 @@ function App() {
   const [layout, setLayout] = useState<Layout>("grid");
   const [filter, setFilter] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [importingPdf, setImportingPdf] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTabKey>("general");
   const [documents, setDocuments] = useState<LibraryDocument[]>([]);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([
@@ -840,6 +825,7 @@ function App() {
       });
       if (!selected || Array.isArray(selected)) return;
       setStatusError(null);
+      setImportingPdf(true);
       const doc = await invoke<LibraryDocument>("import_pdf", {
         path: selected,
         workspaceId: activeWorkspaceId,
@@ -849,11 +835,33 @@ function App() {
       setView("workspace");
     } catch (err) {
       setStatusError(String(err));
+    } finally {
+      setImportingPdf(false);
     }
   };
 
   return (
     <>
+      {importingPdf && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-light-on-surface/20 backdrop-blur-xs"
+        >
+          <div className="px-6 py-4 rounded-2xl setup-panel flex items-center gap-3.5">
+            <Loader variant="classic" size="md" className="shrink-0" />
+            <div className="flex flex-col">
+              <span className="font-label text-label-lg font-semibold text-light-on-surface">
+                Importation du PDF en cours…
+              </span>
+              <span className="font-body text-label-sm text-light-on-surface-variant">
+                Extraction du texte et indexation locale
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
       {statusError && (
         <div
           role="alert"
@@ -871,6 +879,8 @@ function App() {
       {view === "setup" && (
         <InitialSetupScreen
           capabilities={capabilities}
+          initialTheme={theme}
+          onThemePreview={updateTheme}
           onFinish={(cfg) => {
             window.localStorage.setItem("lectio_welcome_seen", "1");
             updateUsername(cfg.username);
@@ -1023,13 +1033,17 @@ type SetupResult = {
 function InitialSetupScreen({
   onFinish,
   capabilities,
+  initialTheme,
+  onThemePreview,
 }: {
   onFinish: (cfg: SetupResult) => void;
   capabilities: { ocrAvailable: boolean; audioStudioAvailable: boolean };
+  initialTheme: "light" | "dark";
+  onThemePreview: (next: "light" | "dark") => void;
 }) {
   const [step, setStep] = useState<0 | 1 | 2 | 3>(0);
   const [username, setUsername] = useState(() => window.localStorage.getItem("lectio_username") || "");
-  const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [theme, setTheme] = useState<"light" | "dark">(initialTheme);
   const [libraryDir, setLibraryDir] = useState("~/Documents/Lectio/Cours");
   const [modelsDir, setModelsDir] = useState("~/Documents/Lectio/Modeles");
   const [chatModel, setChatModel] = useState("qwen2.5:3b");
@@ -1058,6 +1072,14 @@ function InitialSetupScreen({
     try {
       const models = await invoke<LocalModelInfo[]>("list_local_models");
       setLocalModels(models);
+      const chatInstalled = models.filter((m) => !isEmbeddingModel(m)).map((m) => m.name);
+      const embedInstalled = models.filter((m) => isEmbeddingModel(m)).map((m) => m.name);
+      if (chatInstalled.length > 0 && !chatInstalled.includes(chatModel)) {
+        setChatModel(chatInstalled[0]);
+      }
+      if (embedInstalled.length > 0 && !embedInstalled.includes(embedModel)) {
+        setEmbedModel(embedInstalled[0]);
+      }
     } catch (err) {
       setLocalModels([]);
       setModelsError(String(err));
@@ -1223,7 +1245,10 @@ function InitialSetupScreen({
                     <div className="grid grid-cols-2 gap-4">
                       <button
                         type="button"
-                        onClick={() => setTheme("light")}
+                        onClick={() => {
+                          setTheme("light");
+                          onThemePreview("light");
+                        }}
                         className={`px-3.5 py-3 rounded-sm border text-left flex items-center justify-between gap-3 transition-colors ${
                           theme === "light"
                             ? "border-light-primary bg-light-surface-container shadow-[0_1px_2px_rgba(59,82,73,0.05)]"
@@ -1246,7 +1271,10 @@ function InitialSetupScreen({
 
                       <button
                         type="button"
-                        onClick={() => setTheme("dark")}
+                        onClick={() => {
+                          setTheme("dark");
+                          onThemePreview("dark");
+                        }}
                         className={`px-3.5 py-3 rounded-sm border text-left flex items-center justify-between gap-3 transition-colors ${
                           theme === "dark"
                             ? "border-light-primary bg-light-surface-container shadow-[0_1px_2px_rgba(59,82,73,0.05)]"
@@ -1254,12 +1282,12 @@ function InitialSetupScreen({
                         }`}
                       >
                         <div className="flex items-center gap-3 min-w-0">
-                          <span className="h-7 w-7 rounded-sm bg-[#2C3E37] flex items-center justify-center shrink-0" aria-hidden="true">
-                            <span className="h-3 w-3 rounded-sm bg-[#8FA89C]" />
+                          <span className="h-7 w-7 rounded-sm bg-[#141716] border border-white/15 flex items-center justify-center shrink-0" aria-hidden="true">
+                            <span className="h-3 w-3 rounded-sm bg-[#8FB8A4]" />
                           </span>
                           <div>
                             <div className="font-body text-[14px] leading-5 font-medium text-light-on-surface">Sombre</div>
-                            <div className="font-body text-[12px] leading-4 text-light-on-surface-variant">Bientôt activé</div>
+                            <div className="font-body text-[12px] leading-4 text-light-on-surface-variant">Sauge minéral</div>
                           </div>
                         </div>
                         {theme === "dark" && (
@@ -1322,8 +1350,8 @@ function InitialSetupScreen({
               {step === 2 && (
                 <div key="step-2" className="step-enter flex flex-col gap-8">
                   <section className="flex flex-col">
-                    <div className="pb-2">
-                      <h2 className="font-body text-[15px] leading-6 font-medium text-light-on-surface">
+                    <div className="pb-3">
+                      <h2 className="font-headline text-[18px] leading-7 font-semibold text-light-on-surface">
                         Modèle de chat
                       </h2>
                       <p className="mt-1 font-body text-[13px] leading-5 text-light-on-surface-variant">
@@ -1345,8 +1373,8 @@ function InitialSetupScreen({
                   </section>
 
                   <section className="flex flex-col soft-divider-t pt-8">
-                    <div className="pb-2">
-                      <h2 className="font-body text-[15px] leading-6 font-medium text-light-on-surface">
+                    <div className="pb-3">
+                      <h2 className="font-headline text-[18px] leading-7 font-semibold text-light-on-surface">
                         Modèle d’embedding
                       </h2>
                       <p className="mt-1 font-body text-[13px] leading-5 text-light-on-surface-variant">
@@ -1369,8 +1397,8 @@ function InitialSetupScreen({
                   </section>
 
                   <section className="flex flex-col soft-divider-t pt-8">
-                    <div className="pb-2">
-                      <h2 className="font-body text-[15px] leading-6 font-medium text-light-on-surface">
+                    <div className="pb-3">
+                      <h2 className="font-headline text-[18px] leading-7 font-semibold text-light-on-surface">
                         Modèle de la voix
                       </h2>
                       <p className="mt-1 font-body text-[13px] leading-5 text-light-on-surface-variant">
@@ -1388,12 +1416,12 @@ function InitialSetupScreen({
                             : "Aucun modèle vocal configuré : la synthèse et la transcription vocales ne sont pas encore prises en charge. Installez Whisper + FFmpeg pour préparer le Studio Audio."}
                         </p>
                         <div className="mt-2 flex flex-wrap gap-1.5">
-                          <Tag>{capabilities.audioStudioAvailable ? "Détecté" : "Indisponible"}</Tag>
+                          <Tag>{capabilities.audioStudioAvailable ? "Détecté" : "Bientôt disponible"}</Tag>
                           <Tag>Voix</Tag>
                         </div>
                       </div>
                       <span className="shrink-0 font-body text-[13px] leading-5 text-light-on-surface-variant">
-                        {capabilities.audioStudioAvailable ? "Prêt" : "Non configuré"}
+                        {capabilities.audioStudioAvailable ? "Prêt" : "Bientôt disponible"}
                       </span>
                     </div>
                   </section>
@@ -1414,7 +1442,7 @@ function InitialSetupScreen({
                           : "Tesseract n’est pas détecté dans le PATH Windows : l’OCR des pages scannées reste indisponible."}
                       </p>
                     </div>
-                    <Tag>{capabilities.ocrAvailable ? "Détecté" : "Indisponible"}</Tag>
+                    <Tag>{capabilities.ocrAvailable ? "Détecté" : "Bientôt disponible"}</Tag>
                   </div>
 
                   <div className="py-5 soft-divider-b flex items-start justify-between gap-8">
@@ -1425,10 +1453,10 @@ function InitialSetupScreen({
                       <p className="mt-1 font-body text-[13px] leading-5 text-light-on-surface-variant">
                         {capabilities.audioStudioAvailable
                           ? "Whisper et FFmpeg sont détectés : le Studio Audio est disponible."
-                          : "Whisper et FFmpeg ne sont pas détectés : le Studio Audio reste indisponible."}
+                          : "Whisper et FFmpeg ne sont pas détectés (optionnels). Lectio fonctionne normalement pour le chat PDF, les fiches et les quiz."}
                       </p>
                     </div>
-                    <Tag>{capabilities.audioStudioAvailable ? "Détecté" : "Indisponible"}</Tag>
+                    <Tag>{capabilities.audioStudioAvailable ? "Détecté" : "Bientôt disponible"}</Tag>
                   </div>
 
                   <div className="py-5 soft-divider-b flex items-start justify-between gap-8">
@@ -3496,9 +3524,14 @@ function WorkspaceScreen({
                         }}
                         title={tile.format.unavailableReason ?? tile.label}
                         aria-disabled={!tile.configured || undefined}
-                        style={!tile.configured ? { opacity: 0.5 } : undefined}
-                        className="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-sm soft-field bg-light-surface-container-lowest hover:bg-[#E7EDE9] dark:hover:bg-[#31403A] hover:border-light-primary/35 transition-colors duration-state-change ease-state-change"
+                        style={!tile.configured ? { opacity: 0.65 } : undefined}
+                        className="relative flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-sm soft-field bg-light-surface-container-lowest hover:bg-[#E7EDE9] dark:hover:bg-[#31403A] hover:border-light-primary/35 transition-colors duration-state-change ease-state-change"
                       >
+                        {!tile.configured && (
+                          <span className="px-1.5 py-0.5 rounded-full bg-light-surface-container text-[9px] font-label text-light-on-surface-variant leading-none">
+                            Bientôt
+                          </span>
+                        )}
                         <span className="material-symbols-outlined text-body-lg text-light-on-surface" aria-hidden="true">{tile.icon}</span>
                         <span className="font-label text-label-sm text-light-on-surface">{tile.label}</span>
                       </button>
@@ -3514,7 +3547,7 @@ function WorkspaceScreen({
                         className="mx-gutter-md mt-gutter-sm p-2.5 rounded-sm soft-field bg-light-surface-container-lowest flex items-center justify-between gap-2"
                       >
                         <span className="font-body text-label-sm text-light-on-surface-variant">
-                          « {studioAlert.label} » nécessite une configuration locale.
+                          « {studioAlert.label} » sera bientôt disponible (configuration locale requise).
                         </span>
                         <button
                           type="button"
