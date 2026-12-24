@@ -3709,12 +3709,12 @@ function WorkspaceScreen({
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 8 }}
               transition={{ duration: 0.16 }}
-              className="w-full max-w-xl rounded-sm setup-panel p-gutter-lg flex flex-col gap-gutter-md"
+              className="w-full max-w-2xl rounded-2xl setup-panel p-7 flex flex-col gap-5"
             >
               <div className="flex items-center justify-between">
-                <h2 className="font-headline text-title-md text-light-on-surface">Créer une note</h2>
+                <h2 className="font-headline text-[20px] font-semibold text-light-on-surface">Créer une note</h2>
                 <button type="button" onClick={() => setNoteModalOpen(false)} className="text-light-on-surface-variant hover:text-light-on-surface">
-                  <span className="material-symbols-outlined text-body-lg">close</span>
+                  <span className="material-symbols-outlined text-[20px]">close</span>
                 </button>
               </div>
               <input
@@ -3722,20 +3722,20 @@ function WorkspaceScreen({
                 value={noteTitle}
                 onChange={(e) => setNoteTitle(e.target.value)}
                 placeholder="Titre de la note"
-                className="w-full px-3 py-2 rounded-sm bg-light-surface-container-low border border-light-outline-variant font-body text-body-md text-light-on-surface focus:border-light-primary focus:ring-0 focus:outline-none"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-light-surface-container-lowest border border-light-outline-variant font-body text-[15px] text-light-on-surface focus:border-light-primary focus:ring-0 focus:outline-none"
               />
               <textarea
-                rows={6}
+                rows={7}
                 value={noteBody}
                 onChange={(e) => setNoteBody(e.target.value)}
                 placeholder="Notez une définition, un résumé ou un point clé…"
-                className="w-full px-3 py-2 rounded-sm bg-light-surface-container-low border border-light-outline-variant font-body text-body-md text-light-on-surface focus:border-light-primary focus:ring-0 focus:outline-none resize-none"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-light-surface-container-lowest border border-light-outline-variant font-body text-[15px] leading-relaxed text-light-on-surface focus:border-light-primary focus:ring-0 focus:outline-none resize-none"
               />
-              <div className="flex justify-end gap-2">
+              <div className="flex justify-end gap-2.5">
                 <button
                   type="button"
                   onClick={() => setNoteModalOpen(false)}
-                  className="px-4 py-1.5 rounded-full border border-light-outline-variant text-label-sm text-light-on-surface hover:bg-light-surface-container"
+                  className="px-5 py-2 rounded-full border border-light-outline-variant text-[14px] font-label text-light-on-surface hover:bg-light-surface-container"
                 >
                   Annuler
                 </button>
@@ -3743,7 +3743,7 @@ function WorkspaceScreen({
                   type="button"
                   disabled={!noteBody.trim()}
                   onClick={() => void handleCreateNote()}
-                  className="px-4 py-1.5 rounded-full bg-light-primary text-light-on-primary text-label-sm disabled:opacity-50"
+                  className="px-5 py-2 rounded-full bg-light-primary text-light-on-primary text-[14px] font-label disabled:opacity-50"
                 >
                   Enregistrer
                 </button>
@@ -3767,10 +3767,10 @@ function WorkspaceScreen({
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 8 }}
               transition={{ duration: 0.16 }}
-              className="w-full max-w-xl rounded-sm setup-panel p-gutter-lg flex flex-col gap-gutter-md"
+              className="w-full max-w-2xl rounded-2xl setup-panel p-7 flex flex-col gap-5"
             >
               <div className="flex items-center justify-between">
-                <h2 className="font-headline text-title-md text-light-on-surface">
+                <h2 className="font-headline text-[20px] font-semibold text-light-on-surface">
                   {studioComposer.label}
                 </h2>
                 <button
@@ -3779,17 +3779,17 @@ function WorkspaceScreen({
                   onClick={() => setStudioComposer(null)}
                   className="text-light-on-surface-variant hover:text-light-on-surface"
                 >
-                  <span className="material-symbols-outlined text-body-lg">close</span>
+                  <span className="material-symbols-outlined text-[20px]">close</span>
                 </button>
               </div>
 
               <div>
-                <p className="font-label text-label-sm text-light-on-surface mb-1.5">
+                <p className="font-label text-[14px] font-medium text-light-on-surface mb-2">
                   Sources ({selectedIds.length} sélectionnée{selectedIds.length > 1 ? "s" : ""})
                 </p>
-                <div className="flex flex-col gap-1.5 max-h-44 overflow-y-auto workspace-scroll pr-1">
+                <div className="flex flex-col gap-2 max-h-48 overflow-y-auto workspace-scroll pr-1">
                   {documents.map((doc) => (
-                    <label key={doc.id} className="flex items-center gap-2 text-body-md text-light-on-surface cursor-pointer">
+                    <label key={doc.id} className="flex items-center gap-2.5 text-[15px] text-light-on-surface cursor-pointer">
                       <input
                         type="checkbox"
                         checked={selectedIds.includes(doc.id)}
@@ -3798,7 +3798,7 @@ function WorkspaceScreen({
                             prev.includes(doc.id) ? prev.filter((x) => x !== doc.id) : [...prev, doc.id]
                           )
                         }
-                        className="rounded-sm border-light-outline text-light-primary focus:ring-light-primary"
+                        className="w-4 h-4 rounded-sm border-light-outline text-light-primary focus:ring-light-primary"
                       />
                       <span className="truncate">{doc.title}</span>
                     </label>
@@ -3807,9 +3807,9 @@ function WorkspaceScreen({
               </div>
 
               {studioComposer.key === "quiz" && (
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <label className="block font-label text-label-sm text-light-on-surface mb-1">
+                    <label className="block font-label text-[14px] font-medium text-light-on-surface mb-1.5">
                       Niveau
                     </label>
                     <div className="flex flex-wrap gap-1.5">
@@ -3818,10 +3818,10 @@ function WorkspaceScreen({
                           key={lvl}
                           type="button"
                           onClick={() => setQuizLevel(lvl)}
-                          className={`px-2.5 py-1 rounded-full font-label text-mono-xs border transition-colors ${
+                          className={`px-3 py-1 rounded-full font-label text-[13px] border transition-colors ${
                             quizLevel === lvl
                               ? "bg-light-primary text-light-on-primary border-light-primary"
-                              : "bg-light-surface-container-low text-light-on-surface-variant border-light-outline-variant"
+                              : "bg-light-surface-container-lowest text-light-on-surface-variant border-light-outline-variant"
                           }`}
                         >
                           {lvl}
@@ -3830,7 +3830,7 @@ function WorkspaceScreen({
                     </div>
                   </div>
                   <div>
-                    <label className="block font-label text-label-sm text-light-on-surface mb-1">
+                    <label className="block font-label text-[14px] font-medium text-light-on-surface mb-1.5">
                       Nombre de questions
                     </label>
                     <div className="flex flex-wrap gap-1.5">
@@ -3839,10 +3839,10 @@ function WorkspaceScreen({
                           key={n}
                           type="button"
                           onClick={() => setQuizCount(n)}
-                          className={`px-2.5 py-1 rounded-full font-mono text-mono-xs border transition-colors ${
+                          className={`px-3 py-1 rounded-full font-mono text-[13px] border transition-colors ${
                             quizCount === n
                               ? "bg-light-primary text-light-on-primary border-light-primary"
-                              : "bg-light-surface-container-low text-light-on-surface-variant border-light-outline-variant"
+                              : "bg-light-surface-container-lowest text-light-on-surface-variant border-light-outline-variant"
                           }`}
                         >
                           {n}
@@ -3858,21 +3858,21 @@ function WorkspaceScreen({
                 value={studioPrompt}
                 onChange={(e) => setStudioPrompt(e.target.value)}
                 placeholder="Prompt (optionnel) — ex. insister sur les risques"
-                className="w-full px-3 py-2 rounded-sm bg-light-surface-container-low border border-light-outline-variant font-body text-body-md text-light-on-surface focus:border-light-primary focus:ring-0 focus:outline-none"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-light-surface-container-lowest border border-light-outline-variant font-body text-[15px] text-light-on-surface focus:border-light-primary focus:ring-0 focus:outline-none"
               />
               <input
                 type="text"
                 value={studioOption}
                 onChange={(e) => setStudioOption(e.target.value)}
                 placeholder="Option du format (optionnel)"
-                className="w-full px-3 py-2 rounded-sm bg-light-surface-container-low border border-light-outline-variant font-body text-body-md text-light-on-surface focus:border-light-primary focus:ring-0 focus:outline-none"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-light-surface-container-lowest border border-light-outline-variant font-body text-[15px] text-light-on-surface focus:border-light-primary focus:ring-0 focus:outline-none"
               />
 
-              <div className="flex justify-end gap-2">
+              <div className="flex justify-end gap-2.5">
                 <button
                   type="button"
                   onClick={() => setStudioComposer(null)}
-                  className="px-4 py-1.5 rounded-full border border-light-outline-variant text-label-sm text-light-on-surface hover:bg-light-surface-container"
+                  className="px-5 py-2 rounded-full border border-light-outline-variant text-[14px] font-label text-light-on-surface hover:bg-light-surface-container"
                 >
                   Annuler
                 </button>
@@ -3880,7 +3880,7 @@ function WorkspaceScreen({
                   type="button"
                   disabled={selectedIds.length === 0 || studioLoading}
                   onClick={() => void createStudioJob()}
-                  className="inline-flex items-center justify-center gap-1.5 px-4 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm disabled:opacity-50 hover:bg-light-primary-container transition-colors"
+                  className="inline-flex items-center justify-center gap-1.5 px-5 py-2 rounded-full bg-light-primary text-light-on-primary font-label text-[14px] disabled:opacity-50 hover:bg-light-primary-container transition-colors"
                 >
                   {studioLoading ? (
                     <Loader variant="classic" size="sm" className="[&_div]:bg-white" />
