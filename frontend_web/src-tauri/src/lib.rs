@@ -10,10 +10,10 @@ use std::{
 
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use core_rag::{
-    assess_retrieval_confidence, ingest_pdf_in_workspace, rerank_hits, CitationRecord,
-    DocumentId, LocalLlmClient, LocalLlmConfig, LocalModelInfo, MessageRecord, MessageRole,
-    NoteKind, NoteRecord, PageNumber, PdfBackend, PdfiumBackend, RetrievalConfidence, SearchHit,
-    SessionId, SessionRecord, Store, StudioKind, TesseractOcr,
+    ingest_pdf_in_workspace, rerank_hits, CitationRecord, DocumentId, LocalLlmClient,
+    LocalLlmConfig, LocalModelInfo, MessageRecord, MessageRole, NoteKind, NoteRecord, PageNumber,
+    PdfBackend, PdfiumBackend, SearchHit, SessionId, SessionRecord, Store, StudioKind,
+    TesseractOcr,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -583,30 +583,14 @@ async fn ask_document(
         );
     }
 
-    let config = llm_config_from_store(&store, chat_model.clone());
-    let llm = LocalLlmClient::new(config);
-
     let top_k = match effort.as_deref() {
         Some("Rapide") => 3,
         Some("Approfondi") => 8,
         _ => 5,
     };
 
-    let candidates = match llm.embed_query(&question) {
-        Ok(embedding) if !embedding.is_empty() => store
-            .search_hybrid(&doc_ids, &question, &embedding, 24)
-            .map_err(|error| error.to_string())?,
-        _ => store
-            .search_bm25(&doc_ids, &question, 24)
-            .map_err(|error| error.to_string())?,
-    };
-    let hits = rerank_hits(&question, candidates, top_k);
-    let confidence = assess_retrieval_confidence(&question, &hits);
-
     let app_clone = app.clone();
     let question_clone = question.clone();
-    let hits_clone = hits.clone();
-    let confidence_clone = confidence;
     tauri::async_runtime::spawn(async move {
         let app_err = app_clone.clone();
         if let Err(err) = run_chat_stream(
@@ -616,8 +600,8 @@ async fn ask_document(
             assistant_message_id,
             prompt_history,
             question_clone,
-            hits_clone,
-            confidence_clone,
+            doc_ids,
+            top_k,
             chat_model,
             effort,
         )
@@ -647,7 +631,8 @@ async fn ask_document(
     })
 }
 
-/// Corps asynchrone d'un run : recherche, rerank, synthèse en stream.
+/// Corps asynchrone d'un run : agent avec outils (search_sources / read_document)
+/// et synthèse en stream.
 async fn run_chat_stream(
     app: AppHandle,
     session_id: i64,
@@ -655,8 +640,8 @@ async fn run_chat_stream(
     assistant_message_id: i64,
     prompt_history: Vec<(String, String)>,
     question: String,
-    hits: Vec<SearchHit>,
-    confidence: RetrievalConfidence,
+    doc_ids: Vec<DocumentId>,
+    top_k: usize,
     chat_model: Option<String>,
     _effort: Option<String>,
 ) -> Result<(), String> {
@@ -674,24 +659,101 @@ async fn run_chat_stream(
         },
     );
 
-    match confidence {
-        RetrievalConfidence::Insufficient => {
-            let text = "Aucun passage suffisamment pertinent n'a été trouvé dans les sources sélectionnées pour répondre avec fiabilité."
-                .to_owned();
-            store
-                .update_message(assistant_message_id, &text, &[])
-                .map_err(|error| error.to_string())?;
+    let mut collected_hits: Vec<SearchHit> = Vec::new();
+    let mut raw_answer = String::new();
+    let app_for_stream = app.clone();
+
+    let agent_result = llm.synthesize_with_tools_stream(
+        &question,
+        &prompt_history,
+        |token| {
+            if is_run_stopped(session_id) {
+                return false;
+            }
             add_frame(
-                &app,
+                &app_for_stream,
                 session_id,
-                ChatStreamEvent::Completed { text },
+                ChatStreamEvent::Delta {
+                    text: token.to_owned(),
+                },
             );
-            add_frame(&app, session_id, ChatStreamEvent::Done);
-            return Ok(());
-        }
-        RetrievalConfidence::Confident | RetrievalConfidence::Uncertain => {
-            // Build citation catalogue.
-            let items: Vec<serde_json::Value> = hits
+            raw_answer.push_str(token);
+            true
+        },
+        |tool_name, args| {
+            let mut batch: Vec<SearchHit> = Vec::new();
+            match tool_name {
+                "search_sources" => {
+                    let query = args
+                        .get("query")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(question.as_str());
+                    if let Ok(candidates) = store.search_bm25(&doc_ids, query, 24) {
+                        batch = rerank_hits(query, candidates, top_k);
+                    }
+                    if batch.is_empty() {
+                        return Ok("Aucun passage exact trouvé par mots-clés. Utilise `read_document` pour lire le début du document.".to_owned());
+                    }
+                }
+                "read_document" => {
+                    let limit = args
+                        .get("limit")
+                        .and_then(|v| v.as_u64())
+                        .map(|n| usize::try_from(n).unwrap_or(3).clamp(1, 5))
+                        .unwrap_or(3);
+                    for doc_id in &doc_ids {
+                        if let Ok(chunks) = store.document_chunks(*doc_id, limit) {
+                            for (chunk_id, page_no, text) in chunks {
+                                batch.push(SearchHit {
+                                    chunk_id,
+                                    document_id: *doc_id,
+                                    page_no,
+                                    score: 0.0,
+                                    text,
+                                });
+                            }
+                        }
+                        if batch.len() >= limit {
+                            batch.truncate(limit);
+                            break;
+                        }
+                    }
+                }
+                other => {
+                    return Ok(format!("Outil inconnu : {other}"));
+                }
+            }
+
+            if batch.is_empty() {
+                return Ok("Aucun passage disponible dans les sources sélectionnées.".to_owned());
+            }
+
+            let mut formatted = String::new();
+            for hit in batch {
+                if let Some(existing_pos) = collected_hits
+                    .iter()
+                    .position(|h| h.chunk_id == hit.chunk_id)
+                {
+                    let idx = existing_pos + 1;
+                    formatted.push_str(&format!(
+                        "[{idx}] [Page {}]\n{}\n\n",
+                        hit.page_no.get(),
+                        hit.text
+                    ));
+                } else {
+                    collected_hits.push(hit.clone());
+                    let idx = collected_hits.len();
+                    formatted.push_str(&format!(
+                        "[{idx}] [Page {}]\n{}\n\n",
+                        hit.page_no.get(),
+                        hit.text
+                    ));
+                }
+            }
+
+            let items: Vec<serde_json::Value> = collected_hits
                 .iter()
                 .enumerate()
                 .map(|(idx, hit)| {
@@ -705,96 +767,66 @@ async fn run_chat_stream(
                 })
                 .collect();
             add_frame(
-                &app,
+                &app_for_stream,
                 session_id,
                 ChatStreamEvent::Citations {
                     items: serde_json::json!(items),
                 },
             );
 
-            let citations: Vec<CitationRecord> = hits
-                .iter()
-                .enumerate()
-                .map(|(idx, hit)| CitationRecord {
-                    chunk_id: hit.chunk_id,
-                    document_id: Some(hit.document_id),
-                    page_no: hit.page_no,
-                    rank: u32::try_from(idx + 1).unwrap_or(u32::MAX),
-                    score: hit.score,
-                })
-                .collect();
+            Ok(formatted)
+        },
+    );
 
-            let mut raw_answer = String::new();
-            let app_for_stream = app.clone();
-            let result = llm.synthesize_answer_stream(
-                &question,
-                &hits,
-                &prompt_history,
-                |token| {
-                    if is_run_stopped(session_id) {
-                        return false;
-                    }
-                    add_frame(
-                        &app_for_stream,
-                        session_id,
-                        ChatStreamEvent::Delta {
-                            text: token.to_owned(),
-                        },
-                    );
-                    raw_answer.push_str(token);
-                    true
-                },
-            );
+    let hits = collected_hits;
+    let citations: Vec<CitationRecord> = hits
+        .iter()
+        .enumerate()
+        .map(|(idx, hit)| CitationRecord {
+            chunk_id: hit.chunk_id,
+            document_id: Some(hit.document_id),
+            page_no: hit.page_no,
+            rank: u32::try_from(idx + 1).unwrap_or(u32::MAX),
+            score: hit.score,
+        })
+        .collect();
 
-            let final_answer = match result {
-                Ok(synthesized) => synthesized,
-                Err(_) => {
-                    add_frame(
-                        &app,
-                        session_id,
-                        ChatStreamEvent::Error {
-                            kind: "model_unavailable".to_owned(),
-                            message: "Modèle local non détecté sur localhost:11434 — passages bruts retrouvés :"
-                                .to_owned(),
-                        },
-                    );
-                    let mut lines = vec![
-                        "(Modèle local non détecté sur localhost:11434 — passages bruts retrouvés :)"
-                            .to_owned(),
-                    ];
-                    for hit in &hits {
-                        lines.push(format!("\n[Page {}] {}", hit.page_no.get(), hit.text));
-                    }
-                    lines.join("\n")
-                }
-            };
-
-            let final_answer = if confidence == RetrievalConfidence::Uncertain {
-                format!(
-                    "⚠️ Résultats incertains (correspondance lexicale faible) :\n\n{final_answer}"
-                )
-            } else {
-                final_answer
-            };
-
-            // [n] (numéro d'extrait) -> [citation:<chunk_id>] cliquable côté UI.
-            let final_answer = resolve_citations(&final_answer, &hits);
-            store
-                .update_message(assistant_message_id, &final_answer, &citations)
-                .map_err(|error| error.to_string())?;
-
+    let final_answer = match agent_result {
+        Ok(synthesized) => synthesized,
+        Err(err) => {
+            let detail = format!("Modèle local indisponible ({err}) — passages bruts retrouvés :");
             add_frame(
                 &app,
                 session_id,
-                ChatStreamEvent::Completed {
-                    text: final_answer.clone(),
+                ChatStreamEvent::Error {
+                    kind: "model_unavailable".to_owned(),
+                    message: detail.clone(),
                 },
             );
-            add_frame(&app, session_id, ChatStreamEvent::Done);
-
-            Ok(())
+            let mut lines = vec![format!("({detail})")];
+            for hit in &hits {
+                lines.push(format!("\n[Page {}] {}", hit.page_no.get(), hit.text));
+            }
+            lines.join("\n")
         }
-    }
+    };
+
+    // [n] (numéro d'extrait) -> [citation:<chunk_id>] cliquable côté UI.
+    let final_answer = resolve_citations(&final_answer, &hits);
+    store
+        .update_message(assistant_message_id, &final_answer, &citations)
+        .map_err(|error| error.to_string())?;
+
+    add_frame(
+        &app,
+        session_id,
+        ChatStreamEvent::Completed {
+            text: final_answer.clone(),
+        },
+    );
+    add_frame(&app, session_id, ChatStreamEvent::Done);
+
+    Ok(())
 }
 
 /// Ajoute une frame au registre et l'émet via l'event Tauri.

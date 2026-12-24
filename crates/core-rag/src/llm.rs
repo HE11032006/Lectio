@@ -174,7 +174,39 @@ struct ChatResponse {
 
 #[derive(Deserialize)]
 struct ChatMessageResponse {
+    #[serde(default)]
     content: String,
+    #[serde(default)]
+    tool_calls: Option<Vec<ToolCall>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ToolCall {
+    function: ToolFunctionCall,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ToolFunctionCall {
+    name: String,
+    #[serde(default)]
+    arguments: serde_json::Value,
+}
+
+#[derive(Serialize)]
+struct AgentChatMessage {
+    role: String,
+    content: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tool_calls: Option<Vec<ToolCall>>,
+}
+
+#[derive(Serialize)]
+struct AgentChatRequest<'a> {
+    model: &'a str,
+    messages: &'a [AgentChatMessage],
+    stream: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tools: Vec<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -189,7 +221,7 @@ impl LocalLlmClient {
     pub fn new(config: LocalLlmConfig) -> Self {
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(5))
-            .timeout_read(Duration::from_secs(300))
+            .timeout_read(Duration::from_secs(600))
             .build();
         Self { config, agent }
     }
@@ -446,6 +478,158 @@ Si une information demandée n'est pas dans les extraits, dis-le clairement sans
         }
 
         Ok(full.trim().to_owned())
+    }
+
+    /// Runs an agentic tool-calling loop with Ollama (`/api/chat`) so the model
+    /// decides when to search sources (`search_sources`) or read the document
+    /// (`read_document`) instead of forcing retrieval on greetings.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Llm`] if the local server is unreachable or returns an error.
+    pub fn synthesize_with_tools_stream<F, T>(
+        &self,
+        question: &str,
+        history: &[(String, String)],
+        mut on_token: F,
+        mut on_tool: T,
+    ) -> Result<String, CoreError>
+    where
+        F: FnMut(&str) -> bool,
+        T: FnMut(&str, &serde_json::Value) -> Result<String, CoreError>,
+    {
+        let system_prompt = "Tu es Lectio, un assistant local de révision qui travaille sur les documents de l'utilisateur.\n\
+Tu disposes de deux outils :\n\
+- `search_sources(query)` : cherche des passages pertinents dans les documents sélectionnés (par mots-clés).\n\
+- `read_document(limit)` : lit les premiers passages du document (utile pour un résumé, une vue d'ensemble, ou si `search_sources` ne trouve rien).\n\n\
+Règles :\n\
+1. Si l'utilisateur te salue ou pose une question conversationnelle générale (ex. « salut », « ça va ? », « merci »), réponds directement et naturellement en français sans appeler d'outil.\n\
+2. Pour toute question sur le contenu des documents, appelle `search_sources` (ou `read_document` pour un aperçu général).\n\
+3. Cite les passages utilisés sous la forme [1], [2], … correspondant aux numéros renvoyés par les outils.\n\
+4. Si l'information n'est pas dans les passages obtenus, dis-le clairement sans rien inventer.";
+
+        let tools = vec![
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "search_sources",
+                    "description": "Recherche des passages pertinents dans les documents PDF sélectionnés.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "query": {
+                                "type": "string",
+                                "description": "Mots-clés ou question à rechercher dans les sources."
+                            }
+                        },
+                        "required": ["query"]
+                    }
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "read_document",
+                    "description": "Lit les premiers passages du document sélectionné pour obtenir une vue d'ensemble ou un résumé.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "limit": {
+                                "type": "integer",
+                                "description": "Nombre de passages à lire (entre 1 et 5)."
+                            }
+                        }
+                    }
+                }
+            }),
+        ];
+
+        let mut messages = vec![AgentChatMessage {
+            role: "system".to_owned(),
+            content: system_prompt.to_owned(),
+            tool_calls: None,
+        }];
+        for (role, content) in history {
+            messages.push(AgentChatMessage {
+                role: role.clone(),
+                content: content.clone(),
+                tool_calls: None,
+            });
+        }
+        messages.push(AgentChatMessage {
+            role: "user".to_owned(),
+            content: question.to_owned(),
+            tool_calls: None,
+        });
+
+        let url = format!("{}/api/chat", self.config.base_url.trim_end_matches('/'));
+        let mut final_text = String::new();
+
+        for _step in 0..4 {
+            let resp = self
+                .agent
+                .post(&url)
+                .send_json(AgentChatRequest {
+                    model: &self.config.chat_model,
+                    messages: &messages,
+                    stream: true,
+                    tools: tools.clone(),
+                })
+                .map_err(|err| CoreError::Llm(format!("modèle local indisponible : {err}")))?;
+
+            let reader = BufReader::new(resp.into_reader());
+            let mut step_text = String::new();
+            let mut step_calls: Vec<ToolCall> = Vec::new();
+            let mut stopped = false;
+
+            for line in reader.lines() {
+                let line = line.map_err(|err| CoreError::Llm(format!("flux interrompu : {err}")))?;
+                if line.trim().is_empty() {
+                    continue;
+                }
+                let chunk: ChatStreamChunk = serde_json::from_str(&line)
+                    .map_err(|err| CoreError::Llm(format!("chunk JSON invalide : {err}")))?;
+                if let Some(msg) = chunk.message {
+                    if let Some(calls) = msg.tool_calls {
+                        step_calls.extend(calls);
+                    }
+                    if !msg.content.is_empty() {
+                        step_text.push_str(&msg.content);
+                        if !on_token(&msg.content) {
+                            stopped = true;
+                            break;
+                        }
+                    }
+                }
+                if chunk.done {
+                    break;
+                }
+            }
+
+            if !step_text.is_empty() {
+                final_text.push_str(&step_text);
+            }
+            if stopped || step_calls.is_empty() {
+                break;
+            }
+
+            messages.push(AgentChatMessage {
+                role: "assistant".to_owned(),
+                content: step_text,
+                tool_calls: Some(step_calls.clone()),
+            });
+
+            for call in step_calls {
+                let output = on_tool(&call.function.name, &call.function.arguments)?;
+                messages.push(AgentChatMessage {
+                    role: "tool".to_owned(),
+                    content: output,
+                    tool_calls: None,
+                });
+            }
+        }
+
+        Ok(final_text.trim().to_owned())
     }
 
     /// Generates a Studio artifact (quiz, revision report, or mind map) from document chunks.
