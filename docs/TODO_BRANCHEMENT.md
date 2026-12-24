@@ -6,7 +6,7 @@ Ce document résume tout ce qui reste à connecter entre le frontend (`frontend_
 > **État d'avancement : il ne reste plus beaucoup.**
 > - **UI & Thèmes** : layout 3 colonnes à scroll indépendant, thème clair *Sauge & Papier* et thème sombre *Sauge minéral*, modales note/Studio, flashcards style NotebookLM (flip 3D), quiz arrondi avec niveau/nombre de questions et score final, `ChainOfThought` repliable, `TypingIndicator`, `StreamingText`, `InlineCitation`, loader d'import PDF, timestamps corrigés.
 > - **Backend & RAG** : onboarding persisté en SQLite, détection et téléchargement asynchrone des modèles Ollama (`list_local_models`, `pull_local_model`), boucle agent Ollama avec outils (`search_sources`, `read_document`) et streaming + citations en direct, CLI `textocr-cli` enrichie (`settings`, `reset-onboarding`, `models`, `capabilities`).
-> - **Reste principalement** : hors vague (dossiers, embeddings ONNX, import PDF annulable).
+> - **Hors vague** : dossiers, ONNX, import annulable, recherche hybride, `library_dir` réel, paramètres honnêtes, pull Ollama avec progression.
 
 ---
 
@@ -78,3 +78,16 @@ Les outils affichés sont : **Word**, **PDF**, **Carte mentale**, **Fiches**, **
   - *Ressources* : configurer GPU/CPU et threads d’indexation passés au backend.
   - *Stockage* : afficher la vraie taille utilisée sur disque (`library_dir`), bouton *Ouvrir* le dossier dans l’explorateur Windows, et *Vider* le cache d’aperçus.
   - *Signaler un bug* : exporter un fichier de diagnostic local anonymisé.
+
+---
+
+## 7. Hors vague — dossiers, ONNX, import annulable
+- [x] **Dossiers** : table `library_folders`, commandes `list_folders` / `create_folder` / `rename_folder` / `delete_folder` / `set_document_folder`. L’écran notebooks filtre par dossier et permet de déplacer un PDF.
+- [x] **Embeddings ONNX** : `onnx:multilingual-e5-small` livré avec l’app (`scripts/fetch_bundled_embedder.ps1` + `bundle.resources`). Tract CPU, sans DLL. Le chat reste Ollama.
+- [x] **Import PDF annulable** : `import_pdf` tourne en tâche de fond ; le bouton *Annuler* appelle `cancel_import`. Rien n’est persisté si l’extraction est interrompue.
+- [x] **Recherche hybride** : `search_sources` / `search_document` font BM25 + vecteurs (Ollama ou ONNX) via RRF, sinon BM25 seul.
+- [x] **`library_dir`** : pointeur `library_dir.txt` dans le dossier app ; SQLite et PDF gérés y vivent.
+- [x] **Paramètres** : Ouvrir le dossier, vider `page_cache`, exporter un diagnostic sans texte PDF. GPU / web / plugins / Office : texte honnête, plus de boutons décoratifs.
+- [x] **Pull Ollama** : flux NDJSON + barre de progression (`pull-progress`).
+- [x] **Web** : bouton présent mais inactif (hors ligne strict).
+- [x] **Dossiers** : sous-dossiers + glisser-déposer vers un dossier.
