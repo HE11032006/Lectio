@@ -3,7 +3,8 @@
 use std::{
     collections::HashMap,
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
+    process::Command,
     sync::{Mutex, OnceLock},
     time::Duration,
 };
@@ -1154,7 +1155,6 @@ fn text_format(key: &str, label: &str) -> StudioFormatDto {
 /// The Studio catalogue. Formats needing a local image model, or the Slides
 /// converter, are listed but marked unavailable instead of being simulated.
 fn studio_catalog() -> Vec<StudioFormatDto> {
-    let audio = check_capabilities().audio_studio_available;
     vec![
         text_format("summary", "Markdown"),
         text_format("docx", "Word"),
@@ -1174,13 +1174,9 @@ fn studio_catalog() -> Vec<StudioFormatDto> {
         StudioFormatDto {
             key: "podcast".to_owned(),
             label: "Podcast".to_owned(),
-            requires_model_types: vec!["text_gen".to_owned(), "audio_gen".to_owned()],
-            available: audio,
-            unavailable_reason: if audio {
-                None
-            } else {
-                Some("Whisper + FFmpeg non détectés".to_owned())
-            },
+            requires_model_types: vec!["text_gen".to_owned()],
+            available: true,
+            unavailable_reason: None,
         },
         StudioFormatDto {
             key: "image".to_owned(),
@@ -1259,27 +1255,50 @@ struct ArtifactDto {
     files: Vec<ArtifactFileDto>,
 }
 
-fn artifact_dto(app: &AppHandle, record: &core_rag::ArtifactRecord) -> ArtifactDto {
-    let (ext, mime) = primary_spec(&record.format);
-    let dir = artifacts_dir(app).unwrap_or_else(|_| PathBuf::from("artifacts"));
-    let mut files = Vec::new();
-    let primary_path = dir.join(record.id.to_string()).join(format!("primary.{ext}"));
-    if let Ok(meta) = fs::metadata(&primary_path) {
-        files.push(ArtifactFileDto {
-            role: "primary".to_owned(),
-            mime_type: mime.to_owned(),
-            size_bytes: meta.len(),
-            filename: format!("primary.{ext}"),
-        });
+fn mime_for_filename(name: &str) -> &'static str {
+    match name.rsplit('.').next().unwrap_or("") {
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "pdf" => "application/pdf",
+        "html" => "text/html",
+        "md" => "text/markdown",
+        "wav" => "audio/wav",
+        "mp3" => "audio/mpeg",
+        "json" => "application/json",
+        _ => "application/octet-stream",
     }
-    let preview_path = dir.join(record.id.to_string()).join("preview.html");
-    if let Ok(meta) = fs::metadata(&preview_path) {
-        files.push(ArtifactFileDto {
-            role: "preview".to_owned(),
-            mime_type: "text/html".to_owned(),
-            size_bytes: meta.len(),
-            filename: "preview.html".to_owned(),
-        });
+}
+
+fn artifact_dto(app: &AppHandle, record: &core_rag::ArtifactRecord) -> ArtifactDto {
+    let dir = artifacts_dir(app)
+        .unwrap_or_else(|_| PathBuf::from("artifacts"))
+        .join(record.id.to_string());
+    let mut files = Vec::new();
+    if let Ok(entries) = fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if !meta.is_file() {
+                continue;
+            }
+            if name.starts_with("primary.") {
+                files.push(ArtifactFileDto {
+                    role: "primary".to_owned(),
+                    mime_type: mime_for_filename(&name).to_owned(),
+                    size_bytes: meta.len(),
+                    filename: name,
+                });
+            } else if name == "preview.html" {
+                files.push(ArtifactFileDto {
+                    role: "preview".to_owned(),
+                    mime_type: "text/html".to_owned(),
+                    size_bytes: meta.len(),
+                    filename: name,
+                });
+            }
+        }
     }
     ArtifactDto {
         id: record.id,
@@ -1725,34 +1744,77 @@ fn plain_lines(content: &str) -> Vec<String> {
         .collect()
 }
 
-/// Builds a minimal valid `.docx` from Markdown-ish lines.
-fn make_docx(content: &str) -> Vec<u8> {
+fn docx_paragraph(style: Option<&str>, text: &str) -> String {
+    let props = style.map_or_else(String::new, |id| {
+        format!("<w:pPr><w:pStyle w:val=\"{id}\"/></w:pPr>")
+    });
+    format!(
+        "<w:p>{props}<w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>",
+        xml_escape(text)
+    )
+}
+
+fn markdown_to_docx_paragraphs(content: &str) -> String {
     let mut paragraphs = String::new();
-    for line in plain_lines(content) {
-        paragraphs.push_str(&format!(
-            "<w:p><w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>",
-            xml_escape(&line)
-        ));
+    for raw in content.lines() {
+        let line = raw.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("### ") {
+            paragraphs.push_str(&docx_paragraph(Some("Heading3"), rest.trim()));
+        } else if let Some(rest) = line.strip_prefix("## ") {
+            paragraphs.push_str(&docx_paragraph(Some("Heading2"), rest.trim()));
+        } else if let Some(rest) = line.strip_prefix("# ") {
+            paragraphs.push_str(&docx_paragraph(Some("Heading1"), rest.trim()));
+        } else if let Some(rest) = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")) {
+            paragraphs.push_str(&docx_paragraph(None, &format!("• {rest}")));
+        } else {
+            paragraphs.push_str(&docx_paragraph(None, line.trim_start_matches('#').trim()));
+        }
     }
+    if paragraphs.is_empty() {
+        paragraphs.push_str(&docx_paragraph(None, ""));
+    }
+    paragraphs
+}
+
+/// Builds a `.docx` from Markdown (headings and lists), in the same spirit as SurfSense's markdown path.
+fn make_docx(content: &str) -> Vec<u8> {
+    let paragraphs = markdown_to_docx_paragraphs(content);
     let document = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
          <w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\
          <w:body>{paragraphs}</w:body></w:document>"
     );
+    let styles = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+        <w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\
+        <w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:rPr><w:sz w:val=\"22\"/><w:szCs w:val=\"22\"/></w:rPr></w:style>\
+        <w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:outlineLvl w:val=\"0\"/><w:spacing w:before=\"240\" w:after=\"120\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"32\"/><w:szCs w:val=\"32\"/><w:color w:val=\"3B5249\"/></w:rPr></w:style>\
+        <w:style w:type=\"paragraph\" w:styleId=\"Heading2\"><w:name w:val=\"heading 2\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:outlineLvl w:val=\"1\"/><w:spacing w:before=\"200\" w:after=\"80\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"26\"/><w:szCs w:val=\"26\"/><w:color w:val=\"3B5249\"/></w:rPr></w:style>\
+        <w:style w:type=\"paragraph\" w:styleId=\"Heading3\"><w:name w:val=\"heading 3\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:outlineLvl w:val=\"2\"/><w:spacing w:before=\"160\" w:after=\"80\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"24\"/><w:szCs w:val=\"24\"/><w:color w:val=\"5C6E66\"/></w:rPr></w:style>\
+        </w:styles>";
     let content_types = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
         <Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
         <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
         <Default Extension=\"xml\" ContentType=\"application/xml\"/>\
         <Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>\
+        <Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>\
         </Types>";
     let rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
         <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
         <Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/>\
         </Relationships>";
+    let document_rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+        <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+        <Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>\
+        </Relationships>";
     zip_store(&[
         ("[Content_Types].xml", content_types.as_bytes().to_vec()),
         ("_rels/.rels", rels.as_bytes().to_vec()),
         ("word/document.xml", document.into_bytes()),
+        ("word/styles.xml", styles.as_bytes().to_vec()),
+        ("word/_rels/document.xml.rels", document_rels.as_bytes().to_vec()),
     ])
 }
 
@@ -1815,29 +1877,86 @@ fn make_xlsx(content: &str) -> Vec<u8> {
 }
 
 fn pdf_escape(text: &str) -> String {
-    text.replace('\\', "\\\\")
-        .replace('(', "\\(")
-        .replace(')', "\\)")
+    let mut out = String::new();
+    for ch in text.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '(' => out.push_str("\\("),
+            ')' => out.push_str("\\)"),
+            c if c.is_ascii() => out.push(c),
+            'à' => out.push_str("\\340"),
+            'á' => out.push_str("\\341"),
+            'â' => out.push_str("\\342"),
+            'ä' => out.push_str("\\344"),
+            'ç' => out.push_str("\\347"),
+            'è' => out.push_str("\\350"),
+            'é' => out.push_str("\\351"),
+            'ê' => out.push_str("\\352"),
+            'ë' => out.push_str("\\353"),
+            'î' => out.push_str("\\356"),
+            'ï' => out.push_str("\\357"),
+            'ô' => out.push_str("\\364"),
+            'ö' => out.push_str("\\366"),
+            'ù' => out.push_str("\\371"),
+            'û' => out.push_str("\\373"),
+            'ü' => out.push_str("\\374"),
+            'œ' => out.push_str("oe"),
+            'Œ' => out.push_str("OE"),
+            'À' => out.push_str("\\300"),
+            'É' => out.push_str("\\311"),
+            'È' => out.push_str("\\310"),
+            'Ê' => out.push_str("\\312"),
+            'Ç' => out.push_str("\\307"),
+            _ => out.push('?'),
+        }
+    }
+    out
 }
 
-/// Builds a simple text PDF (Helvetica, 45 lines per page) from generated text.
+fn wrap_pdf_line(line: &str, width: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut rest = line;
+    while !rest.is_empty() {
+        let take = rest.char_indices().nth(width).map_or(rest.len(), |(idx, _)| idx);
+        let (head, tail) = rest.split_at(take.max(1).min(rest.len()));
+        lines.push(head.to_owned());
+        rest = tail;
+    }
+    lines
+}
+
+/// Builds a simple A4 PDF from Markdown-ish text (headings slightly larger).
 fn make_pdf(content: &str) -> Vec<u8> {
-    let mut lines: Vec<String> = Vec::new();
-    for line in plain_lines(content) {
-        let mut rest = line.as_str();
-        while !rest.is_empty() {
-            let take = rest.char_indices().nth(95).map_or(rest.len(), |(idx, _)| idx);
-            let (head, tail) = rest.split_at(take.max(1).min(rest.len()));
-            lines.push(head.to_owned());
-            rest = tail;
+    let mut lines: Vec<(bool, String)> = Vec::new();
+    for raw in content.lines() {
+        let line = raw.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let (heading, text) = if let Some(rest) = line.strip_prefix("### ") {
+            (true, rest.trim().to_owned())
+        } else if let Some(rest) = line.strip_prefix("## ") {
+            (true, rest.trim().to_owned())
+        } else if let Some(rest) = line.strip_prefix("# ") {
+            (true, rest.trim().to_owned())
+        } else if let Some(rest) = line
+            .strip_prefix("- ")
+            .or_else(|| line.strip_prefix("* "))
+        {
+            (false, format!("• {rest}"))
+        } else {
+            (false, line.trim_start_matches('#').trim().to_owned())
+        };
+        let width = if heading { 70 } else { 95 };
+        for wrapped in wrap_pdf_line(&text, width) {
+            lines.push((heading, wrapped));
         }
     }
     if lines.is_empty() {
-        lines.push(String::new());
+        lines.push((false, String::new()));
     }
-    let pages: Vec<&[String]> = lines.chunks(45).collect();
+    let pages: Vec<&[(bool, String)]> = lines.chunks(40).collect();
     let mut objects: Vec<String> = Vec::new();
-    // 1: catalog, 2: pages, 3: font, then per page: page object + content stream.
     let kids: Vec<String> = pages
         .iter()
         .enumerate()
@@ -1849,14 +1968,25 @@ fn make_pdf(content: &str) -> Vec<u8> {
         kids.join(" "),
         pages.len()
     ));
-    objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned());
+    objects.push(
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+            .to_owned(),
+    );
     for (index, page_lines) in pages.iter().enumerate() {
         let content_id = 5 + index * 2;
         objects.push(format!(
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents {content_id} 0 R /Resources << /Font << /F1 3 0 R >> >> >>"
         ));
-        let mut stream = String::from("BT /F1 11 Tf 48 800 Td 14 TL\n");
-        for line in *page_lines {
+        let mut stream = String::from("BT /F1 11 Tf 48 800 Td 16 TL\n");
+        let mut heading_on = false;
+        for (heading, line) in *page_lines {
+            if *heading && !heading_on {
+                stream.push_str("/F1 16 Tf 0.23 0.32 0.29 rg\n");
+                heading_on = true;
+            } else if !heading && heading_on {
+                stream.push_str("/F1 11 Tf 0 0 0 rg\n");
+                heading_on = false;
+            }
             stream.push_str(&format!("({}) Tj T*\n", pdf_escape(line)));
         }
         stream.push_str("ET");
@@ -1884,6 +2014,175 @@ fn make_pdf(content: &str) -> Vec<u8> {
     pdf.into_bytes()
 }
 
+fn podcast_transcript(content: &str) -> String {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(content) else {
+        return content.to_owned();
+    };
+    let title = value
+        .get("title")
+        .and_then(|v| v.as_str())
+        .unwrap_or("Podcast");
+    let mut lines = vec![format!("# {title}"), String::new()];
+    if let Some(entries) = value.get("lines").and_then(|v| v.as_array()) {
+        for entry in entries {
+            let speaker = entry
+                .get("speaker")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Voix");
+            let text = entry.get("text").and_then(|v| v.as_str()).unwrap_or("");
+            if !text.is_empty() {
+                lines.push(format!("**{speaker}:** {text}"));
+                lines.push(String::new());
+            }
+        }
+    }
+    lines.join("\n").trim().to_owned()
+}
+
+fn speak_text_to_wav(text: &str, wav_path: &Path) -> Result<(), String> {
+    #[cfg(not(windows))]
+    {
+        let _ = (text, wav_path);
+        Err("synthèse vocale locale indisponible hors Windows".to_owned())
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let dir = wav_path
+            .parent()
+            .ok_or_else(|| "chemin wav invalide".to_owned())?;
+        let script_txt = dir.join("speak.txt");
+        fs::write(&script_txt, text)
+            .map_err(|error| format!("impossible d'écrire le script vocal : {error}"))?;
+        let wav = wav_path.display().to_string().replace('\'', "''");
+        let txt = script_txt.display().to_string().replace('\'', "''");
+        let command = format!(
+            "Add-Type -AssemblyName System.Speech; \
+             $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; \
+             $s.SetOutputToWaveFile('{wav}'); \
+             Get-Content -LiteralPath '{txt}' -Encoding UTF8 | ForEach-Object {{ if ($_) {{ $s.Speak($_) }} }}; \
+             $s.Dispose()"
+        );
+        let output = Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &command])
+            .creation_flags(0x0800_0000)
+            .output()
+            .map_err(|error| format!("PowerShell indisponible : {error}"))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("synthèse vocale refusée : {stderr}"));
+        }
+        if !wav_path.exists() {
+            return Err("le fichier audio n'a pas été créé".to_owned());
+        }
+        Ok(())
+    }
+}
+
+fn podcast_audio(content: &str) -> Option<Vec<u8>> {
+    let transcript = podcast_transcript(content);
+    if transcript.trim().is_empty() {
+        return None;
+    }
+    let dir = std::env::temp_dir().join(format!("lectio-podcast-{}", std::process::id()));
+    fs::create_dir_all(&dir).ok()?;
+    let wav_path = dir.join("episode.wav");
+    speak_text_to_wav(&transcript.replace("**", ""), &wav_path).ok()?;
+    let bytes = fs::read(&wav_path).ok()?;
+    let _ = fs::remove_dir_all(&dir);
+    Some(bytes)
+}
+
+fn run_hidden(cmd: &mut Command) -> std::io::Result<std::process::Output> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd.output()
+}
+
+fn command_ok(name: &str, arg: &str) -> bool {
+    run_hidden(Command::new(name).arg(arg)).is_ok_and(|output| output.status.success())
+}
+
+fn binary_present(name: &str, arg: &str) -> bool {
+    run_hidden(Command::new(name).arg(arg)).is_ok()
+}
+
+fn whisper_available() -> bool {
+    binary_present("whisper", "--help") || binary_present("whisper-cli", "-h")
+}
+
+fn transcribe_wav_file(path: &Path) -> Result<String, String> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| "fichier audio temporaire invalide".to_owned())?;
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("dictation");
+    let path_s = path.to_string_lossy().into_owned();
+    let dir_s = dir.to_string_lossy().into_owned();
+    let out_stem = dir.join(stem).to_string_lossy().into_owned();
+    if binary_present("whisper", "--help") {
+        let output = run_hidden(
+            Command::new("whisper").args([
+                path_s.as_str(),
+                "--language",
+                "French",
+                "--output_format",
+                "txt",
+                "--output_dir",
+                dir_s.as_str(),
+                "--fp16",
+                "False",
+            ]),
+        )
+        .map_err(|error| format!("Whisper indisponible : {error}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "transcription refusée : {}",
+                String::from_utf8_lossy(&output.stderr)
+            ));
+        }
+    } else if binary_present("whisper-cli", "-h") {
+        let output = run_hidden(
+            Command::new("whisper-cli").args([
+                "-l",
+                "fr",
+                "-f",
+                path_s.as_str(),
+                "-otxt",
+                "-of",
+                out_stem.as_str(),
+            ]),
+        )
+        .map_err(|error| format!("whisper-cli indisponible : {error}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "transcription refusée : {}",
+                String::from_utf8_lossy(&output.stderr)
+            ));
+        }
+    } else {
+        return Err(
+            "Whisper n'est pas installé. Installez-le pour dicter en local.".to_owned(),
+        );
+    }
+    let txt = dir.join(format!("{stem}.txt"));
+    let alt = PathBuf::from(format!("{}.txt", path.display()));
+    let text = fs::read_to_string(&txt)
+        .or_else(|_| fs::read_to_string(&alt))
+        .map_err(|_| "Whisper n'a pas produit de texte".to_owned())?;
+    let trimmed = text.trim().to_owned();
+    if trimmed.is_empty() {
+        Err("aucun texte reconnu".to_owned())
+    } else {
+        Ok(trimmed)
+    }
+}
+
 /// Writes `primary.<ext>` (converted per format) and `preview.html` on disk.
 fn write_artifact_files(
     app: &AppHandle,
@@ -1894,21 +2193,29 @@ fn write_artifact_files(
     let dir = artifacts_dir(app)?.join(artifact_id.to_string());
     fs::create_dir_all(&dir)
         .map_err(|error| format!("impossible de créer le dossier de l'artefact : {error}"))?;
-    let (ext, _) = primary_spec(format);
-    let primary: Vec<u8> = match format {
-        "docx" => make_docx(content),
-        "xlsx" => make_xlsx(content),
-        "pdf" => make_pdf(content),
-        _ => content.as_bytes().to_vec(),
+    let (bytes, ext) = match format {
+        "docx" => (make_docx(content), "docx"),
+        "xlsx" => (make_xlsx(content), "xlsx"),
+        "pdf" => (make_pdf(content), "pdf"),
+        "podcast" => match podcast_audio(content) {
+            Some(wav) => (wav, "wav"),
+            None => (podcast_transcript(content).into_bytes(), "md"),
+        },
+        _ => (content.as_bytes().to_vec(), primary_spec(format).0),
     };
-    fs::write(dir.join(format!("primary.{ext}")), primary)
+    fs::write(dir.join(format!("primary.{ext}")), bytes)
         .map_err(|error| format!("écriture de l'artefact impossible : {error}"))?;
+    let preview_body = if format == "podcast" {
+        podcast_transcript(content)
+    } else {
+        content.to_owned()
+    };
     let preview = if format == "html" {
         content.to_owned()
     } else {
         format!(
             "<!doctype html><html><head><meta charset=\"utf-8\"><style>body{{font-family:sans-serif;padding:24px;line-height:1.5}}pre{{white-space:pre-wrap}}</style></head><body><pre>{}</pre></body></html>",
-            xml_escape(content)
+            xml_escape(&preview_body)
         )
     };
     fs::write(dir.join("preview.html"), preview)
@@ -2021,25 +2328,46 @@ fn delete_note(app: AppHandle, note_id: i64) -> Result<(), String> {
 struct LocalCapabilities {
     ocr_available: bool,
     audio_studio_available: bool,
+    whisper_available: bool,
 }
 
-/// Checks whether optional local tools (Tesseract OCR, Whisper/FFmpeg for Audio Studio) are available.
+/// Checks whether optional local tools (Tesseract OCR, Whisper/FFmpeg) are available.
 #[tauri::command]
 fn check_capabilities() -> LocalCapabilities {
     let ocr_available = TesseractOcr::is_available();
-    let whisper_ok = std::process::Command::new("whisper")
-        .arg("--help")
-        .output()
-        .is_ok_and(|o| o.status.success());
-    let ffmpeg_ok = std::process::Command::new("ffmpeg")
-        .arg("-version")
-        .output()
-        .is_ok_and(|o| o.status.success());
+    let whisper_ok = whisper_available();
+    let ffmpeg_ok = command_ok("ffmpeg", "-version");
 
     LocalCapabilities {
         ocr_available,
         audio_studio_available: whisper_ok && ffmpeg_ok,
+        whisper_available: whisper_ok,
     }
+}
+
+/// Transcribes a local WAV (base64) with Whisper when the binary is installed.
+#[tauri::command]
+fn transcribe_audio(audio_base64: String) -> Result<String, String> {
+    if !whisper_available() {
+        return Err(
+            "Whisper n'est pas installé. Installez-le pour dicter en local.".to_owned(),
+        );
+    }
+    let bytes = BASE64_STANDARD
+        .decode(audio_base64.trim())
+        .map_err(|error| format!("audio invalide : {error}"))?;
+    if bytes.len() < 44 {
+        return Err("enregistrement trop court".to_owned());
+    }
+    let dir = std::env::temp_dir().join(format!("lectio-stt-{}", std::process::id()));
+    fs::create_dir_all(&dir)
+        .map_err(|error| format!("impossible de préparer la dictée : {error}"))?;
+    let wav_path = dir.join("dictation.wav");
+    fs::write(&wav_path, bytes)
+        .map_err(|error| format!("impossible d'écrire l'audio : {error}"))?;
+    let text = transcribe_wav_file(&wav_path);
+    let _ = fs::remove_dir_all(&dir);
+    text
 }
 
 /// Lists models installed on the local Ollama server, with their capabilities.
@@ -2304,6 +2632,7 @@ pub fn run() {
             list_notes,
             delete_note,
             check_capabilities,
+            transcribe_audio,
             list_local_models,
             pull_local_model,
             app_version,
@@ -2315,4 +2644,33 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod export_tests {
+    use super::{make_docx, make_pdf, podcast_transcript};
+
+    #[test]
+    fn docx_is_a_zip() {
+        let bytes = make_docx("# Titre\n\nUn paragraphe\n- puce");
+        assert_eq!(&bytes[..2], b"PK");
+        assert!(bytes.len() > 200);
+    }
+
+    #[test]
+    fn pdf_has_header_and_winansi_font() {
+        let bytes = make_pdf("# Titre\nCafé et révision");
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.starts_with("%PDF"));
+        assert!(text.contains("/WinAnsiEncoding"));
+    }
+
+    #[test]
+    fn podcast_transcript_from_json() {
+        let raw = r#"{"title":"Révision","lines":[{"speaker":"Léa","text":"Bonjour"}]}"#;
+        let out = podcast_transcript(raw);
+        assert!(out.contains("# Révision"));
+        assert!(out.contains("Léa"));
+        assert!(out.contains("Bonjour"));
+    }
 }
