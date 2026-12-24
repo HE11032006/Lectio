@@ -1671,6 +1671,43 @@ impl Store {
         Ok(())
     }
 
+    /// Moves a folder under `parent_id` (`None` = workspace root). Refuses cycles.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::InvalidData`] if the parent is missing or would create a cycle.
+    pub fn set_folder_parent(&self, id: i64, parent_id: Option<i64>) -> Result<(), CoreError> {
+        if Some(id) == parent_id {
+            return Err(CoreError::InvalidData(
+                "un dossier ne peut pas être son propre parent".to_owned(),
+            ));
+        }
+        if let Some(pid) = parent_id {
+            if self.folder(pid)?.is_none() {
+                return Err(CoreError::InvalidData(format!("dossier parent introuvable : {pid}")));
+            }
+            let mut cursor = Some(pid);
+            let mut guard = 0_u8;
+            while let Some(current) = cursor {
+                if current == id {
+                    return Err(CoreError::InvalidData(
+                        "ce déplacement créerait une boucle de dossiers".to_owned(),
+                    ));
+                }
+                cursor = self.folder(current)?.and_then(|folder| folder.parent_id);
+                guard = guard.saturating_add(1);
+                if guard > 64 {
+                    break;
+                }
+            }
+        }
+        self.conn.execute(
+            "UPDATE library_folders SET parent_id = ?1 WHERE id = ?2",
+            params![parent_id, id],
+        )?;
+        Ok(())
+    }
+
     /// Moves a document to a folder (`None` = workspace root).
     ///
     /// # Errors
@@ -2412,6 +2449,13 @@ mod tests {
         store.delete_folder(folder.id)?;
         assert!(store.folder(folder.id)?.is_none());
         assert_eq!(store.document(doc_id)?.and_then(|d| d.folder_id), None);
+
+        let parent = store.create_folder(1, "Cours", None)?;
+        let child = store.create_folder(1, "S1", Some(parent.id))?;
+        assert_eq!(store.folder(child.id)?.and_then(|f| f.parent_id), Some(parent.id));
+        assert!(store.set_folder_parent(parent.id, Some(child.id)).is_err());
+        store.set_folder_parent(child.id, None)?;
+        assert_eq!(store.folder(child.id)?.and_then(|f| f.parent_id), None);
         Ok(())
     }
 

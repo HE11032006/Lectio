@@ -126,6 +126,17 @@ struct PullRequest<'a> {
     stream: bool,
 }
 
+#[derive(Deserialize)]
+struct PullProgressLine {
+    #[serde(default)]
+    status: String,
+    #[serde(default)]
+    total: u64,
+    #[serde(default)]
+    completed: u64,
+    error: Option<String>,
+}
+
 #[derive(Serialize)]
 struct ShowRequest<'a> {
     model: &'a str,
@@ -286,18 +297,52 @@ impl LocalLlmClient {
     ///
     /// Returns [`CoreError::Llm`] if the download fails or the server is unreachable.
     pub fn pull_local_model(&self, model: &str) -> Result<(), CoreError> {
+        self.pull_local_model_progress(model, |_, _, _| {})
+    }
+
+    /// Like [`Self::pull_local_model`], calling `on_progress(completed, total, status)` on each stream line.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Llm`] if the download fails or the server is unreachable.
+    pub fn pull_local_model_progress<F>(
+        &self,
+        model: &str,
+        mut on_progress: F,
+    ) -> Result<(), CoreError>
+    where
+        F: FnMut(u64, u64, &str),
+    {
         let url = format!("{}/api/pull", self.config.base_url.trim_end_matches('/'));
         let pull_agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(3))
             .timeout_read(Duration::from_secs(600))
             .build();
-        pull_agent
+        let response = pull_agent
             .post(&url)
             .send_json(PullRequest {
                 model,
-                stream: false,
+                stream: true,
             })
             .map_err(|err| CoreError::Llm(format!("échec du téléchargement de {model} : {err}")))?;
+        let reader = BufReader::new(response.into_reader());
+        for line in reader.lines() {
+            let line = line.map_err(|err| CoreError::Llm(format!("flux pull interrompu : {err}")))?;
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let parsed: PullProgressLine = serde_json::from_str(trimmed).unwrap_or(PullProgressLine {
+                status: trimmed.to_owned(),
+                total: 0,
+                completed: 0,
+                error: None,
+            });
+            if let Some(error) = parsed.error.filter(|value| !value.is_empty()) {
+                return Err(CoreError::Llm(format!("échec du téléchargement de {model} : {error}")));
+            }
+            on_progress(parsed.completed, parsed.total, &parsed.status);
+        }
         Ok(())
     }
 
