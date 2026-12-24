@@ -54,6 +54,14 @@ const TESSERACT_GUIDE_URL = "https://github.com/UB-Mannheim/tesseract/wiki";
 const WHISPER_GUIDE_URL = "https://github.com/openai/whisper#setup";
 const OLLAMA_GUIDE_URL = "https://ollama.com/download";
 
+function readableAppError(err: unknown): string {
+  const raw = (err instanceof Error ? err.message : String(err)).replace(/^Error:\s*/i, "");
+  if (/command\s+\S+\s+not found/i.test(raw)) {
+    return "Lectio n’a pas pu exécuter cette action. Relance l’application après l’avoir recompilée.";
+  }
+  return raw;
+}
+
 async function openExternalGuide(url: string) {
   if (isTauri()) {
     const { openUrl } = await import("@tauri-apps/plugin-opener");
@@ -983,7 +991,7 @@ function App() {
           role="alert"
           className="fixed top-3 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-light-error-container text-light-on-error-container text-body-md shadow-md flex items-center gap-2"
         >
-          <span>{statusError}</span>
+          <span>{readableAppError(statusError)}</span>
           <button type="button" onClick={() => setStatusError(null)} className="font-bold">×</button>
         </div>
       )}
