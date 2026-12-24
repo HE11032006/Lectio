@@ -171,9 +171,19 @@ struct ChatMessage<'a> {
     content: &'a str,
 }
 
+const CHAT_KEEP_ALIVE: &str = "30m";
+
 #[derive(Serialize)]
 struct OllamaOptions {
     num_ctx: u32,
+}
+
+#[derive(Serialize)]
+struct GenerateRequest<'a> {
+    model: &'a str,
+    prompt: &'a str,
+    stream: bool,
+    keep_alive: &'a str,
 }
 
 #[derive(Serialize)]
@@ -246,6 +256,35 @@ impl LocalLlmClient {
             .timeout_read(Duration::from_secs(600))
             .build();
         Self { config, agent }
+    }
+
+    /// Loads the chat model into Ollama memory without generating a reply.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CoreError::Llm`] if Ollama is unreachable or refuses the model.
+    pub fn preload_chat_model(&self) -> Result<(), CoreError> {
+        if self.config.chat_model.trim().is_empty() {
+            return Ok(());
+        }
+        let url = format!(
+            "{}/api/generate",
+            self.config.base_url.trim_end_matches('/')
+        );
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(2))
+            .timeout_read(Duration::from_secs(180))
+            .build();
+        agent
+            .post(&url)
+            .send_json(GenerateRequest {
+                model: &self.config.chat_model,
+                prompt: "",
+                stream: false,
+                keep_alive: CHAT_KEEP_ALIVE,
+            })
+            .map_err(|err| CoreError::Llm(format!("préchargement impossible : {err}")))?;
+        Ok(())
     }
 
     /// Lists models already installed on the local Ollama server (`GET /api/tags`).
@@ -511,7 +550,7 @@ Si une information demandée n'est pas dans les extraits, dis-le clairement sans
                 model: &self.config.chat_model,
                 messages,
                 stream: true,
-                keep_alive: "30m",
+                keep_alive: CHAT_KEEP_ALIVE,
                 options: OllamaOptions { num_ctx: 4096 },
             })
             .map_err(|err| CoreError::Llm(format!("modèle local indisponible : {err}")))?;
@@ -639,7 +678,7 @@ Règles :\n\
                     model: &self.config.chat_model,
                     messages: &messages,
                     stream: true,
-                    keep_alive: "30m",
+                    keep_alive: CHAT_KEEP_ALIVE,
                     options: OllamaOptions { num_ctx: 4096 },
                     tools: tools.clone(),
                 })
@@ -840,7 +879,7 @@ Règles :\n\
                     },
                 ],
                 stream: false,
-                keep_alive: "30m",
+                keep_alive: CHAT_KEEP_ALIVE,
                 options: OllamaOptions { num_ctx: 4096 },
             })
             .map_err(|err| CoreError::Llm(format!("modèle local indisponible : {err}")))?

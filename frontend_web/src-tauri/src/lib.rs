@@ -1002,26 +1002,6 @@ async fn run_chat_stream(
 
     let agent_result = if is_small_volume && !small_volume_chunks.is_empty() {
         collected_hits = small_volume_chunks;
-        let items: Vec<serde_json::Value> = collected_hits
-            .iter()
-            .enumerate()
-            .map(|(idx, hit)| {
-                serde_json::json!({
-                    "chunkId": hit.chunk_id.get(),
-                    "documentId": Some(hit.document_id.get()),
-                    "pageNo": hit.page_no.get(),
-                    "rank": idx + 1,
-                    "score": hit.score,
-                })
-            })
-            .collect();
-        add_frame(
-            &app_for_stream,
-            session_id,
-            ChatStreamEvent::Citations {
-                items: serde_json::json!(items),
-            },
-        );
         add_frame(
             &app_for_stream,
             session_id,
@@ -1198,27 +1178,6 @@ async fn run_chat_stream(
                     }
                 }
 
-                let items: Vec<serde_json::Value> = collected_hits
-                    .iter()
-                    .enumerate()
-                    .map(|(idx, hit)| {
-                        serde_json::json!({
-                            "chunkId": hit.chunk_id.get(),
-                            "documentId": Some(hit.document_id.get()),
-                            "pageNo": hit.page_no.get(),
-                            "rank": idx + 1,
-                            "score": hit.score,
-                        })
-                    })
-                    .collect();
-                add_frame(
-                    &app_for_stream,
-                    session_id,
-                    ChatStreamEvent::Citations {
-                        items: serde_json::json!(items),
-                    },
-                );
-
                 Ok(formatted)
             },
         )
@@ -1263,6 +1222,25 @@ async fn run_chat_stream(
         .update_message(assistant_message_id, &final_answer, &citations)
         .map_err(|error| error.to_string())?;
 
+    let citation_items: Vec<serde_json::Value> = citations
+        .iter()
+        .map(|citation| {
+            serde_json::json!({
+                "chunkId": citation.chunk_id.get(),
+                "documentId": citation.document_id.map(|id| id.get()),
+                "pageNo": citation.page_no.get(),
+                "rank": citation.rank,
+                "score": citation.score,
+            })
+        })
+        .collect();
+    add_frame(
+        &app,
+        session_id,
+        ChatStreamEvent::Citations {
+            items: serde_json::json!(citation_items),
+        },
+    );
     add_frame(
         &app,
         session_id,
@@ -2730,6 +2708,25 @@ fn transcribe_audio(audio_base64: String) -> Result<String, String> {
     text
 }
 
+fn spawn_chat_warmup(app: AppHandle, model: Option<String>) {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Ok(db_path) = database_path(&app) else {
+            return;
+        };
+        let Ok(store) = Store::open(&db_path) else {
+            return;
+        };
+        let config = llm_config_from_store(&store, model);
+        let _ = LocalLlmClient::new(config).preload_chat_model();
+    });
+}
+
+/// Loads the configured chat model into Ollama RAM in the background.
+#[tauri::command]
+fn warmup_chat_model(app: AppHandle, model: Option<String>) {
+    spawn_chat_warmup(app, model);
+}
+
 /// Lists Ollama models plus ONNX embedding bundles under `models_dir`.
 #[tauri::command]
 async fn list_local_models(app: AppHandle) -> Result<Vec<LocalModelInfo>, String> {
@@ -3077,6 +3074,10 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            spawn_chat_warmup(app.handle().clone(), None);
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             list_library_documents,
             list_workspaces,
@@ -3121,6 +3122,7 @@ pub fn run() {
             delete_note,
             check_capabilities,
             transcribe_audio,
+            warmup_chat_model,
             list_local_models,
             pull_local_model,
             app_version,
