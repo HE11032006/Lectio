@@ -152,8 +152,8 @@ html.dark .paper-wash {
 
 @media (hover: hover) {
   .notebook-card:hover .notebook-icon {
-    background-color: #F3E9DF;
-    border-color: rgba(160, 126, 92, 0.35);
+    background-color: #E7EDE9;
+    border-color: rgba(59, 82, 73, 0.3);
   }
   html.dark .notebook-card:hover .notebook-icon {
     background-color: var(--c-surface-container-high, #31403A);
@@ -179,8 +179,8 @@ html.dark .paper-wash {
 
 @media (hover: hover) {
   .soft-row:hover {
-    background-color: #F3E9DF;
-    box-shadow: inset 0 0 0 1px rgba(160, 126, 92, 0.18);
+    background-color: #E7EDE9;
+    box-shadow: inset 0 0 0 1px rgba(59, 82, 73, 0.16);
   }
 }
 
@@ -202,9 +202,9 @@ button:not(:disabled) {
 @media (hover: hover) {
   button:not(:disabled):not(.bg-light-primary):not(.bg-light-error):hover {
     box-shadow:
-      inset 0 0 0 9999px rgba(150, 116, 82, 0.075),
-      0 4px 10px -6px rgba(104, 77, 52, 0.32),
-      0 1px 2px rgba(104, 77, 52, 0.14);
+      inset 0 0 0 9999px rgba(59, 82, 73, 0.065),
+      0 4px 10px -6px rgba(59, 82, 73, 0.28),
+      0 1px 2px rgba(59, 82, 73, 0.12);
   }
   html.dark button:not(:disabled):not(.bg-light-primary):not(.bg-light-error):hover {
     box-shadow:
