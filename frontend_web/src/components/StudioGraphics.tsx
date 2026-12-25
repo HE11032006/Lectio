@@ -99,7 +99,7 @@ export function MarkdownNoteView({
   for (const raw of lines) {
     const line = raw.trimEnd();
     if (!line.trim()) {
-      if (blocks.at(-1)?.type !== "gap") blocks.push({ type: "gap", text: "" });
+      if (blocks[blocks.length - 1]?.type !== "gap") blocks.push({ type: "gap", text: "" });
       continue;
     }
     if (line.startsWith("### ")) blocks.push({ type: "h3", text: line.slice(4).trim() });

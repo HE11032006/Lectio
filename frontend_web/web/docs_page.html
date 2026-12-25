@@ -120,19 +120,19 @@ globalThis.tailwind.config = {
         'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.75px', fontWeight: '500' }],
         'display-md': ['48px', { lineHeight: '54px', letterSpacing: '-1px', fontWeight: '500' }],
         'display-md-mobile': ['30px', { lineHeight: '36px', letterSpacing: '-0.5px', fontWeight: '500' }],
-        'headline-lg': ['36px', { lineHeight: '42px', letterSpacing: '-0.75px', fontWeight: '500' }],
-        'headline-lg-mobile': ['26px', { lineHeight: '32px', letterSpacing: '-0.5px', fontWeight: '500' }],
-        'headline-md': ['28px', { lineHeight: '34px', letterSpacing: '-0.5px', fontWeight: '500' }],
-        'headline-sm': ['22px', { lineHeight: '28px', letterSpacing: '-0.25px', fontWeight: '500' }],
-        'title-lg': ['20px', { lineHeight: '28px', letterSpacing: '-0.2px', fontWeight: '500' }],
-        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '500' }],
-        'body-lg': ['18px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
-        'body-md': ['15px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
-        'body-sm': ['13px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
-        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
-        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
-        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
-        'code-sm': ['13px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'headline-lg': ['40px', { lineHeight: '46px', letterSpacing: '-0.75px', fontWeight: '500' }],
+        'headline-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.5px', fontWeight: '500' }],
+        'headline-md': ['32px', { lineHeight: '38px', letterSpacing: '-0.5px', fontWeight: '500' }],
+        'headline-sm': ['26px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '500' }],
+        'title-lg': ['22px', { lineHeight: '30px', letterSpacing: '-0.2px', fontWeight: '500' }],
+        'title-md': ['18px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '500' }],
+        'body-lg': ['20px', { lineHeight: '32px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['17px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['15px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['13px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'code-sm': ['15px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
       },
       transitionDuration: {
         'state-change': '150ms',
@@ -204,6 +204,22 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
     #sidebar-backdrop {
       transition: opacity 0.35s ease;
     }
+    .beta-pill {
+      display: inline-flex;
+      align-items: center;
+      margin-left: 6px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      border: 1px solid rgba(242, 237, 226, 0.22);
+      background: rgba(242, 237, 226, 0.08);
+      color: #F2EDE2;
+      font-family: Geist, sans-serif;
+      font-size: 10px;
+      line-height: 14px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      font-weight: 500;
+    }
   </style>
 </head>
 <body class="bg-canvas-black text-dark-on-surface font-body antialiased selection:bg-accent/30 selection:text-hero-paper-light">
@@ -223,6 +239,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
             <path d="M7.5 8h2M7.5 11.5h2M14.5 8h2M14.5 11.5h2" stroke-linecap="round"></path>
           </svg>
           <span data-design-text-token="title-md" class="font-title text-title-md text-hero-paper-light tracking-tight">Lectio Docs</span>
+          <span class="beta-pill">Beta</span>
         </a>
         <button id="sidebar-collapse-btn" type="button" aria-label="Réduire le menu latéral" class="inline-flex items-center justify-center w-8 h-8 rounded-sm text-dark-on-surface-variant hover:bg-dark-surface-container hover:text-hero-paper-light transition-colors duration-state-change">
           <span class="material-symbols-outlined text-[18px]" aria-hidden="true">dock_to_left</span>
@@ -277,6 +294,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
           </button>
           <a href="accueil_page.html" class="lg:hidden flex items-center gap-gutter-xs text-hero-paper-light font-title text-title-md">
             <span data-design-text-token="title-md">Lectio Docs</span>
+            <span class="beta-pill">Beta</span>
           </a>
         </div>
 
@@ -298,7 +316,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
       <div class="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_224px] gap-gutter-xl px-gutter-lg sm:px-gutter-xl py-gutter-lg max-w-6xl w-full mx-auto">
 
         <!-- Center Article Column -->
-        <article id="doc-article" class="min-w-0 max-w-3xl w-full mx-auto flex flex-col gap-gutter-lg">
+        <article id="doc-article" class="min-w-0 max-w-4xl w-full mx-auto flex flex-col gap-gutter-lg">
           <!-- Article Header -->
           <div class="flex flex-col gap-gutter-sm">
             <h1 id="doc-title" data-component-id="typography-headline" data-component-type="typography" data-component-variant="headline" data-design-text-token="headline-lg" class="font-headline text-headline-lg-mobile md:text-headline-lg text-hero-paper-light text-balance">

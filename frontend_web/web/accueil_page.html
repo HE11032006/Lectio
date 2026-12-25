@@ -120,19 +120,19 @@ globalThis.tailwind.config = {
         'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.75px', fontWeight: '500' }],
         'display-md': ['48px', { lineHeight: '54px', letterSpacing: '-1px', fontWeight: '500' }],
         'display-md-mobile': ['30px', { lineHeight: '36px', letterSpacing: '-0.5px', fontWeight: '500' }],
-        'headline-lg': ['36px', { lineHeight: '42px', letterSpacing: '-0.75px', fontWeight: '500' }],
-        'headline-lg-mobile': ['26px', { lineHeight: '32px', letterSpacing: '-0.5px', fontWeight: '500' }],
-        'headline-md': ['28px', { lineHeight: '34px', letterSpacing: '-0.5px', fontWeight: '500' }],
-        'headline-sm': ['22px', { lineHeight: '28px', letterSpacing: '-0.25px', fontWeight: '500' }],
-        'title-lg': ['20px', { lineHeight: '28px', letterSpacing: '-0.2px', fontWeight: '500' }],
-        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '500' }],
-        'body-lg': ['18px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
-        'body-md': ['15px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
-        'body-sm': ['13px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
-        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
-        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
-        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
-        'code-sm': ['13px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'headline-lg': ['40px', { lineHeight: '46px', letterSpacing: '-0.75px', fontWeight: '500' }],
+        'headline-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.5px', fontWeight: '500' }],
+        'headline-md': ['32px', { lineHeight: '38px', letterSpacing: '-0.5px', fontWeight: '500' }],
+        'headline-sm': ['26px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '500' }],
+        'title-lg': ['22px', { lineHeight: '30px', letterSpacing: '-0.2px', fontWeight: '500' }],
+        'title-md': ['18px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '500' }],
+        'body-lg': ['20px', { lineHeight: '32px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['17px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['15px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['13px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'code-sm': ['15px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
       },
       transitionDuration: {
         'state-change': '150ms',
@@ -405,14 +405,29 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
     .hero-rail-icon--cast { background: linear-gradient(145deg, #FBCFE8 0%, #DB2777 100%); }
     .hero-rail-icon--settings { background: linear-gradient(145deg, #C4B5FD 0%, #6D28D9 100%); }
     .hero-rail-icon--import { background: linear-gradient(145deg, #99F6E4 0%, #0F9F8A 100%); }
+    .beta-pill {
+      display: inline-flex;
+      align-items: center;
+      margin-left: 8px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid rgba(242, 237, 226, 0.22);
+      background: rgba(242, 237, 226, 0.08);
+      color: #F2EDE2;
+      font-family: Geist, sans-serif;
+      font-size: 11px;
+      line-height: 16px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      font-weight: 500;
+    }
     .hero-stage {
       position: relative;
       z-index: 2;
-      min-height: 460px;
+      min-height: 560px;
       border-radius: 18px 0 0 0;
       overflow: hidden;
-      background:
-        radial-gradient(ellipse 80% 70% at 50% 35%, #2E4032 0%, #14151C 60%, #0A0B0F 100%);
+      background: #0A0B0F;
       border: 1px solid rgba(242, 237, 226, 0.1);
       border-right: 0;
       border-bottom: 0;
@@ -428,27 +443,33 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
       align-items: center;
       justify-content: center;
       pointer-events: none;
-      color: rgba(242, 237, 226, 0.12);
+      color: rgba(242, 237, 226, 0.1);
+      z-index: 0;
+    }
+    .hero-stage.has-frame .hero-stage-mark {
+      display: none;
     }
     .hero-stage-mark svg {
       width: 72px;
       height: 72px;
     }
     .hero-stage video {
-      position: relative;
+      position: absolute;
+      inset: 0;
       z-index: 1;
       display: block;
       width: 100%;
       height: 100%;
-      min-height: 460px;
+      min-height: 560px;
       object-fit: cover;
       object-position: top left;
-      background: transparent;
-      transition: opacity 0.35s ease;
-    }
-    .hero-stage video:not([src]),
-    .hero-stage video.is-switching {
+      background: #0A0B0F;
       opacity: 0;
+      pointer-events: none;
+    }
+    .hero-stage video.is-front {
+      z-index: 2;
+      opacity: 1;
     }
     html, body {
       overflow-x: clip;
@@ -531,6 +552,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
             <path d="M7.5 8h2M7.5 11.5h2M14.5 8h2M14.5 11.5h2" stroke-linecap="round"></path>
           </svg>
           <span data-design-text-token="title-md" class="font-title text-title-md tracking-tight">Lectio</span>
+          <span class="beta-pill">Beta</span>
         </a>
 
         <nav class="hidden lg:flex items-center gap-8" aria-label="Navigation principale">
@@ -550,7 +572,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
             <span data-design-text-token="label-md">GitHub</span>
           </a>
 
-          <a href="#download" class="inline-flex items-center justify-center gap-1 rounded-full bg-hero-paper-light text-[#1A1B16] px-3 sm:px-4 py-1.5 font-label text-label-md btn-step">
+          <a href="https://github.com/HE11032006/Lectio/releases/latest" class="js-download-win inline-flex items-center justify-center gap-1 rounded-full bg-hero-paper-light text-[#1A1B16] px-3 sm:px-4 py-1.5 font-label text-label-md btn-step">
             <span data-design-text-token="label-md">Télécharger</span>
           </a>
 
@@ -596,7 +618,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
 
           <!-- Hero CTAs -->
           <div class="flex flex-wrap items-center justify-center gap-gutter-md rise rise-3">
-            <a href="#download" class="btn-step inline-flex items-center justify-center gap-gutter-sm rounded-full bg-light-inverse-surface text-light-inverse-on-surface px-gutter-lg py-gutter-sm font-label text-label-lg">
+            <a href="https://github.com/HE11032006/Lectio/releases/latest" class="js-download-win btn-step inline-flex items-center justify-center gap-gutter-sm rounded-full bg-light-inverse-surface text-light-inverse-on-surface px-gutter-lg py-gutter-sm font-label text-label-lg">
               <span data-design-text-token="label-lg">Télécharger pour Windows</span>
             </a>
             <a href="https://github.com/HE11032006/Lectio" target="_blank" rel="noopener noreferrer" class="btn-step inline-flex items-center justify-center gap-gutter-sm rounded-full bg-light-surface-container-lowest/75 text-light-on-background px-gutter-lg py-gutter-sm font-label text-label-lg hover:bg-light-surface-container-lowest">
@@ -606,13 +628,17 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
 
           <!-- Trust / Tech Stack Strip -->
           <div class="w-full pt-gutter-lg flex flex-col items-center gap-gutter-md">
-            <p class="font-label text-label-sm text-light-on-background/70 rise rise-4">
-              <span data-design-text-token="label-sm">Tourne sur ta machine. Rien n’est envoyé ailleurs.</span></p>
-            
+            <p class="font-label text-label-md text-light-on-background/75 rise rise-4">
+              Phase beta. Uniquement disponible sur Windows pour le moment.
+            </p>
+            <p class="font-label text-label-sm text-light-on-background/70">
+              Tourne sur ta machine. Rien n’est envoyé ailleurs.
+            </p>
           </div>
+        </div>
 
           <!-- Showcase: thin job rail + matching Lectio clip. Drop files in web/media/. -->
-          <div class="hero-showcase w-full mt-gutter-lg text-left rise rise-5">
+          <div class="hero-showcase w-full max-w-[90rem] mx-auto mt-gutter-lg text-left rise rise-5">
             <aside class="hero-rail" aria-label="Démonstrations Lectio">
               <div class="hero-rail-head">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
@@ -621,37 +647,37 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
                 </svg>
                 <span class="font-label text-label-md">Lectio</span>
               </div>
-              <button type="button" class="hero-rail-tab" data-demo="interroger" data-src="media/interroger.mp4" aria-pressed="true">
+              <button type="button" class="hero-rail-tab" data-demo="interroger" data-src="media/poser_question.mp4" aria-pressed="true">
                 <span class="hero-rail-icon hero-rail-icon--ask" aria-hidden="true">
                   <svg viewBox="0 0 16 16" fill="none"><path d="M3 4.4A2.2 2.2 0 0 1 5.2 2.2h5.6A2.2 2.2 0 0 1 13 4.4v3.9a2.2 2.2 0 0 1-2.2 2.2H8.2L5.4 12.8v-2.3h-.2A2.2 2.2 0 0 1 3 8.3V4.4Z" fill="#fff" fill-opacity=".95"/><path d="M5.6 5.4h4.8M5.6 7.4h3" stroke="#7E22CE" stroke-width="1.2" stroke-linecap="round"/></svg>
                 </span>
                 <span class="font-label text-label-md">Interroger tes PDF</span>
               </button>
-              <button type="button" class="hero-rail-tab" data-demo="citation" data-src="media/citation.mp4" aria-pressed="false">
+              <button type="button" class="hero-rail-tab" data-demo="citation" data-src="media/voir_source.mp4" aria-pressed="false">
                 <span class="hero-rail-icon hero-rail-icon--cite" aria-hidden="true">
                   <svg viewBox="0 0 16 16" fill="none"><rect x="3.4" y="2.2" width="9.2" height="11.6" rx="1.6" fill="#fff" fill-opacity=".95"/><path d="M5.4 5h5.2M5.4 7.2h5.2" stroke="#A16207" stroke-width="1.15" stroke-linecap="round"/><rect x="5.2" y="9" width="4.2" height="2.4" rx=".7" fill="#EAB308"/></svg>
                 </span>
                 <span class="font-label text-label-md">Ouvrir la page citée</span>
               </button>
-              <button type="button" class="hero-rail-tab" data-demo="note" data-src="media/note.mp4" aria-pressed="false">
+              <button type="button" class="hero-rail-tab" data-demo="note" data-src="media/creer_note.mp4" aria-pressed="false">
                 <span class="hero-rail-icon hero-rail-icon--note" aria-hidden="true">
                   <svg viewBox="0 0 16 16" fill="none"><path d="M10.9 2.6a1.5 1.5 0 0 1 2.1 2.1L7 10.7l-2.8.7.7-2.8 6-6Z" fill="#fff" fill-opacity=".95"/><path d="M3.4 13.4h9.2" stroke="#fff" stroke-opacity=".95" stroke-width="1.3" stroke-linecap="round"/></svg>
                 </span>
                 <span class="font-label text-label-md">Écrire une note</span>
               </button>
-              <button type="button" class="hero-rail-tab" data-demo="fiches-quiz" data-src="media/fiches-quiz.mp4" aria-pressed="false">
+              <button type="button" class="hero-rail-tab" data-demo="fiches-quiz" data-src="media/flashcards.mp4" aria-pressed="false">
                 <span class="hero-rail-icon hero-rail-icon--quiz" aria-hidden="true">
                   <svg viewBox="0 0 16 16" fill="none"><rect x="2.4" y="4" width="8" height="9.4" rx="1.4" fill="#fff" fill-opacity=".5"/><rect x="5.4" y="2.4" width="8.2" height="9.4" rx="1.4" fill="#fff" fill-opacity=".97"/><path d="m7.6 7.2 1.3 1.3 2.6-2.7" stroke="#6D5AE6" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
                 </span>
                 <span class="font-label text-label-md">Fiches et quiz</span>
               </button>
-              <button type="button" class="hero-rail-tab" data-demo="parametres" data-src="media/parametres.mp4" aria-pressed="false">
+              <button type="button" class="hero-rail-tab" data-demo="parametres" data-src="media/gerer_lectio.mp4" aria-pressed="false">
                 <span class="hero-rail-icon hero-rail-icon--settings" aria-hidden="true">
                   <svg viewBox="0 0 16 16" fill="none"><path d="M6.4 2.3h3.2l.4 1.5a4.7 4.7 0 0 1 1.2.7l1.5-.4 1.6 2.8-1.2 1a4.8 4.8 0 0 1 0 1.4l1.2 1-1.6 2.8-1.5-.4a4.7 4.7 0 0 1-1.2.7l-.4 1.5H6.4l-.4-1.5a4.7 4.7 0 0 1-1.2-.7l-1.5.4L1.7 10l1.2-1a4.8 4.8 0 0 1 0-1.4l-1.2-1 1.6-2.8 1.5.4a4.7 4.7 0 0 1 1.2-.7l.4-1.5Z" fill="#fff" fill-opacity=".95"/><circle cx="8" cy="8" r="1.85" fill="#5B21B6"/></svg>
                 </span>
                 <span class="font-label text-label-md">Gérer Lectio</span>
               </button>
-              <button type="button" class="hero-rail-tab" data-demo="import" data-src="media/import.mp4" aria-pressed="false">
+              <button type="button" class="hero-rail-tab" data-demo="import" data-src="media/importer_pdf.mp4" aria-pressed="false">
                 <span class="hero-rail-icon hero-rail-icon--import" aria-hidden="true">
                   <svg viewBox="0 0 16 16" fill="none"><path d="M4.8 2.2h4.4l3.4 3.4v7.2a1.4 1.4 0 0 1-1.4 1.4H4.8a1.4 1.4 0 0 1-1.4-1.4V3.6a1.4 1.4 0 0 1 1.4-1.4Z" fill="#fff" fill-opacity=".95"/><path d="M8 11.4V7.2M6.2 9 8 7.2 9.8 9" stroke="#0F766E" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>
                 </span>
@@ -666,11 +692,10 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
                   <path d="M20 5.5A2.5 2.5 0 0 0 17.5 3H12v17h5.5a2.5 2.5 0 0 1 2.5 2.5v-17Z" stroke-linejoin="round"></path>
                 </svg>
               </div>
-              <video id="hero-demo-video" muted loop playsinline autoplay preload="metadata" aria-label="Démonstration Lectio"></video>
+              <video class="hero-demo-video" muted loop playsinline preload="auto" aria-label="Démonstration Lectio"></video>
+              <video class="hero-demo-video" muted loop playsinline preload="auto" aria-hidden="true"></video>
             </div>
           </div>
-
-        </div>
       </section>
 
       <section id="produits" class="py-section-lg px-gutter-md lg:px-gutter-xl bg-canvas-black">
@@ -841,12 +866,24 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
 
             <div class="faq-item rounded-lg bg-card-dark border border-card-border overflow-hidden">
               <button type="button" aria-expanded="false" class="faq-trigger w-full px-gutter-md sm:px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-dark-surface-container-low">
-                <span class="font-title text-title-md text-dark-on-surface">Ça marche sur Mac ou sur téléphone ?</span>
+                <span class="font-title text-title-md text-dark-on-surface">Sur quelles plateformes Lectio est disponible ?</span>
                 <span class="faq-icon shrink-0 text-dark-on-surface-variant" aria-hidden="true"></span>
               </button>
               <div class="faq-panel">
                 <div class="faq-panel-inner">
-                  <p class="font-body text-body-md text-dark-on-surface-variant text-pretty">Pour l’instant Lectio est une app Windows. Pas d’app téléphone. Le site docs s’ouvre dans le navigateur, l’app de révision non.</p>
+                  <p class="font-body text-body-md text-dark-on-surface-variant text-pretty">L’application de révision n’est proposée que sur Windows 10 et 11 (64 bits). Pas de version Mac, Linux, iPhone ou Android. Le site et la documentation s’ouvrent dans n’importe quel navigateur.</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="faq-item rounded-lg bg-card-dark border border-card-border overflow-hidden">
+              <button type="button" aria-expanded="false" class="faq-trigger w-full px-gutter-md sm:px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-dark-surface-container-low">
+                <span class="font-title text-title-md text-dark-on-surface">Qu’est-ce que j’installe en cliquant sur Télécharger ?</span>
+                <span class="faq-icon shrink-0 text-dark-on-surface-variant" aria-hidden="true"></span>
+              </button>
+              <div class="faq-panel">
+                <div class="faq-panel-inner">
+                  <p class="font-body text-body-md text-dark-on-surface-variant text-pretty">L’installeur Windows de Lectio (fichier .exe). Il pose l’app sur le PC : import PDF, recherche locale, citations, Studio. Ollama n’est pas dedans ; tu l’installes à part si tu veux le chat.</p>
                 </div>
               </div>
             </div>
@@ -873,13 +910,16 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
             Reprenez le contrôle de vos révisions
           </h2>
           <div class="flex flex-wrap items-center justify-center gap-gutter-md">
-            <a href="https://github.com/HE11032006/Lectio/releases" target="_blank" rel="noopener noreferrer" class="btn-step inline-flex items-center justify-center rounded-full bg-dark-inverse-surface text-dark-inverse-on-surface px-gutter-lg py-gutter-sm font-label text-label-lg">
+            <a href="https://github.com/HE11032006/Lectio/releases/latest" class="js-download-win btn-step inline-flex items-center justify-center rounded-full bg-dark-inverse-surface text-dark-inverse-on-surface px-gutter-lg py-gutter-sm font-label text-label-lg">
               <span data-design-text-token="label-lg">Télécharger pour Windows</span>
             </a>
             <a href="https://github.com/HE11032006/Lectio" target="_blank" rel="noopener noreferrer" class="btn-step inline-flex items-center justify-center rounded-full bg-dark-surface-container-high/80 text-dark-on-surface border border-card-border px-gutter-lg py-gutter-sm font-label text-label-lg hover:bg-dark-surface-container-highest">
               <span data-design-text-token="label-lg">Voir le code</span>
             </a>
           </div>
+          <p class="font-body text-body-sm text-dark-on-surface-variant max-w-md">
+            Installeur Windows (.exe). Lectio et la recherche dans tes PDF. Ollama, pour le chat, s’installe à part.
+          </p>
         </div>
       </section>
 
@@ -896,6 +936,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
               <path d="M7.5 8h2M7.5 11.5h2M14.5 8h2M14.5 11.5h2" stroke-linecap="round"></path>
             </svg>
             <span class="font-title text-title-md tracking-tight">Lectio</span>
+            <span class="beta-pill">Beta</span>
           </a>
 
           <nav class="flex flex-wrap items-center gap-gutter-lg" aria-label="Navigation pied de page">
@@ -903,7 +944,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
             <a href="#faq" class="font-label text-label-md text-dark-on-surface-variant hover:text-dark-on-surface transition-colors duration-state-change">FAQ</a>
             <a href="docs_page.html" class="font-label text-label-md text-dark-on-surface-variant hover:text-dark-on-surface transition-colors duration-state-change">Docs</a>
             <a href="https://github.com/HE11032006/Lectio" target="_blank" rel="noopener noreferrer" class="font-label text-label-md text-dark-on-surface-variant hover:text-dark-on-surface transition-colors duration-state-change">GitHub</a>
-            <a href="#download" class="font-label text-label-md text-dark-on-surface-variant hover:text-dark-on-surface transition-colors duration-state-change">Télécharger</a>
+            <a href="https://github.com/HE11032006/Lectio/releases/latest" class="js-download-win font-label text-label-md text-dark-on-surface-variant hover:text-dark-on-surface transition-colors duration-state-change">Télécharger</a>
           </nav>
         </div>
 
@@ -912,7 +953,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
             © 2026 Lectio · Design by <a href="https://euloge.me/fr/about" target="_blank" rel="noopener noreferrer" class="text-dark-on-surface underline hover:text-accent transition-colors duration-state-change">Euloge</a>. All rights reserved.
           </p>
           <span class="font-label text-label-sm text-dark-on-surface-variant">
-            Free and open source
+            Phase beta · Free and open source
           </span>
         </div>
       </div>
@@ -939,30 +980,53 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
       }
 
       var heroTabs = document.querySelectorAll('.hero-rail-tab');
-      var heroVideo = document.getElementById('hero-demo-video');
+      var heroStage = document.querySelector('.hero-stage');
+      var heroVideos = Array.prototype.slice.call(document.querySelectorAll('.hero-demo-video'));
+      var pendingDemo = null;
+
+      function playWhenReady(video) {
+        var playAttempt = video.play();
+        if (playAttempt && typeof playAttempt.catch === 'function') {
+          playAttempt.catch(function () {});
+        }
+      }
 
       function playDemo(tab) {
-        if (!heroVideo || !tab) return;
+        if (!heroVideos.length || !tab) return;
         var src = tab.getAttribute('data-src');
         heroTabs.forEach(function (t) {
           t.setAttribute('aria-pressed', t === tab ? 'true' : 'false');
         });
-        if (!src || heroVideo.getAttribute('src') === src) return;
-        heroVideo.classList.add('is-switching');
-        window.setTimeout(function () {
-          heroVideo.setAttribute('src', src);
-          heroVideo.load();
-          var playAttempt = heroVideo.play();
-          if (playAttempt && typeof playAttempt.catch === 'function') {
-            playAttempt.catch(function () {});
+        if (!src) return;
+        var front = heroVideos.find(function (v) { return v.classList.contains('is-front'); }) || heroVideos[0];
+        if (front.getAttribute('data-clip') === src) return;
+        pendingDemo = src;
+        var incoming = front === heroVideos[0] ? heroVideos[1] : heroVideos[0];
+        if (!incoming) incoming = front;
+        incoming.setAttribute('data-clip', src);
+        incoming.src = src;
+        incoming.load();
+        function reveal() {
+          if (pendingDemo !== src) return;
+          incoming.classList.add('is-front');
+          incoming.removeAttribute('aria-hidden');
+          if (incoming !== front) {
+            front.classList.remove('is-front');
+            front.setAttribute('aria-hidden', 'true');
+            front.pause();
           }
-        }, 180);
-      }
-
-      if (heroVideo) {
-        heroVideo.addEventListener('loadeddata', function () {
-          heroVideo.classList.remove('is-switching');
-        });
+          if (heroStage) heroStage.classList.add('has-frame');
+          playWhenReady(incoming);
+        }
+        if (incoming.readyState >= 2) {
+          reveal();
+        } else {
+          incoming.addEventListener('loadeddata', reveal, { once: true });
+          incoming.addEventListener('error', function () {
+            if (pendingDemo === src) pendingDemo = null;
+          }, { once: true });
+        }
+        playWhenReady(incoming);
       }
 
       var heroRail = document.querySelector('.hero-rail');
@@ -980,19 +1044,38 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
         });
       }
 
-      if (heroVideo) {
-        heroVideo.addEventListener('error', function () {
-          heroVideo.removeAttribute('src');
-        });
-      }
-
       heroTabs.forEach(function (tab) {
         tab.addEventListener('click', function () {
           playDemo(tab);
         });
+        var src = tab.getAttribute('data-src');
+        if (!src) return;
+        var warm = document.createElement('video');
+        warm.preload = 'auto';
+        warm.muted = true;
+        warm.src = src;
       });
 
       if (heroTabs.length) playDemo(heroTabs[0]);
+
+      fetch('https://api.github.com/repos/HE11032006/Lectio/releases/latest', {
+        headers: { Accept: 'application/vnd.github+json' }
+      }).then(function (res) {
+        if (!res.ok) return null;
+        return res.json();
+      }).then(function (release) {
+        if (!release || !release.assets) return;
+        var assets = release.assets;
+        var exe = assets.find(function (asset) {
+          return /\.exe$/i.test(asset.name) && /setup|nsis|x64/i.test(asset.name);
+        }) || assets.find(function (asset) {
+          return /\.exe$/i.test(asset.name);
+        });
+        if (!exe || !exe.browser_download_url) return;
+        document.querySelectorAll('.js-download-win').forEach(function (link) {
+          link.href = exe.browser_download_url;
+        });
+      }).catch(function () {});
 
       var faqTriggers = document.querySelectorAll('.faq-trigger');
       faqTriggers.forEach(function (trigger) {
