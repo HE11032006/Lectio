@@ -1897,6 +1897,10 @@ async fn run_studio_job(
             None,
         )
         .map_err(|error| error.to_string())?;
+    let _ = app.emit(
+        "studio-artifact-updated",
+        serde_json::json!({ "artifactId": artifact_id, "status": "processing" }),
+    );
 
     let result = generate_artifact_content(&store, &app, &document_ids, &format, prompt.as_deref(), chat_model.clone());
     match result {
@@ -2837,7 +2841,7 @@ fn check_for_updates(app: AppHandle) -> Result<UpdateCheckResult, String> {
         .timeout_connect(Duration::from_secs(4))
         .timeout_read(Duration::from_secs(8))
         .build();
-    let url = "https://api.github.com/repos/HE11032006/RAG-IA/releases/latest";
+    let url = "https://api.github.com/repos/HE11032006/Lectio/releases/latest";
     let response = match agent
         .get(url)
         .set("User-Agent", "Lectio")

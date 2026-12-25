@@ -70,10 +70,90 @@ export function StudioArtifactView({
     }
   }
 
+  return <MarkdownNoteView content={content} />;
+}
+
+function renderInline(text: string) {
+  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, i) => {
+    if (part.startsWith("**") && part.endsWith("**")) {
+      return (
+        <strong key={i} className="font-medium text-light-on-surface">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    return <span key={i}>{part}</span>;
+  });
+}
+
+export function MarkdownNoteView({
+  title,
+  content,
+}: {
+  title?: string;
+  content: string;
+}) {
+  const lines = content.replace(/\r\n/g, "\n").split("\n");
+  const blocks: { type: "h1" | "h2" | "h3" | "p" | "li" | "gap"; text: string }[] = [];
+  for (const raw of lines) {
+    const line = raw.trimEnd();
+    if (!line.trim()) {
+      if (blocks.at(-1)?.type !== "gap") blocks.push({ type: "gap", text: "" });
+      continue;
+    }
+    if (line.startsWith("### ")) blocks.push({ type: "h3", text: line.slice(4).trim() });
+    else if (line.startsWith("## ")) blocks.push({ type: "h2", text: line.slice(3).trim() });
+    else if (line.startsWith("# ")) blocks.push({ type: "h1", text: line.slice(2).trim() });
+    else if (/^[-*•]\s+/.test(line)) blocks.push({ type: "li", text: line.replace(/^[-*•]\s+/, "") });
+    else blocks.push({ type: "p", text: line.replace(/^>\s?/, "") });
+  }
+
   return (
-    <div className="font-body text-body-md text-light-on-surface-variant whitespace-pre-wrap">
-      {content}
-    </div>
+    <article className="mx-auto w-full max-w-[42rem] py-2">
+      {title ? (
+        <h1 className="font-headline text-[28px] leading-tight tracking-[-0.03em] text-light-on-surface mb-6">
+          {title}
+        </h1>
+      ) : null}
+      {blocks.map((block, i) => {
+        if (block.type === "gap") return <div key={i} className="h-3" />;
+        if (block.type === "h1") {
+          return (
+            <h2 key={i} className="font-headline text-[22px] leading-snug text-light-on-surface mt-7 mb-2">
+              {renderInline(block.text)}
+            </h2>
+          );
+        }
+        if (block.type === "h2") {
+          return (
+            <h3 key={i} className="font-headline text-[18px] leading-snug text-light-on-surface mt-6 mb-2">
+              {renderInline(block.text)}
+            </h3>
+          );
+        }
+        if (block.type === "h3") {
+          return (
+            <h4 key={i} className="font-label text-[15px] font-semibold text-light-on-surface mt-4 mb-1.5">
+              {renderInline(block.text)}
+            </h4>
+          );
+        }
+        if (block.type === "li") {
+          return (
+            <div key={i} className="flex gap-2.5 pl-1 py-[3px]">
+              <span className="mt-[9px] w-1.5 h-1.5 rounded-full bg-light-on-surface-variant shrink-0" />
+              <p className="font-body text-[15px] leading-7 text-light-on-surface/90">{renderInline(block.text)}</p>
+            </div>
+          );
+        }
+        return (
+          <p key={i} className="font-body text-[15px] leading-7 text-light-on-surface/90 mb-2">
+            {renderInline(block.text)}
+          </p>
+        );
+      })}
+    </article>
   );
 }
 
