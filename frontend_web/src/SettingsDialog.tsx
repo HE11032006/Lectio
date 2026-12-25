@@ -24,14 +24,8 @@ export type SettingsTabKey =
   | "audio-models"
   | "embedding-model"
   | "studio"
-  | "resources"
   | "storage"
   | "office-support"
-  | "network"
-  | "plugins"
-  | "license"
-  | "report-issue"
-  | "access"
   | "about";
 
 export type LocalModelInfo = {
@@ -694,35 +688,6 @@ function SettingsDialog({
         },
       ],
     },
-    network: {
-      title: "Réseau",
-      desc: "Lectio ne quitte pas cet appareil. Pas de recherche web, pas de compte distant.",
-      rows: [],
-    },
-    plugins: {
-      title: "Plugins",
-      desc: "Cette version n’installe aucun plugin tiers.",
-      rows: [],
-    },
-    license: {
-      title: "Licence",
-      desc: "Lectio Desktop fonctionne avec une licence locale, sans compte ni télémétrie.",
-      rows: [
-        { title: "Licence locale", desc: "Active sur cet appareil", options: ["Active"], primary: true },
-      ],
-    },
-    access: {
-      title: "Accès",
-      desc: "Un seul utilisateur local : aucune donnée ne quitte cet appareil.",
-      rows: [
-        { title: "Utilisateur local", desc: username || "Profil local sans compte", options: ["Cet appareil uniquement"], primary: true },
-      ],
-    },
-    resources: {
-      title: "Ressources",
-      desc: "Ce que Lectio utilise vraiment sur cette machine — rien n’est simulé.",
-      rows: [],
-    },
     storage: {
       title: "Stockage",
       desc: "Dossier bibliothèque (SQLite, PDF gérés, cache d’aperçus). Changer d’emplacement n’y déplace pas les fichiers déjà importés.",
@@ -731,11 +696,6 @@ function SettingsDialog({
     "office-support": {
       title: "Prise en charge d’Office",
       desc: "Lectio n’embarque pas LibreOffice. Word et PDF du Studio sont générés localement sans suite Office.",
-      rows: [],
-    },
-    "report-issue": {
-      title: "Signaler un bug",
-      desc: "Exportez un journal technique anonymisé (sans aucun contenu de vos PDF).",
       rows: [],
     },
     about: {
@@ -767,21 +727,13 @@ function SettingsDialog({
     {
       group: "Système",
       items: [
-        { id: "resources", icon: "memory", label: "Ressources" },
         { id: "storage", icon: "hard_drive", label: "Stockage" },
         { id: "office-support", icon: "description", label: "Office" },
-        { id: "network", icon: "language", label: "Réseau" },
-        { id: "plugins", icon: "extension", label: "Plugins" },
       ],
     },
     {
       group: "Application",
-      items: [
-        { id: "license", icon: "verified", label: "Licence" },
-        { id: "access", icon: "lock", label: "Accès" },
-        { id: "report-issue", icon: "bug_report", label: "Signaler un bug" },
-        { id: "about", icon: "info", label: "À propos" },
-      ],
+      items: [{ id: "about", icon: "info", label: "À propos" }],
     },
   ];
 
@@ -828,10 +780,10 @@ function SettingsDialog({
                         type="button"
                         onClick={() => setTab(item.id)}
                         aria-current={selected ? "page" : undefined}
-                        className={`w-full flex items-center gap-2.5 px-2 py-2 rounded-sm font-body text-[13px] leading-5 text-left transition-colors ${
+                        className={`w-full flex items-center gap-2 px-2 py-1 rounded-md font-body text-[13px] leading-5 text-left transition-colors ${
                           selected
-                            ? "font-medium bg-light-surface-container text-light-on-surface"
-                            : "text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface"
+                            ? "font-medium bg-light-primary/12 text-light-on-surface"
+                            : "text-light-on-surface-variant hover:bg-light-primary/8 hover:text-light-on-surface"
                         }`}
                       >
                         <span
@@ -996,30 +948,8 @@ function SettingsDialog({
                 </div>
               )}
 
-              {(tab === "resources" ||
-                tab === "storage" ||
-                tab === "network" ||
-                tab === "plugins" ||
-                tab === "office-support" ||
-                tab === "image-models" ||
-                tab === "report-issue") && (
+              {(tab === "storage" || tab === "office-support" || tab === "image-models") && (
                 <div className="flex flex-col gap-5">
-                  {tab === "resources" && (
-                    <ul className="flex flex-col gap-4 font-body text-[13px] leading-5 text-light-on-surface-variant">
-                      <li>
-                        <span className="font-medium text-light-on-surface">Chat et embeddings Ollama</span>
-                        {" — "}le GPU ou le CPU est choisi par Ollama, pas par Lectio.
-                      </li>
-                      <li>
-                        <span className="font-medium text-light-on-surface">Import PDF</span>
-                        {" — "}un fichier à la fois, extraction synchrone (Pdfium + OCR si Tesseract est là).
-                      </li>
-                      <li>
-                        <span className="font-medium text-light-on-surface">ONNX</span>
-                        {" — "}tract sur CPU, sans DLL ONNX Runtime.
-                      </li>
-                    </ul>
-                  )}
                   {tab === "storage" && (
                     <>
                       <p className="font-mono text-[13px] leading-5 text-light-on-surface break-all">
@@ -1069,16 +999,6 @@ function SettingsDialog({
                       )}
                     </>
                   )}
-                  {tab === "network" && (
-                    <p className="font-body text-[13px] leading-5 text-light-on-surface-variant">
-                      Le bouton Web du chat est désactivé. Rien n’est envoyé hors de la machine.
-                    </p>
-                  )}
-                  {tab === "plugins" && (
-                    <p className="font-body text-[13px] leading-5 text-light-on-surface-variant">
-                      Pas de magasin de plugins. Les outils (Studio, OCR, Whisper) sont des binaires locaux optionnels.
-                    </p>
-                  )}
                   {tab === "office-support" && (
                     <p className="font-body text-[13px] leading-5 text-light-on-surface-variant">
                       Pas de module LibreOffice à activer. L’export Word (docx) et PDF est déjà généré par Lectio.
@@ -1089,30 +1009,6 @@ function SettingsDialog({
                       Indisponible : aucun générateur d’images n’est installé avec Lectio.
                     </p>
                   )}
-                  {tab === "report-issue" && (
-                    <>
-                      <p className="font-body text-[13px] leading-5 text-light-on-surface-variant">
-                        Le fichier ne contient que des compteurs et des noms de modèles, pas vos cours.
-                      </p>
-                      <button
-                        type="button"
-                        className={primaryButton}
-                        onClick={() => {
-                          if (!isTauri()) return;
-                          void invoke<string>("export_diagnostics")
-                            .then((path) => setStorageNotice(`Écrit dans ${path}`))
-                            .catch((err) => setStorageNotice(String(err)));
-                        }}
-                      >
-                        Exporter le diagnostic
-                      </button>
-                      {storageNotice && tab === "report-issue" && (
-                        <p role="status" className="font-body text-[13px] leading-5 text-light-on-surface-variant break-all">
-                          {storageNotice}
-                        </p>
-                      )}
-                    </>
-                  )}
                 </div>
               )}
 
@@ -1120,13 +1016,9 @@ function SettingsDialog({
                 tab !== "chat-models" &&
                 tab !== "embedding-model" &&
                 tab !== "about" &&
-                tab !== "resources" &&
                 tab !== "storage" &&
-                tab !== "network" &&
-                tab !== "plugins" &&
                 tab !== "office-support" &&
                 tab !== "image-models" &&
-                tab !== "report-issue" &&
                 activeSection.rows.map((row, idx) => {
                   const key = `${tab}-${idx}`;
                   const currentIdx = rowIndices[key] ?? 0;
