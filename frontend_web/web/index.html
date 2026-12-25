@@ -1,0 +1,1123 @@
+<!DOCTYPE html><html lang="fr" class="dark scroll-smooth"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lectio. RAG PDF local, hybride et vérifiable</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'accent': '#7D9B82',
+        'hero-paper-light': '#F2EDE2',
+        'hero-sage-mid': '#8CA891',
+        'hero-sage-deep': '#2E4032',
+        'canvas-black': '#0A0B0F',
+        'card-dark': '#14151C',
+        'card-border': '#272833',
+        'success': '#22C55E',
+        'warning': '#F59E0B',
+        'light-primary': '#2C4DD6',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#4A68F0',
+        'light-on-primary-container': '#FFFBFF',
+        'light-secondary': '#505B93',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#B5C0FF',
+        'light-on-secondary-container': '#424D84',
+        'light-tertiary': '#954500',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#BB5800',
+        'light-on-tertiary-container': '#FFFBFF',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#FBF8FF',
+        'light-on-background': '#1A1B23',
+        'light-surface': '#FBF8FF',
+        'light-surface-dim': '#DAD9E4',
+        'light-surface-bright': '#FBF8FF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F4F2FE',
+        'light-surface-container': '#EEEDF8',
+        'light-surface-container-high': '#E8E7F3',
+        'light-surface-container-highest': '#E2E1ED',
+        'light-on-surface': '#1A1B23',
+        'light-surface-variant': '#E1E1F3',
+        'light-on-surface-variant': '#444654',
+        'light-outline': '#747686',
+        'light-outline-variant': '#C4C5D7',
+        'light-inverse-surface': '#0A0B0F',
+        'light-inverse-on-surface': '#F1EFFB',
+        'light-inverse-primary': '#B9C3FF',
+        'dark-primary': '#B9C3FF',
+        'dark-on-primary': '#00228B',
+        'dark-primary-container': '#6F88FF',
+        'dark-on-primary-container': '#00062F',
+        'dark-secondary': '#B9C3FF',
+        'dark-on-secondary': '#212C61',
+        'dark-secondary-container': '#3A457C',
+        'dark-on-secondary-container': '#AAB5F3',
+        'dark-tertiary': '#FFB68B',
+        'dark-on-tertiary': '#522300',
+        'dark-tertiary-container': '#E1721F',
+        'dark-on-tertiary-container': '#190600',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#0A0B0F',
+        'dark-on-background': '#F4F4F8',
+        'dark-surface': '#0A0B0F',
+        'dark-surface-dim': '#0A0B0F',
+        'dark-surface-bright': '#2A2B36',
+        'dark-surface-container-lowest': '#07080B',
+        'dark-surface-container-low': '#12131A',
+        'dark-surface-container': '#161720',
+        'dark-surface-container-high': '#1E202B',
+        'dark-surface-container-highest': '#272936',
+        'dark-on-surface': '#F4F4F8',
+        'dark-surface-variant': '#272833',
+        'dark-on-surface-variant': '#A8AAB8',
+        'dark-outline': '#6E7080',
+        'dark-outline-variant': '#272833',
+        'dark-inverse-surface': '#FFFFFF',
+        'dark-inverse-on-surface': '#0A0B0F',
+        'dark-inverse-primary': '#2F50D8',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '10px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section-sm': '48px',
+        'section-md': '72px',
+        'section-lg': '96px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Space Grotesk"', 'sans-serif'],
+        'headline': ['"Space Grotesk"', 'sans-serif'],
+        'title': ['"Geist"', 'sans-serif'],
+        'body': ['"Geist"', 'sans-serif'],
+        'label': ['"Geist"', 'sans-serif'],
+        'code': ['"Geist Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['64px', { lineHeight: '70px', letterSpacing: '-1.5px', fontWeight: '500' }],
+        'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.75px', fontWeight: '500' }],
+        'display-md': ['48px', { lineHeight: '54px', letterSpacing: '-1px', fontWeight: '500' }],
+        'display-md-mobile': ['30px', { lineHeight: '36px', letterSpacing: '-0.5px', fontWeight: '500' }],
+        'headline-lg': ['40px', { lineHeight: '46px', letterSpacing: '-0.75px', fontWeight: '500' }],
+        'headline-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.5px', fontWeight: '500' }],
+        'headline-md': ['32px', { lineHeight: '38px', letterSpacing: '-0.5px', fontWeight: '500' }],
+        'headline-sm': ['26px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '500' }],
+        'title-lg': ['22px', { lineHeight: '30px', letterSpacing: '-0.2px', fontWeight: '500' }],
+        'title-md': ['18px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '500' }],
+        'body-lg': ['20px', { lineHeight: '32px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['17px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['15px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['13px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'code-sm': ['15px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '280ms',
+        'surface-exit': '180ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block; width: 1em; height: 1em; line-height: 1 !important;
+      box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+    .hero-atmosphere {
+      background:
+        radial-gradient(ellipse 95% 68% at 50% 16%, #F2EDE2 0%, #CBD6C7 28%, #8CA891 56%, #2E4032 82%, #0A0B0F 100%);
+    }
+    .feature-gradient-indigo {
+      background: linear-gradient(135deg, #1E2B22 0%, #4E6B55 52%, #9AB29E 100%);
+    }
+    .feature-gradient-violet {
+      background: linear-gradient(135deg, #253228 0%, #5A7760 52%, #B5C2B2 100%);
+    }
+    .feature-gradient-sky {
+      background: linear-gradient(135deg, #1B281F 0%, #4A6851 55%, #A3B8A5 100%);
+    }
+    .feature-gradient-slate {
+      background: linear-gradient(135deg, #141C16 0%, #2E4032 55%, #5E7A64 100%);
+    }
+    .cta-atmosphere {
+      background:
+        radial-gradient(ellipse 105% 95% at 50% 100%, #B8C4B4 0%, #49604E 35%, #223025 66%, #0A0B0F 94%);
+    }
+    #site-header {
+      background: transparent;
+    }
+    #produits,
+    #faq,
+    #download,
+    #studio,
+    #diagnostics {
+      scroll-margin-top: 5.5rem;
+    }
+    .nav-scrolled .header-bar {
+      background-color: rgba(14, 16, 14, 0.88);
+      border-color: rgba(125, 155, 130, 0.28);
+      box-shadow: 0 12px 32px -16px rgba(0, 0, 0, 0.55);
+    }
+    .nav-link {
+      position: relative;
+    }
+    .nav-link::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: -5px;
+      height: 1px;
+      background: currentColor;
+      transform: scaleX(0);
+      transform-origin: left;
+      transition: transform 0.28s ease;
+    }
+    .nav-link:hover::after,
+    .nav-link:focus-visible::after {
+      transform: scaleX(1);
+    }
+    .btn-step {
+      transition: transform 0.18s ease, opacity 0.18s ease, background-color 0.18s ease;
+    }
+    .btn-step:hover { transform: translateY(-2px); }
+    .btn-step:active { transform: translateY(1px); }
+    @media (prefers-reduced-motion: no-preference) {
+      .rise { animation: rise 0.8s cubic-bezier(0.22, 1, 0.36, 1) both; }
+      .rise-2 { animation-delay: 0.09s; }
+      .rise-3 { animation-delay: 0.18s; }
+      .rise-4 { animation-delay: 0.28s; }
+      .rise-5 { animation-delay: 0.4s; }
+      .reveal {
+        opacity: 0;
+        transform: translateY(18px);
+      }
+      .reveal.in {
+        opacity: 1;
+        transform: none;
+        transition: opacity 0.7s ease, transform 0.7s ease;
+      }
+    }
+    @keyframes rise {
+      from { opacity: 0; transform: translateY(14px); }
+      to { opacity: 1; transform: none; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .rise, .reveal { animation: none; opacity: 1; transform: none; }
+      .faq-panel { transition: none; }
+    }
+    .faq-panel {
+      display: grid;
+      grid-template-rows: 0fr;
+      overflow: hidden;
+      transition: grid-template-rows 0.28s ease;
+    }
+    .faq-item.is-open .faq-panel {
+      grid-template-rows: 1fr;
+    }
+    .faq-panel-inner {
+      overflow: hidden;
+      min-height: 0;
+      min-width: 0;
+      visibility: hidden;
+    }
+    .faq-item.is-open .faq-panel-inner {
+      visibility: visible;
+    }
+    .faq-panel-inner p {
+      margin: 0;
+      padding: 0 16px 16px;
+    }
+    @media (min-width: 640px) {
+      .faq-panel-inner p {
+        padding: 0 24px 20px;
+      }
+    }
+    .faq-icon {
+      width: 8px;
+      height: 8px;
+      margin-top: -2px;
+      border-right: 1.5px solid currentColor;
+      border-bottom: 1.5px solid currentColor;
+      transform: rotate(45deg);
+      transition: transform 0.28s ease;
+    }
+    .faq-item.is-open .faq-icon {
+      margin-top: 4px;
+      transform: rotate(225deg);
+    }
+    .faq-trigger span:first-child {
+      hyphens: none;
+      overflow-wrap: break-word;
+    }
+    .hero-showcase {
+      display: grid;
+      grid-template-columns: 232px minmax(0, 1fr);
+      align-items: stretch;
+      width: 100%;
+      position: relative;
+      padding: 14px 0 0 14px;
+      border-radius: 26px 26px 0 0;
+      background: #0A0B0F;
+    }
+    .hero-rail {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      margin-right: -28px;
+      padding: 10px 40px 10px 8px;
+      border-radius: 18px 0 0 0;
+      background: linear-gradient(180deg, rgba(242, 237, 226, 0.075) 0%, rgba(242, 237, 226, 0.03) 50%, rgba(242, 237, 226, 0) 100%);
+      box-shadow: inset 1px 1px 0 rgba(242, 237, 226, 0.06);
+    }
+    .hero-rail-head {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      align-self: flex-start;
+      margin: 2px 0 12px 4px;
+      padding: 6px 12px 6px 8px;
+      border-radius: 12px;
+      background: rgba(242, 237, 226, 0.07);
+      box-shadow: inset 0 0 0 1px rgba(242, 237, 226, 0.08);
+      color: #F2EDE2;
+    }
+    .hero-rail-head svg {
+      width: 18px;
+      height: 18px;
+      color: #8CA891;
+    }
+    .hero-rail-tab {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      width: 100%;
+      padding: 10px 10px;
+      border: 0;
+      border-radius: 12px;
+      background: transparent;
+      color: rgba(242, 237, 226, 0.6);
+      text-align: left;
+      cursor: pointer;
+      transition: background-color 0.2s ease, color 0.2s ease;
+    }
+    .hero-rail-tab > span:last-child {
+      position: relative;
+      padding-bottom: 3px;
+    }
+    .hero-rail-tab > span:last-child::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: -2px;
+      height: 1.5px;
+      border-radius: 2px;
+      background: linear-gradient(90deg, #F2EDE2, rgba(242, 237, 226, 0));
+      transform: scaleX(0);
+      transform-origin: left;
+      transition: transform 0.3s ease;
+    }
+    .hero-rail-tab:hover {
+      background: rgba(242, 237, 226, 0.04);
+      color: #F2EDE2;
+    }
+    .hero-rail-tab[aria-pressed="true"] {
+      background: rgba(242, 237, 226, 0.08);
+      color: #F2EDE2;
+    }
+    .hero-rail-tab[aria-pressed="true"] > span:last-child::after {
+      transform: scaleX(1);
+    }
+    .hero-rail-icon {
+      width: 26px;
+      height: 26px;
+      border-radius: 8px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 4px 10px -4px rgba(0, 0, 0, 0.6);
+      opacity: 0.82;
+      transition: transform 0.2s ease, opacity 0.2s ease;
+    }
+    .hero-rail-tab:hover .hero-rail-icon,
+    .hero-rail-tab[aria-pressed="true"] .hero-rail-icon {
+      opacity: 1;
+    }
+    .hero-rail-tab:hover .hero-rail-icon {
+      transform: translateY(-1px);
+    }
+    .hero-rail-icon svg {
+      width: 15px;
+      height: 15px;
+      display: block;
+    }
+    .hero-rail-icon--ask { background: linear-gradient(145deg, #D8B4FE 0%, #9333EA 100%); }
+    .hero-rail-icon--cite { background: linear-gradient(145deg, #FDE68A 0%, #EAB308 100%); }
+    .hero-rail-icon--note { background: linear-gradient(145deg, #D9F99D 0%, #65A30D 100%); }
+    .hero-rail-icon--quiz { background: linear-gradient(145deg, #C7D2FE 0%, #8B7CF6 100%); }
+    .hero-rail-icon--cast { background: linear-gradient(145deg, #FBCFE8 0%, #DB2777 100%); }
+    .hero-rail-icon--settings { background: linear-gradient(145deg, #C4B5FD 0%, #6D28D9 100%); }
+    .hero-rail-icon--import { background: linear-gradient(145deg, #99F6E4 0%, #0F9F8A 100%); }
+    .beta-pill {
+      display: inline-flex;
+      align-items: center;
+      margin-left: 8px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid rgba(242, 237, 226, 0.22);
+      background: rgba(242, 237, 226, 0.08);
+      color: #F2EDE2;
+      font-family: Geist, sans-serif;
+      font-size: 11px;
+      line-height: 16px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      font-weight: 500;
+    }
+    .hero-stage {
+      position: relative;
+      z-index: 2;
+      min-height: 560px;
+      border-radius: 18px 0 0 0;
+      overflow: hidden;
+      background: #0A0B0F;
+      border: 1px solid rgba(242, 237, 226, 0.1);
+      border-right: 0;
+      border-bottom: 0;
+      box-shadow:
+        inset 0 1px 0 rgba(242, 237, 226, 0.06),
+        -30px 0 50px -26px rgba(0, 0, 0, 0.9),
+        0 -20px 60px -30px rgba(140, 168, 145, 0.35);
+    }
+    .hero-stage-mark {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      color: rgba(242, 237, 226, 0.1);
+      z-index: 0;
+    }
+    .hero-stage.has-frame .hero-stage-mark {
+      display: none;
+    }
+    .hero-stage-mark svg {
+      width: 72px;
+      height: 72px;
+    }
+    .hero-stage video {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      display: block;
+      width: 100%;
+      height: 100%;
+      min-height: 560px;
+      object-fit: contain;
+      object-position: top left;
+      background: #0A0B0F;
+      opacity: 0;
+      pointer-events: none;
+    }
+    .hero-stage video.is-front {
+      z-index: 2;
+      opacity: 1;
+    }
+    html, body {
+      overflow-x: clip;
+      max-width: 100%;
+    }
+    @media (max-width: 1023px) {
+      .hero-showcase {
+        grid-template-columns: 1fr;
+        padding: 8px 0 0 0;
+      }
+      .hero-rail {
+        flex-direction: row;
+        overflow-x: auto;
+        overscroll-behavior-x: contain;
+        scrollbar-width: none;
+        margin: 0;
+        padding: 4px 4px 12px;
+        border-radius: 16px 16px 0 0;
+        background: transparent;
+        box-shadow: none;
+      }
+      .hero-rail::-webkit-scrollbar { display: none; }
+      .hero-rail-head {
+        display: none;
+      }
+      .hero-rail-tab {
+        width: auto;
+        flex-shrink: 0;
+        white-space: nowrap;
+        padding: 8px 10px;
+      }
+      .hero-stage {
+        min-height: 220px;
+        border-radius: 16px 16px 0 0;
+        border-right: 1px solid rgba(242, 237, 226, 0.1);
+      }
+      .hero-stage video {
+        min-height: 220px;
+      }
+    }
+    @media (max-width: 639px) {
+      .hero-stage,
+      .hero-stage video {
+        min-height: 180px;
+      }
+      .local-row {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 2px;
+      }
+    }
+    .chip-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .chip {
+      border-radius: 999px;
+      border: 1px solid rgba(242, 237, 226, 0.18);
+      background: rgba(10, 11, 15, 0.45);
+      color: #F2EDE2;
+      font-size: 13px;
+      letter-spacing: 0.01em;
+      padding: 8px 14px;
+    }
+  </style>
+</head>
+<body class="bg-canvas-black text-dark-on-surface font-body antialiased selection:bg-accent selection:text-light-on-primary">
+  <div class="min-h-dvh flex flex-col">
+
+    <!-- Floating Pill Navigation Header -->
+    <header id="site-header" class="sticky top-0 z-50 px-gutter-sm sm:px-gutter-md lg:px-gutter-xl pt-3 sm:pt-5 pointer-events-none">
+      <div class="header-bar max-w-6xl mx-auto pointer-events-auto rounded-2xl bg-[#14161A]/70 backdrop-blur-xl border border-white/10 px-3 sm:px-4 lg:px-6 h-12 sm:h-[3.4rem] flex items-center justify-between gap-2 sm:gap-gutter-md transition-all duration-500 ease-out">
+        <a href="#top" class="flex items-center gap-2.5 text-dark-on-surface focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent rounded-lg" aria-label="Lectio Accueil">
+          <svg class="w-[18px] h-[18px] shrink-0 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+            <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v17H6.5A2.5 2.5 0 0 0 4 22.5v-17Z" stroke-linejoin="round"></path>
+            <path d="M20 5.5A2.5 2.5 0 0 0 17.5 3H12v17h5.5a2.5 2.5 0 0 1 2.5 2.5v-17Z" stroke-linejoin="round"></path>
+            <path d="M7.5 8h2M7.5 11.5h2M14.5 8h2M14.5 11.5h2" stroke-linecap="round"></path>
+          </svg>
+          <span data-design-text-token="title-md" class="font-title text-title-md tracking-tight">Lectio</span>
+          <span class="beta-pill">Beta</span>
+        </a>
+
+        <nav class="hidden lg:flex items-center gap-8" aria-label="Navigation principale">
+          <a href="#produits" class="nav-link font-label text-label-md text-dark-on-surface/80 hover:text-dark-on-surface">
+            <span data-design-text-token="label-md">Fonctionnalités</span>
+          </a>
+          <a href="#faq" class="nav-link font-label text-label-md text-dark-on-surface/80 hover:text-dark-on-surface">
+            <span data-design-text-token="label-md">FAQ</span>
+          </a>
+          <a href="docs_page.html" class="nav-link font-label text-label-md text-dark-on-surface/80 hover:text-dark-on-surface">
+            <span data-design-text-token="label-md">Docs</span>
+          </a>
+        </nav>
+
+        <div class="flex items-center gap-2">
+          <a href="https://github.com/HE11032006/Lectio" target="_blank" rel="noopener noreferrer" class="hidden sm:inline-flex items-center rounded-full border border-white/10 px-4 py-1.5 font-label text-label-md text-dark-on-surface/90 hover:bg-white/5 btn-step">
+            <span data-design-text-token="label-md">GitHub</span>
+          </a>
+
+          <a href="https://github.com/HE11032006/Lectio/releases/latest" class="js-download-win inline-flex items-center justify-center gap-1 rounded-full bg-hero-paper-light text-[#1A1B16] px-3 sm:px-4 py-1.5 font-label text-label-md btn-step">
+            <span data-design-text-token="label-md">Télécharger</span>
+          </a>
+
+          <!-- Mobile Menu Toggle -->
+          <button id="mobile-menu-btn" type="button" aria-label="Ouvrir le menu" aria-expanded="false" class="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded-full text-dark-on-surface hover:bg-dark-surface-container-high">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">menu</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Mobile Floating Drawer -->
+      <div id="mobile-nav" hidden class="lg:hidden max-w-5xl mx-auto mt-gutter-sm pointer-events-auto rounded-xl border border-card-border bg-card-dark/95 backdrop-blur-md px-gutter-md py-gutter-md shadow-2xl">
+        <nav class="flex flex-col gap-gutter-sm" aria-label="Menu mobile">
+          <a href="#produits" class="py-gutter-xs font-label text-label-lg text-dark-on-surface">Fonctionnalités</a>
+          <a href="#faq" class="py-gutter-xs font-label text-label-lg text-dark-on-surface-variant">FAQ</a>
+          <a href="docs_page.html" class="py-gutter-xs font-label text-label-lg text-dark-on-surface-variant">Docs</a>
+          <a href="https://github.com/HE11032006/Lectio" target="_blank" rel="noopener noreferrer" class="py-gutter-xs font-label text-label-lg text-dark-on-surface-variant">GitHub</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="top" class="flex-1 -mt-20">
+
+      <!-- HERO SECTION -->
+      <section class="hero-atmosphere relative pt-28 pb-section-md px-gutter-md lg:px-gutter-xl overflow-hidden">
+        <div class="max-w-6xl mx-auto flex flex-col items-center text-center gap-gutter-lg">
+          <div class="w-14 h-14 flex items-center justify-center text-light-on-background rise">
+            <svg viewBox="0 0 48 48" class="w-12 h-12" fill="none" stroke="currentColor" stroke-width="2.1" aria-hidden="true">
+              <path d="M8 11a4 4 0 0 1 4-4h12v34H12a4 4 0 0 0-4 4V11Z" fill="#F2EDE2" stroke-linejoin="round"></path>
+              <path d="M40 11a4 4 0 0 0-4-4H24v34h12a4 4 0 0 1 4 4V11Z" fill="#F2EDE2" stroke-linejoin="round"></path>
+              <path d="M14 16h5M14 22h5M29 16h5M29 22h5" stroke-linecap="round"></path>
+            </svg>
+          </div>
+
+          <div class="flex flex-col items-center gap-gutter-md max-w-2xl rise rise-2">
+            <h1 data-component-id="typography-display" data-component-type="typography" data-component-variant="display" data-design-text-token="display-lg" class="font-display text-display-lg-mobile md:text-display-lg text-light-on-background text-balance">
+              Révisez tout avec Lectio
+            </h1>
+            <p data-component-id="typography-body" data-component-type="typography" data-component-variant="body" data-design-text-token="body-lg" class="font-body text-body-md md:text-body-lg text-light-on-background/80 text-pretty max-w-xl">
+              Vos PDF restent chez vous. Recherche hybride lexicale et vectorielle, avec des réponses appuyées sur des passages et leur numéro de page exact.
+            </p>
+          </div>
+
+          <!-- Hero CTAs -->
+          <div class="flex flex-wrap items-center justify-center gap-gutter-md rise rise-3">
+            <a href="https://github.com/HE11032006/Lectio/releases/latest" class="js-download-win btn-step inline-flex items-center justify-center gap-gutter-sm rounded-full bg-light-inverse-surface text-light-inverse-on-surface px-gutter-lg py-gutter-sm font-label text-label-lg">
+              <span data-design-text-token="label-lg">Télécharger pour Windows</span>
+            </a>
+            <a href="https://github.com/HE11032006/Lectio" target="_blank" rel="noopener noreferrer" class="btn-step inline-flex items-center justify-center gap-gutter-sm rounded-full bg-light-surface-container-lowest/75 text-light-on-background px-gutter-lg py-gutter-sm font-label text-label-lg hover:bg-light-surface-container-lowest">
+              <span data-design-text-token="label-lg">Voir sur GitHub</span>
+            </a>
+          </div>
+
+          <!-- Trust / Tech Stack Strip -->
+          <div class="w-full pt-gutter-lg flex flex-col items-center gap-gutter-md">
+            <p class="font-label text-label-md text-light-on-background/75 rise rise-4">
+              Phase beta. Uniquement disponible sur Windows pour le moment.
+            </p>
+            <p class="font-label text-label-sm text-light-on-background/70">
+              Tourne sur ta machine. Rien n’est envoyé ailleurs.
+            </p>
+          </div>
+        </div>
+
+          <!-- Showcase: thin job rail + matching Lectio clip. Drop files in web/media/. -->
+          <div class="hero-showcase w-full max-w-[90rem] mx-auto mt-gutter-lg text-left rise rise-5">
+            <aside class="hero-rail" aria-label="Démonstrations Lectio">
+              <div class="hero-rail-head">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                  <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v17H6.5A2.5 2.5 0 0 0 4 22.5v-17Z" stroke-linejoin="round"></path>
+                  <path d="M20 5.5A2.5 2.5 0 0 0 17.5 3H12v17h5.5a2.5 2.5 0 0 1 2.5 2.5v-17Z" stroke-linejoin="round"></path>
+                </svg>
+                <span class="font-label text-label-md">Lectio</span>
+              </div>
+              <button type="button" class="hero-rail-tab" data-demo="interroger" data-src="media/poser_question.mp4" aria-pressed="true">
+                <span class="hero-rail-icon hero-rail-icon--ask" aria-hidden="true">
+                  <svg viewBox="0 0 16 16" fill="none"><path d="M3 4.4A2.2 2.2 0 0 1 5.2 2.2h5.6A2.2 2.2 0 0 1 13 4.4v3.9a2.2 2.2 0 0 1-2.2 2.2H8.2L5.4 12.8v-2.3h-.2A2.2 2.2 0 0 1 3 8.3V4.4Z" fill="#fff" fill-opacity=".95"/><path d="M5.6 5.4h4.8M5.6 7.4h3" stroke="#7E22CE" stroke-width="1.2" stroke-linecap="round"/></svg>
+                </span>
+                <span class="font-label text-label-md">Interroger tes PDF</span>
+              </button>
+              <button type="button" class="hero-rail-tab" data-demo="citation" data-src="media/voir_source.mp4" aria-pressed="false">
+                <span class="hero-rail-icon hero-rail-icon--cite" aria-hidden="true">
+                  <svg viewBox="0 0 16 16" fill="none"><rect x="3.4" y="2.2" width="9.2" height="11.6" rx="1.6" fill="#fff" fill-opacity=".95"/><path d="M5.4 5h5.2M5.4 7.2h5.2" stroke="#A16207" stroke-width="1.15" stroke-linecap="round"/><rect x="5.2" y="9" width="4.2" height="2.4" rx=".7" fill="#EAB308"/></svg>
+                </span>
+                <span class="font-label text-label-md">Ouvrir la page citée</span>
+              </button>
+              <button type="button" class="hero-rail-tab" data-demo="note" data-src="media/creer_note.mp4" aria-pressed="false">
+                <span class="hero-rail-icon hero-rail-icon--note" aria-hidden="true">
+                  <svg viewBox="0 0 16 16" fill="none"><path d="M10.9 2.6a1.5 1.5 0 0 1 2.1 2.1L7 10.7l-2.8.7.7-2.8 6-6Z" fill="#fff" fill-opacity=".95"/><path d="M3.4 13.4h9.2" stroke="#fff" stroke-opacity=".95" stroke-width="1.3" stroke-linecap="round"/></svg>
+                </span>
+                <span class="font-label text-label-md">Écrire une note</span>
+              </button>
+              <button type="button" class="hero-rail-tab" data-demo="fiches-quiz" data-src="media/flashcards.mp4" aria-pressed="false">
+                <span class="hero-rail-icon hero-rail-icon--quiz" aria-hidden="true">
+                  <svg viewBox="0 0 16 16" fill="none"><rect x="2.4" y="4" width="8" height="9.4" rx="1.4" fill="#fff" fill-opacity=".5"/><rect x="5.4" y="2.4" width="8.2" height="9.4" rx="1.4" fill="#fff" fill-opacity=".97"/><path d="m7.6 7.2 1.3 1.3 2.6-2.7" stroke="#6D5AE6" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </span>
+                <span class="font-label text-label-md">Fiches et quiz</span>
+              </button>
+              <button type="button" class="hero-rail-tab" data-demo="parametres" data-src="media/gerer_lectio.mp4" aria-pressed="false">
+                <span class="hero-rail-icon hero-rail-icon--settings" aria-hidden="true">
+                  <svg viewBox="0 0 16 16" fill="none"><path d="M6.4 2.3h3.2l.4 1.5a4.7 4.7 0 0 1 1.2.7l1.5-.4 1.6 2.8-1.2 1a4.8 4.8 0 0 1 0 1.4l1.2 1-1.6 2.8-1.5-.4a4.7 4.7 0 0 1-1.2.7l-.4 1.5H6.4l-.4-1.5a4.7 4.7 0 0 1-1.2-.7l-1.5.4L1.7 10l1.2-1a4.8 4.8 0 0 1 0-1.4l-1.2-1 1.6-2.8 1.5.4a4.7 4.7 0 0 1 1.2-.7l.4-1.5Z" fill="#fff" fill-opacity=".95"/><circle cx="8" cy="8" r="1.85" fill="#5B21B6"/></svg>
+                </span>
+                <span class="font-label text-label-md">Gérer Lectio</span>
+              </button>
+              <button type="button" class="hero-rail-tab" data-demo="import" data-src="media/importer_pdf.mp4" aria-pressed="false">
+                <span class="hero-rail-icon hero-rail-icon--import" aria-hidden="true">
+                  <svg viewBox="0 0 16 16" fill="none"><path d="M4.8 2.2h4.4l3.4 3.4v7.2a1.4 1.4 0 0 1-1.4 1.4H4.8a1.4 1.4 0 0 1-1.4-1.4V3.6a1.4 1.4 0 0 1 1.4-1.4Z" fill="#fff" fill-opacity=".95"/><path d="M8 11.4V7.2M6.2 9 8 7.2 9.8 9" stroke="#0F766E" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </span>
+                <span class="font-label text-label-md">Importer un PDF</span>
+              </button>
+            </aside>
+
+            <div class="hero-stage">
+              <div class="hero-stage-mark" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4">
+                  <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v17H6.5A2.5 2.5 0 0 0 4 22.5v-17Z" stroke-linejoin="round"></path>
+                  <path d="M20 5.5A2.5 2.5 0 0 0 17.5 3H12v17h5.5a2.5 2.5 0 0 1 2.5 2.5v-17Z" stroke-linejoin="round"></path>
+                </svg>
+              </div>
+              <video class="hero-demo-video" muted loop playsinline preload="auto" aria-label="Démonstration Lectio"></video>
+              <video class="hero-demo-video" muted loop playsinline preload="auto" aria-hidden="true"></video>
+            </div>
+          </div>
+      </section>
+
+      <section id="produits" class="py-section-lg px-gutter-md lg:px-gutter-xl bg-canvas-black">
+        <div class="max-w-6xl mx-auto flex flex-col gap-gutter-xl">
+          <div class="reveal flex flex-col md:flex-row md:items-end justify-between gap-gutter-md">
+            <h2 class="font-display text-display-md-mobile md:text-display-md text-dark-on-surface text-balance max-w-2xl">
+              Ce que Lectio fait avec un PDF
+            </h2>
+            <p class="font-body text-body-md text-dark-on-surface-variant max-w-sm">
+              Import, recherche, citations, Studio. Tout reste sur la machine.
+            </p>
+          </div>
+
+          <div class="reveal grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-stretch">
+            <article class="lg:col-span-7 rounded-xl bg-card-dark border border-card-border p-gutter-lg flex flex-col justify-between gap-gutter-lg">
+              <div class="flex flex-col gap-gutter-sm">
+                <h3 class="font-headline text-headline-sm text-dark-on-surface">Import et recherche</h3>
+                <p class="font-body text-body-md text-dark-on-surface-variant text-pretty">
+                  Lectio accepte les PDF. Il vérifie le fichier, en calcule une empreinte, extrait le texte. Rien n’entre dans la bibliothèque tant que l’extraction n’a pas réussi. Tu peux annuler.
+                </p>
+                <p class="font-body text-body-md text-dark-on-surface-variant text-pretty">
+                  Une question cherche d’abord les mots du cours, puis le sens. Les deux classements sont fusionnés. Sans embedder, il reste la recherche par mots.
+                </p>
+              </div>
+            </article>
+
+            <article class="lg:col-span-5 rounded-xl bg-card-dark border border-card-border p-gutter-lg flex flex-col justify-between gap-gutter-lg">
+              <div class="flex flex-col gap-gutter-sm">
+                <h3 class="font-headline text-headline-sm text-dark-on-surface">Citations</h3>
+                <p class="font-body text-body-md text-dark-on-surface-variant text-pretty">
+                  Chaque réponse s’appuie sur des passages du document, avec le numéro de page. Un clic ouvre l’aperçu à cet endroit.
+                </p>
+              </div>
+              <div class="rounded-lg bg-dark-surface-container p-gutter-md flex flex-col gap-gutter-sm">
+                <p class="font-body text-body-sm text-dark-on-surface">Pourquoi un index mixte sur un cours technique ?</p>
+                <p class="font-body text-body-sm text-dark-on-surface-variant">
+                  Les sigles du polycopié tombent page 18. Une reformulation, page 24. Tu ouvres la page, tu vérifies.
+                </p>
+              </div>
+            </article>
+
+            <article id="diagnostics" class="lg:col-span-5 rounded-xl bg-card-dark border border-card-border p-gutter-lg flex flex-col justify-between gap-gutter-lg">
+              <div class="flex flex-col gap-gutter-sm">
+                <h3 class="font-headline text-headline-sm text-dark-on-surface">Sur ta machine</h3>
+                <p class="font-body text-body-md text-dark-on-surface-variant text-pretty">
+                  Pas de compte Lectio. La bibliothèque est un dossier. Tu le supprimes, les données sont parties. Le chat parle à Ollama en local. La recherche web n’est pas branchée.
+                </p>
+              </div>
+              <div class="flex flex-col gap-gutter-xs">
+                <div class="local-row flex items-center justify-between gap-gutter-sm p-gutter-sm rounded-sm bg-dark-surface-container">
+                  <span class="font-body text-body-sm text-dark-on-surface shrink-0">Ollama</span>
+                  <span class="font-body text-body-sm text-dark-on-surface-variant text-left sm:text-right">localhost, pour le chat</span>
+                </div>
+                <div class="local-row flex items-center justify-between gap-gutter-sm p-gutter-sm rounded-sm bg-dark-surface-container">
+                  <span class="font-body text-body-sm text-dark-on-surface shrink-0">OCR / dictée</span>
+                  <span class="font-body text-body-sm text-dark-on-surface-variant text-left sm:text-right">si Tesseract ou Whisper est là</span>
+                </div>
+              </div>
+            </article>
+
+            <article id="studio" class="lg:col-span-7 rounded-xl bg-card-dark border border-card-border p-gutter-lg flex flex-col justify-between gap-gutter-lg">
+              <div class="flex flex-col gap-gutter-sm">
+                <h3 class="font-headline text-headline-sm text-dark-on-surface">Notes, quiz, fiches, podcast</h3>
+                <p class="font-body text-body-md text-dark-on-surface-variant text-pretty">
+                  Le Studio part du même PDF. Notes, QCM, fiches recto-verso, carte mentale. Export Word, PDF A4, ou fichier audio Windows. Rien n’est généré sur un serveur.
+                </p>
+              </div>
+              <div class="feature-gradient-sky rounded-lg p-gutter-md">
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-gutter-sm">
+                  <div class="p-gutter-sm rounded-md bg-card-dark/95 border border-card-border">
+                    <span class="font-label text-label-md text-dark-on-surface block">Notes</span>
+                    <span class="font-body text-body-sm text-dark-on-surface-variant">Synthèse du cours</span>
+                  </div>
+                  <div class="p-gutter-sm rounded-md bg-card-dark/95 border border-card-border">
+                    <span class="font-label text-label-md text-dark-on-surface block">Quiz</span>
+                    <span class="font-body text-body-sm text-dark-on-surface-variant">QCM avec pages</span>
+                  </div>
+                  <div class="p-gutter-sm rounded-md bg-card-dark/95 border border-card-border">
+                    <span class="font-label text-label-md text-dark-on-surface block">Fiches</span>
+                    <span class="font-body text-body-sm text-dark-on-surface-variant">Recto verso</span>
+                  </div>
+                  <div class="p-gutter-sm rounded-md bg-card-dark/95 border border-card-border">
+                    <span class="font-label text-label-md text-dark-on-surface block">Podcast</span>
+                    <span class="font-body text-body-sm text-dark-on-surface-variant">Audio Windows</span>
+                  </div>
+                </div>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- FAQ SECTION -->
+      <section id="faq" class="reveal py-section-md px-gutter-md lg:px-gutter-xl bg-canvas-black">
+        <div class="max-w-3xl mx-auto flex flex-col gap-gutter-xl">
+          <div class="text-center flex flex-col items-center gap-gutter-sm">
+            <span class="inline-flex items-center px-gutter-md py-1 rounded-full bg-dark-surface-container-high border border-card-border font-label text-label-sm text-accent">
+              Questions fréquentes
+            </span>
+            <h2 data-design-text-token="headline-lg" class="font-headline text-headline-lg-mobile md:text-headline-lg text-dark-on-surface text-balance">
+              Tout savoir sur Lectio
+            </h2>
+            <p class="font-body text-body-md text-dark-on-surface-variant max-w-xl">
+              Ce que les gens demandent avant d’installer.
+            </p>
+          </div>
+
+          <div class="flex flex-col gap-gutter-sm" id="faq-list">
+            <div class="faq-item rounded-lg bg-card-dark border border-card-border overflow-hidden">
+              <button type="button" aria-expanded="false" class="faq-trigger w-full px-gutter-md sm:px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-dark-surface-container-low">
+                <span class="font-title text-title-md text-dark-on-surface">Mes cours quittent-ils mon ordinateur ?</span>
+                <span class="faq-icon shrink-0 text-dark-on-surface-variant" aria-hidden="true"></span>
+              </button>
+              <div class="faq-panel">
+                <div class="faq-panel-inner">
+                  <p class="font-body text-body-md text-dark-on-surface-variant text-pretty">Non. Les PDF restent dans un dossier chez toi. Lectio n’a pas de compte, n’envoie rien dans un cloud, et ne cherche pas sur le web.</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="faq-item rounded-lg bg-card-dark border border-card-border overflow-hidden">
+              <button type="button" aria-expanded="false" class="faq-trigger w-full px-gutter-md sm:px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-dark-surface-container-low">
+                <span class="font-title text-title-md text-dark-on-surface">J’ai besoin d’Internet pour réviser ?</span>
+                <span class="faq-icon shrink-0 text-dark-on-surface-variant" aria-hidden="true"></span>
+              </button>
+              <div class="faq-panel">
+                <div class="faq-panel-inner">
+                  <p class="font-body text-body-md text-dark-on-surface-variant text-pretty">Non pour lire tes PDF et chercher dedans. Pour poser des questions en langage naturel, Lectio parle à Ollama installé sur la même machine. Pas besoin du wifi une fois que c’est en place.</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="faq-item rounded-lg bg-card-dark border border-card-border overflow-hidden">
+              <button type="button" aria-expanded="false" class="faq-trigger w-full px-gutter-md sm:px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-dark-surface-container-low">
+                <span class="font-title text-title-md text-dark-on-surface">C’est quoi Ollama, j’en ai besoin ?</span>
+                <span class="faq-icon shrink-0 text-dark-on-surface-variant" aria-hidden="true"></span>
+              </button>
+              <div class="faq-panel">
+                <div class="faq-panel-inner">
+                  <p class="font-body text-body-md text-dark-on-surface-variant text-pretty">Ollama fait tourner le modèle qui rédige les réponses. Sans lui, tu importes quand même tes PDF et tu peux chercher. Au lancement, si Ollama n’est pas là, Lectio l’indique et te pointe vers le site officiel. Il ne l’installe pas tout seul.</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="faq-item rounded-lg bg-card-dark border border-card-border overflow-hidden">
+              <button type="button" aria-expanded="false" class="faq-trigger w-full px-gutter-md sm:px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-dark-surface-container-low">
+                <span class="font-title text-title-md text-dark-on-surface">Comment je sais que la réponse est vraiment dans le cours ?</span>
+                <span class="faq-icon shrink-0 text-dark-on-surface-variant" aria-hidden="true"></span>
+              </button>
+              <div class="faq-panel">
+                <div class="faq-panel-inner">
+                  <p class="font-body text-body-md text-dark-on-surface-variant text-pretty">Chaque réponse cite une page. Tu cliques, tu vois le passage dans le PDF. Si le cours ne dit pas assez, Lectio n’invente pas une source.</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="faq-item rounded-lg bg-card-dark border border-card-border overflow-hidden">
+              <button type="button" aria-expanded="false" class="faq-trigger w-full px-gutter-md sm:px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-dark-surface-container-low">
+                <span class="font-title text-title-md text-dark-on-surface">Je peux mettre un Word, ou seulement des PDF ?</span>
+                <span class="faq-icon shrink-0 text-dark-on-surface-variant" aria-hidden="true"></span>
+              </button>
+              <div class="faq-panel">
+                <div class="faq-panel-inner">
+                  <p class="font-body text-body-md text-dark-on-surface-variant text-pretty">En entrée, PDF seulement. Ensuite tu peux exporter des notes en Word, en PDF, ou un fichier audio sur Windows. Quiz, fiches et carte mentale se font dans Lectio.</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="faq-item rounded-lg bg-card-dark border border-card-border overflow-hidden">
+              <button type="button" aria-expanded="false" class="faq-trigger w-full px-gutter-md sm:px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-dark-surface-container-low">
+                <span class="font-title text-title-md text-dark-on-surface">Sur quelles plateformes Lectio est disponible ?</span>
+                <span class="faq-icon shrink-0 text-dark-on-surface-variant" aria-hidden="true"></span>
+              </button>
+              <div class="faq-panel">
+                <div class="faq-panel-inner">
+                  <p class="font-body text-body-md text-dark-on-surface-variant text-pretty">L’application de révision n’est proposée que sur Windows 10 et 11 (64 bits). Pas de version Mac, Linux, iPhone ou Android. Le site et la documentation s’ouvrent dans n’importe quel navigateur.</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="faq-item rounded-lg bg-card-dark border border-card-border overflow-hidden">
+              <button type="button" aria-expanded="false" class="faq-trigger w-full px-gutter-md sm:px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-dark-surface-container-low">
+                <span class="font-title text-title-md text-dark-on-surface">Qu’est-ce que j’installe en cliquant sur Télécharger ?</span>
+                <span class="faq-icon shrink-0 text-dark-on-surface-variant" aria-hidden="true"></span>
+              </button>
+              <div class="faq-panel">
+                <div class="faq-panel-inner">
+                  <p class="font-body text-body-md text-dark-on-surface-variant text-pretty">L’installeur Windows de Lectio (fichier .exe). Il pose l’app sur le PC : import PDF, recherche locale, citations, Studio. Ollama n’est pas dedans ; tu l’installes à part si tu veux le chat.</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="faq-item rounded-lg bg-card-dark border border-card-border overflow-hidden">
+              <button type="button" aria-expanded="false" class="faq-trigger w-full px-gutter-md sm:px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left hover:bg-dark-surface-container-low">
+                <span class="font-title text-title-md text-dark-on-surface">C’est payant ?</span>
+                <span class="faq-icon shrink-0 text-dark-on-surface-variant" aria-hidden="true"></span>
+              </button>
+              <div class="faq-panel">
+                <div class="faq-panel-inner">
+                  <p class="font-body text-body-md text-dark-on-surface-variant text-pretty">Non. Lectio est libre (licence MIT). Tu n’as pas d’abonnement Lectio. Ollama et tes modèles, c’est à part, sur ta machine.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- BOTTOM CTA BANNER -->
+      <section id="download" class="cta-atmosphere py-section-lg px-gutter-md lg:px-gutter-xl text-center">
+        <div class="max-w-3xl mx-auto flex flex-col items-center gap-gutter-lg">
+          <h2 data-design-text-token="display-md" class="font-display text-display-md-mobile md:text-display-md text-dark-on-surface text-balance">
+            Reprenez le contrôle de vos révisions
+          </h2>
+          <div class="flex flex-wrap items-center justify-center gap-gutter-md">
+            <a href="https://github.com/HE11032006/Lectio/releases/latest" class="js-download-win btn-step inline-flex items-center justify-center rounded-full bg-dark-inverse-surface text-dark-inverse-on-surface px-gutter-lg py-gutter-sm font-label text-label-lg">
+              <span data-design-text-token="label-lg">Télécharger pour Windows</span>
+            </a>
+            <a href="https://github.com/HE11032006/Lectio" target="_blank" rel="noopener noreferrer" class="btn-step inline-flex items-center justify-center rounded-full bg-dark-surface-container-high/80 text-dark-on-surface border border-card-border px-gutter-lg py-gutter-sm font-label text-label-lg hover:bg-dark-surface-container-highest">
+              <span data-design-text-token="label-lg">Voir le code</span>
+            </a>
+          </div>
+          <p class="font-body text-body-sm text-dark-on-surface-variant max-w-md">
+            Installeur Windows (.exe). Lectio et la recherche dans tes PDF. Ollama, pour le chat, s’installe à part.
+          </p>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- FOOTER -->
+    <footer class="bg-canvas-black border-t border-card-border py-section-sm px-gutter-md lg:px-gutter-xl">
+      <div class="max-w-5xl mx-auto flex flex-col gap-gutter-xl">
+        <div class="flex flex-col md:flex-row items-start md:items-center justify-between gap-gutter-lg">
+          <a href="#top" class="flex items-center gap-gutter-sm text-dark-on-surface" aria-label="Lectio Accueil">
+            <svg class="w-5 h-5 shrink-0 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+              <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v17H6.5A2.5 2.5 0 0 0 4 22.5v-17Z" stroke-linejoin="round"></path>
+              <path d="M20 5.5A2.5 2.5 0 0 0 17.5 3H12v17h5.5a2.5 2.5 0 0 1 2.5 2.5v-17Z" stroke-linejoin="round"></path>
+              <path d="M7.5 8h2M7.5 11.5h2M14.5 8h2M14.5 11.5h2" stroke-linecap="round"></path>
+            </svg>
+            <span class="font-title text-title-md tracking-tight">Lectio</span>
+            <span class="beta-pill">Beta</span>
+          </a>
+
+          <nav class="flex flex-wrap items-center gap-gutter-lg" aria-label="Navigation pied de page">
+            <a href="#produits" class="font-label text-label-md text-dark-on-surface-variant hover:text-dark-on-surface transition-colors duration-state-change">Fonctionnalités</a>
+            <a href="#faq" class="font-label text-label-md text-dark-on-surface-variant hover:text-dark-on-surface transition-colors duration-state-change">FAQ</a>
+            <a href="docs_page.html" class="font-label text-label-md text-dark-on-surface-variant hover:text-dark-on-surface transition-colors duration-state-change">Docs</a>
+            <a href="https://github.com/HE11032006/Lectio" target="_blank" rel="noopener noreferrer" class="font-label text-label-md text-dark-on-surface-variant hover:text-dark-on-surface transition-colors duration-state-change">GitHub</a>
+            <a href="https://github.com/HE11032006/Lectio/releases/latest" class="js-download-win font-label text-label-md text-dark-on-surface-variant hover:text-dark-on-surface transition-colors duration-state-change">Télécharger</a>
+          </nav>
+        </div>
+
+        <div class="pt-gutter-lg border-t border-card-border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-gutter-md">
+          <p class="font-body text-body-sm text-dark-on-surface-variant">
+            © 2026 Lectio · Design by <a href="https://euloge.me/fr/about" target="_blank" rel="noopener noreferrer" class="text-dark-on-surface underline hover:text-accent transition-colors duration-state-change">Euloge</a>. All rights reserved.
+          </p>
+          <span class="font-label text-label-sm text-dark-on-surface-variant">
+            Phase beta · Free and open source
+          </span>
+        </div>
+      </div>
+    </footer>
+
+  </div>
+
+  <script>
+    (function () {
+      var header = document.getElementById('site-header');
+      var mobileBtn = document.getElementById('mobile-menu-btn');
+      var mobileNav = document.getElementById('mobile-nav');
+      if (mobileBtn && mobileNav) {
+        mobileBtn.addEventListener('click', function () {
+          var isHidden = mobileNav.hasAttribute('hidden');
+          if (isHidden) {
+            mobileNav.removeAttribute('hidden');
+            mobileBtn.setAttribute('aria-expanded', 'true');
+          } else {
+            mobileNav.setAttribute('hidden', '');
+            mobileBtn.setAttribute('aria-expanded', 'false');
+          }
+        });
+      }
+
+      var heroTabs = document.querySelectorAll('.hero-rail-tab');
+      var heroStage = document.querySelector('.hero-stage');
+      var heroVideos = Array.prototype.slice.call(document.querySelectorAll('.hero-demo-video'));
+      var pendingDemo = null;
+
+      function playWhenReady(video) {
+        var playAttempt = video.play();
+        if (playAttempt && typeof playAttempt.catch === 'function') {
+          playAttempt.catch(function () {});
+        }
+      }
+
+      function playDemo(tab) {
+        if (!heroVideos.length || !tab) return;
+        var src = tab.getAttribute('data-src');
+        heroTabs.forEach(function (t) {
+          t.setAttribute('aria-pressed', t === tab ? 'true' : 'false');
+        });
+        if (!src) return;
+        var front = heroVideos.find(function (v) { return v.classList.contains('is-front'); }) || heroVideos[0];
+        if (front.getAttribute('data-clip') === src) return;
+        pendingDemo = src;
+        var incoming = front === heroVideos[0] ? heroVideos[1] : heroVideos[0];
+        if (!incoming) incoming = front;
+        incoming.setAttribute('data-clip', src);
+        incoming.src = src;
+        incoming.load();
+        function reveal() {
+          if (pendingDemo !== src) return;
+          incoming.classList.add('is-front');
+          incoming.removeAttribute('aria-hidden');
+          if (incoming !== front) {
+            front.classList.remove('is-front');
+            front.setAttribute('aria-hidden', 'true');
+            front.pause();
+          }
+          if (heroStage) heroStage.classList.add('has-frame');
+          playWhenReady(incoming);
+        }
+        if (incoming.readyState >= 2) {
+          reveal();
+        } else {
+          incoming.addEventListener('loadeddata', reveal, { once: true });
+          incoming.addEventListener('error', function () {
+            if (pendingDemo === src) pendingDemo = null;
+          }, { once: true });
+        }
+        playWhenReady(incoming);
+      }
+
+      var heroRail = document.querySelector('.hero-rail');
+      if (heroRail) {
+        heroRail.addEventListener('keydown', function (e) {
+          if (['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].indexOf(e.key) === -1) return;
+          var list = Array.prototype.slice.call(heroTabs);
+          var i = list.indexOf(document.activeElement);
+          if (i === -1) return;
+          e.preventDefault();
+          var step = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : -1;
+          var next = list[(i + step + list.length) % list.length];
+          next.focus();
+          playDemo(next);
+        });
+      }
+
+      heroTabs.forEach(function (tab) {
+        tab.addEventListener('click', function () {
+          playDemo(tab);
+        });
+        var src = tab.getAttribute('data-src');
+        if (!src) return;
+        var warm = document.createElement('video');
+        warm.preload = 'auto';
+        warm.muted = true;
+        warm.src = src;
+      });
+
+      if (heroTabs.length) playDemo(heroTabs[0]);
+
+      fetch('https://api.github.com/repos/HE11032006/Lectio/releases/latest', {
+        headers: { Accept: 'application/vnd.github+json' }
+      }).then(function (res) {
+        if (!res.ok) return null;
+        return res.json();
+      }).then(function (release) {
+        if (!release || !release.assets) return;
+        var assets = release.assets;
+        var exe = assets.find(function (asset) {
+          return /\.exe$/i.test(asset.name) && /setup|nsis|x64/i.test(asset.name);
+        }) || assets.find(function (asset) {
+          return /\.exe$/i.test(asset.name);
+        });
+        if (!exe || !exe.browser_download_url) return;
+        document.querySelectorAll('.js-download-win').forEach(function (link) {
+          link.href = exe.browser_download_url;
+        });
+      }).catch(function () {});
+
+      var faqTriggers = document.querySelectorAll('.faq-trigger');
+      faqTriggers.forEach(function (trigger) {
+        trigger.addEventListener('click', function () {
+          var item = trigger.closest('.faq-item');
+          if (!item) return;
+          var open = item.classList.contains('is-open');
+          faqTriggers.forEach(function (other) {
+            var otherItem = other.closest('.faq-item');
+            if (!otherItem || otherItem === item) return;
+            otherItem.classList.remove('is-open');
+            other.setAttribute('aria-expanded', 'false');
+          });
+          item.classList.toggle('is-open', !open);
+          trigger.setAttribute('aria-expanded', open ? 'false' : 'true');
+        });
+      });
+
+      window.addEventListener('scroll', function () {
+        if (!header) return;
+        if (window.scrollY > 24) {
+          header.classList.add('nav-scrolled');
+        } else {
+          header.classList.remove('nav-scrolled');
+        }
+      });
+
+      function showReveals() {
+        document.querySelectorAll('.reveal:not(.in)').forEach(function (el) {
+          var r = el.getBoundingClientRect();
+          if (r.top < window.innerHeight * 0.94) el.classList.add('in');
+        });
+      }
+      showReveals();
+      window.addEventListener('scroll', showReveals, { passive: true });
+      if ('IntersectionObserver' in window) {
+        var io = new IntersectionObserver(function (entries) {
+          entries.forEach(function (entry) {
+            if (entry.isIntersecting) {
+              entry.target.classList.add('in');
+              io.unobserve(entry.target);
+            }
+          });
+        }, { threshold: 0.08, rootMargin: '0px 0px -4% 0px' });
+        document.querySelectorAll('.reveal').forEach(function (el) { io.observe(el); });
+      }
+    })();
+  </script>
+</body></html>
