@@ -72,7 +72,7 @@ Runtime de chat sans bibliothèque externe :
 - L'onglet « Modèles de chat » et l'onglet « Embedding » listent les modèles détectés, permettent d'en activer un (persisté dans `chat_model` / `embed_model`) et de télécharger une entrée du catalogue via `pull_local_model`.
 - La configuration initiale réutilise le même panneau de modèles (détection automatique Ollama au démarrage, catalogue avec téléchargement) pour le chat et l'embedding ; la section « Modèle de la voix » affiche honnêtement l'état de détection Whisper + FFmpeg sans simuler de sélection vocale tant qu'aucun moteur vocal dédié n'est branché.
 - Changer de modèle d'embedding nécessite une réindexation explicite : la commande `reindex_all_documents_vectors` ré-embedde tous les documents avec le modèle actif (nouvel index `ACTIVE`, ancien `RETIRED`) et renvoie le nombre de passages traités.
-- `app_version` expose la version locale ; `check_for_updates` interroge à la demande la dernière release GitHub du dépôt (`HE11032006/RAG-IA`) et renvoie `{ currentVersion, latestVersion, updateAvailable, releaseUrl }`. Aucune requête n'est faite sans clic ; une absence de release ou une erreur réseau est affichée telle quelle.
+- `app_version` expose la version locale ; `check_for_updates` interroge à la demande la dernière release GitHub du dépôt (`HE11032006/Lectio`) et renvoie `{ currentVersion, latestVersion, updateAvailable, releaseUrl }`. Aucune requête n'est faite sans clic ; une absence de release ou une erreur réseau est affichée telle quelle.
 
 ## 22. Espace de travail — finitions du chat et du Studio
 

@@ -146,7 +146,7 @@
       html: `
         <h2 id="sec-prerequis" class="font-headline text-headline-sm text-hero-paper-light">Prérequis</h2>
         <p class="font-body text-body-md text-dark-on-surface-variant text-pretty">Windows. Rust 1.85 ou plus. Node.js et npm. Ollama seulement si tu veux le chat. Les poids de l’embedder ne sont pas dans git.</p>
-        ${codeBlock("git clone https://github.com/HE11032006/RAG-IA.git\ncd RAG-IA\npowershell.exe -File scripts/fetch_bundled_embedder.ps1")}
+        ${codeBlock("git clone https://github.com/HE11032006/Lectio.git\ncd Lectio\npowershell.exe -File scripts/fetch_bundled_embedder.ps1")}
         <h2 id="sec-lancer" class="font-headline text-headline-sm text-hero-paper-light">Lancer</h2>
         ${codeBlock("cd frontend_web\nnpm install\nnpm run tauri dev")}
         <h2 id="sec-build" class="font-headline text-headline-sm text-hero-paper-light">Installeur</h2>

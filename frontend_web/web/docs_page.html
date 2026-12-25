@@ -267,9 +267,9 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
     </aside>
 
     <!-- MAIN ROUNDED CONTENT SHEET -->
-    <main id="docs-main" class="docs-top-glow flex-1 min-w-0 min-h-0 overflow-y-auto bg-card-dark rounded-xl border border-card-border shadow-xl flex flex-col">
+    <main id="docs-main" class="docs-top-glow flex-1 min-w-0 min-h-0 overflow-hidden bg-card-dark rounded-xl border border-card-border shadow-xl flex flex-col">
       <!-- Top Utility Bar inside Sheet -->
-      <header class="flex items-center justify-between gap-gutter-md px-gutter-md sm:px-gutter-lg pt-gutter-md pb-gutter-xs">
+      <header class="shrink-0 z-20 flex items-center justify-between gap-gutter-md px-gutter-md sm:px-gutter-lg pt-gutter-md pb-gutter-xs bg-card-dark">
         <div class="flex items-center gap-gutter-sm">
           <!-- Open/Expand Sidebar Button (visible on mobile, or on desktop when collapsed) -->
           <button id="sidebar-expand-btn" type="button" aria-label="Ouvrir le menu latéral" class="inline-flex lg:hidden items-center justify-center w-8 h-8 rounded-sm text-dark-on-surface-variant hover:bg-dark-surface-container-high hover:text-hero-paper-light transition-colors duration-state-change">
@@ -285,7 +285,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
           <a href="accueil_page.html" aria-label="Retour à l&#39;accueil Lectio" title="Accueil Lectio" class="inline-flex items-center justify-center w-8 h-8 rounded-sm text-dark-on-surface-variant hover:bg-dark-surface-container-high hover:text-hero-paper-light transition-colors duration-state-change">
             <span class="material-symbols-outlined text-[19px]" aria-hidden="true">home</span>
           </a>
-          <a href="https://github.com/HE11032006/RAG-IA" target="_blank" rel="noopener noreferrer" aria-label="Dépôt GitHub Lectio" title="GitHub Lectio" class="inline-flex items-center justify-center w-8 h-8 rounded-sm text-dark-on-surface-variant hover:bg-dark-surface-container-high hover:text-hero-paper-light transition-colors duration-state-change">
+          <a href="https://github.com/HE11032006/Lectio" target="_blank" rel="noopener noreferrer" aria-label="Dépôt GitHub Lectio" title="GitHub Lectio" class="inline-flex items-center justify-center w-8 h-8 rounded-sm text-dark-on-surface-variant hover:bg-dark-surface-container-high hover:text-hero-paper-light transition-colors duration-state-change">
             <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
               <path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z"></path>
             </svg>
@@ -294,7 +294,8 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
       </header>
 
       <!-- Two-Column Content Area: Article + Right TOC -->
-      <div class="flex-1 grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_224px] gap-gutter-xl px-gutter-lg sm:px-gutter-xl py-gutter-lg max-w-6xl w-full mx-auto">
+      <div class="flex-1 min-h-0 overflow-y-auto">
+      <div class="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_224px] gap-gutter-xl px-gutter-lg sm:px-gutter-xl py-gutter-lg max-w-6xl w-full mx-auto">
 
         <!-- Center Article Column -->
         <article id="doc-article" class="min-w-0 max-w-3xl w-full mx-auto flex flex-col gap-gutter-lg">
@@ -320,7 +321,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
                   <span class="material-symbols-outlined text-[16px] text-dark-on-surface-variant" aria-hidden="true">expand_more</span>
                 </button>
                 <div id="open-menu-dropdown" hidden class="absolute left-0 mt-gutter-xs w-56 z-30 rounded-md bg-dark-surface-container-high border border-card-border shadow-xl p-gutter-xs flex flex-col gap-gutter-xs">
-                  <a href="https://github.com/HE11032006/RAG-IA" target="_blank" rel="noopener noreferrer" class="flex items-center gap-gutter-sm rounded-sm px-gutter-sm py-gutter-xs font-label text-label-md text-dark-on-surface hover:bg-hero-sage-deep/40">
+                  <a href="https://github.com/HE11032006/Lectio" target="_blank" rel="noopener noreferrer" class="flex items-center gap-gutter-sm rounded-sm px-gutter-sm py-gutter-xs font-label text-label-md text-dark-on-surface hover:bg-hero-sage-deep/40">
                     <span class="material-symbols-outlined text-[16px] text-accent" aria-hidden="true">open_in_new</span>
                     <span>Voir sur GitHub</span>
                   </a>
@@ -370,6 +371,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
           </div>
         </aside>
 
+      </div>
       </div>
     </main>
   </div>

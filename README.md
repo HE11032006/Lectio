@@ -205,4 +205,4 @@ Les issues et pull requests sont bienvenues. Avant d’écrire du code :
 
 **Périmètre.** PDF, local, citations à la page. Une PR « recherche web » ou « LLM cloud » ira à l’encontre du produit.
 
-Pour discuter d’une idée avant le code, ouvre une issue sur [HE11032006/RAG-IA](https://github.com/HE11032006/RAG-IA).
+Pour discuter d’une idée avant le code, ouvre une issue sur [HE11032006/Lectio](https://github.com/HE11032006/Lectio).
